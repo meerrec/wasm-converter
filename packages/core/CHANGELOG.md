@@ -1,5 +1,18 @@
 # @doc-converter/core
 
+## 2.3.1
+
+### Patch Changes
+
+- Релиз 2.3.1: код пакетов не менялся — версии подняты lockstep вместе с
+  инфраструктурой эталонов строгого просмотрщика в репозитории: корпус из 76
+  фикстур (`test-fixtures/strict-viewer/corpus.json`), harness захвата эталона на
+  macOS, Windows и в Office Online, инструмент `visual-oracle` для SSIM-сверки
+  кадров (ADR-0056–0059). Умолчание фикстур DOCX переведено на Carlito, чтобы
+  эталон снимался тем же лицом, которым рисует вьюер.
+- Updated dependencies
+  - @meerrec/wasm@2.3.1
+
 ## 2.3.0
 
 ### Minor Changes

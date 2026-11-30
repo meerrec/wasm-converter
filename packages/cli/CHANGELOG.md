@@ -1,5 +1,18 @@
 # @doc-converter/cli
 
+## 2.3.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @meerrec/core@2.3.1
+  - @meerrec/wasm-docx@2.3.1
+  - @meerrec/wasm-pdf@2.3.1
+  - @meerrec/wasm-odt@2.3.1
+  - @meerrec/wasm-odp@2.3.1
+  - @meerrec/wasm-pptx@2.3.1
+  - @meerrec/wasm-pptx-pdf@2.3.1
+
 ## 2.3.0
 
 ### Patch Changes

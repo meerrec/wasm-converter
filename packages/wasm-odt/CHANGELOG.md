@@ -1,5 +1,11 @@
 # @meerrec/wasm-odt
 
+## 2.3.1
+
+### Patch Changes
+
+- Версия синхронизирована с релизом 2.3.1 в общем lockstep четырнадцати пакетов.
+
 ## 2.3.0
 
 ### Patch Changes

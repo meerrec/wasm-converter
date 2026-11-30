@@ -24,8 +24,8 @@
 раскладка DOCX и XLSX, оба транспорта кадра first-class, просмотрщики,
 экспорт PDF/Markdown/HTML/текста, CLI с батч-конвертацией, оракул против
 LibreOffice, бенчмарки против JS-библиотек; спайк LibreOffice-WASM закрыт
-решением no-go. Текущий релиз — `2.3.0`, тег `v2.3.0`: четырнадцать пакетов
-`@meerrec/*@2.3.0` в npmjs.org — основной реестр, установка без токена
+решением no-go. Текущий релиз — `2.3.1`, тег `v2.3.1`: четырнадцать пакетов
+`@meerrec/*@2.3.1` в npmjs.org — основной реестр, установка без токена
 ([ADR-0027](docs/adr/0027-npmjs-primary-registry.md); GitHub Packages —
 зеркало, crates.io — non-goal,
 [ADR-0026](docs/adr/0026-rust-crates-distribution.md)). В релиз вошли
@@ -35,6 +35,17 @@ DOM-overlay для доступности
 ([ADR-0040](docs/adr/0040-bidi-strategy.md)), RTL-fallback шрифтов
 ([ADR-0042](docs/adr/0042-rtl-font-coverage.md)) и обёртки
 `@meerrec/react`/`@meerrec/vue`/`@meerrec/svelte`.
+
+В `2.3.1` код пакетов не менялся: релиз фиксирует lockstep-версии вместе с
+инфраструктурой эталонов строгого просмотрщика — корпус из 76 фикстур
+(`test-fixtures/strict-viewer/corpus.json`), harness захвата эталона на macOS,
+Windows и в Office Online, инструмент `visual-oracle` для SSIM-сверки кадров
+([ADR-0056](docs/adr/0056-capture-automation-com.md),
+[ADR-0057](docs/adr/0057-desktop-capture-envelope-mismatch.md),
+[ADR-0058](docs/adr/0058-reference-font-environment.md),
+[ADR-0059](docs/adr/0059-glyph-diff-expectation.md)). Умолчание фикстур DOCX
+переведено на Carlito, чтобы эталон снимался тем же лицом, которым рисует
+вьюер.
 
 В `2.3.0` добавлено выделение ячеек XLSX как в Excel на полном листе до
 `XFD1048576`: мышь, клавиатура, несмежные диапазоны, строки, столбцы, полный
@@ -87,7 +98,7 @@ GitHub Pages не отдаёт заголовки cross-origin isolation (COOP/C
 
 ### Установка
 
-Четырнадцать пакетов `@meerrec/*` версии `2.3.0`: `core`, `wasm`, `wasm-docx`,
+Четырнадцать пакетов `@meerrec/*` версии `2.3.1`: `core`, `wasm`, `wasm-docx`,
 `wasm-pdf`, `wasm-pptx`, `wasm-pptx-pdf`, `wasm-xlsb`, `wasm-ods`, `wasm-odt`,
 `wasm-odp`, `cli`, `react`, `vue`, `svelte`.
 Основной реестр — `registry.npmjs.org`, установка без токена
@@ -105,8 +116,8 @@ npm install -g @meerrec/cli
 ```
 
 Тарболы — в ассетах
-релиза [`v2.3.0`](https://github.com/meerrec/wasm-converter/releases/tag/v2.3.0)
-(`meerrec-*.tgz`, ставится как `npm install ./meerrec-core-2.3.0.tgz`).
+релиза [`v2.3.1`](https://github.com/meerrec/wasm-converter/releases/tag/v2.3.1)
+(`meerrec-*.tgz`, ставится как `npm install ./meerrec-core-2.3.1.tgz`).
 
 `wasm-docx`, `wasm-pdf`, `wasm-pptx`, `wasm-pptx-pdf`, `wasm-xlsb`, `wasm-ods`,
 `wasm-odt` и `wasm-odp` — ленивые модули: воркер грузит их по URL при открытии
