@@ -3,7 +3,7 @@
   "mammoth": "1.13.0",
   "threshold": 0.95,
   "min_comparable": 50,
-  "candidates": 96,
+  "candidates": 98,
   "fixtures": {
     "a11y/a11y_audit": {
       "comparable": true,
@@ -2421,6 +2421,32 @@
         }
       }
     },
+    "cjk/runtime_substitutes": {
+      "comparable": true,
+      "skip_reason": null,
+      "classification": "match",
+      "reason": "",
+      "mammoth": {
+        "paragraphs": [
+          "微软雅黑：简体中文运行时替换。",
+          "新宋体：另一个中文段落用于字体子集。"
+        ],
+        "counts": {
+          "p": 2,
+          "tables": 0,
+          "list_items": 0,
+          "hyperlinks": 0
+        }
+      },
+      "model": {
+        "counts": {
+          "tables": 0,
+          "list_items": 0,
+          "hyperlinks": 0,
+          "images": 0
+        }
+      }
+    },
     "cjk/vertical_text": {
       "comparable": true,
       "skip_reason": null,
@@ -3719,6 +3745,31 @@
       }
     },
     "rtl/arabic_basic": {
+      "comparable": true,
+      "skip_reason": null,
+      "classification": "match",
+      "reason": "",
+      "mammoth": {
+        "paragraphs": [
+          "مرحبا بالعالم"
+        ],
+        "counts": {
+          "p": 1,
+          "tables": 0,
+          "list_items": 0,
+          "hyperlinks": 0
+        }
+      },
+      "model": {
+        "counts": {
+          "tables": 0,
+          "list_items": 0,
+          "hyperlinks": 0,
+          "images": 0
+        }
+      }
+    },
+    "rtl/arabic_noto": {
       "comparable": true,
       "skip_reason": null,
       "classification": "match",

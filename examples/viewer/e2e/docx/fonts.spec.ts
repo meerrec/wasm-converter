@@ -11,8 +11,9 @@
 // видимости, документу не виден, а `document.fonts.check` для этой проверки
 // не годится — она отвечает `true` и при отсутствующем шрифте.
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { boot } from '../helpers/boot.js';
+import { openFixture } from '../helpers/docx_frame.js';
 
 /** Эталонная строка: кириллица, латиница и цифры — набор сабсета целиком. */
 const PROBE = 'Проверка шрифта Wg 123';
@@ -22,6 +23,27 @@ const SUBSET_PX = 349.05;
 
 /** Подстановка браузера на той же строке — ≈397px: промах видно сразу. */
 const FALLBACK_PX = 397.0;
+
+/** Контракт ленты: подпись — открытое лицо, значение — семейство документа. */
+const FONT_OPTIONS = [
+  { label: 'Carlito', value: 'Calibri' },
+  { label: 'Caladea', value: 'Cambria' },
+  { label: 'Tinos', value: 'Times New Roman' },
+  { label: 'Arimo', value: 'Arial' },
+  { label: 'Gelasio', value: 'Georgia' },
+  { label: 'Selawik', value: 'Segoe UI' },
+  { label: 'DejaVu Sans', value: 'Verdana' },
+  { label: 'EB Garamond', value: 'Garamond' },
+  { label: 'Liberation Mono', value: 'Liberation Mono' },
+  { label: 'Liberation Sans', value: 'Liberation Sans' },
+  { label: 'Liberation Serif', value: 'Liberation Serif' },
+  { label: 'DejaVu Sans', value: 'Lucida Sans' },
+  { label: 'Noto Sans SC', value: 'Microsoft YaHei' },
+  { label: 'Noto Serif SC', value: 'NSimSun' },
+  { label: 'OpenSymbol', value: 'OpenSymbol' },
+] as const;
+
+const PREVIEW_FAMILIES: string[] = [...new Set(FONT_OPTIONS.map((option) => option.label))];
 
 /**
  * Допуск замера: платформенное квантование advance'ов. FreeType на Linux
@@ -57,6 +79,90 @@ const measure = async (text: string): Promise<number> => {
   return ctx.measureText(text).width;
 };
 
+/** Открыть маленький DOCX: до него команды ленты, включая гарнитуру, disabled. */
+async function openFontDocument(page: Page): Promise<string[]> {
+  const errors = await boot(page, '/docx');
+  await openFixture(page, 'simple/one_paragraph.docx');
+  await expect(page.getByRole('combobox', { name: 'Гарнитура' })).toBeEnabled();
+  return errors;
+}
+
+/** Активный пункт по связи combobox → aria-activedescendant. */
+async function activeOption(page: Page) {
+  const combobox = page.getByRole('combobox', { name: 'Гарнитура' });
+  const id = await combobox.getAttribute('aria-activedescendant');
+  expect(id).not.toBeNull();
+  return page.locator(`[id="${id ?? ''}"]`);
+}
+
+test('гарнитуры имеют точные подписи, значения и main-document preview', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (request.resourceType() !== 'font') return;
+    const path = new URL(request.url()).pathname;
+    if (path.includes('/fonts/')) requests.push(path);
+  });
+  const errors = await openFontDocument(page);
+  // До открытия popup разрешён только preview выбранного Carlito: закрытый
+  // контрол тоже рисуется настоящей гарнитурой. Остальные файлы ждут открытия.
+  expect(requests.filter((path) => path.endsWith('/carlito-subset.ttf'))).toHaveLength(1);
+  expect(requests.filter((path) => !path.endsWith('/carlito-subset.ttf'))).toEqual([]);
+  const combobox = page.getByRole('combobox', { name: 'Гарнитура', exact: true });
+  await expect(combobox).toHaveAttribute('role', 'combobox');
+  await expect(combobox).toHaveAttribute('aria-haspopup', 'listbox');
+  await expect(combobox).toHaveAttribute('data-value', 'Calibri');
+  await expect(combobox).toHaveText('Carlito');
+
+  await combobox.click();
+  const listbox = page.getByRole('listbox', { name: 'Гарнитура' });
+  await expect(listbox).toBeVisible();
+  const options = listbox.getByRole('option');
+  await expect(options).toHaveCount(FONT_OPTIONS.length);
+  const actual = await options.evaluateAll((nodes) => nodes.map((node) => {
+    const element = node as HTMLElement;
+    return {
+      label: element.textContent,
+      value: element.getAttribute('data-value'),
+      fontFamily: element.style.fontFamily.replace(/^["']|["']$/g, ''),
+      selected: element.getAttribute('aria-selected'),
+    };
+  }));
+  expect(actual).toEqual(FONT_OPTIONS.map((option, index) => ({
+    ...option,
+    fontFamily: option.label,
+    selected: index === 0 ? 'true' : 'false',
+  })));
+
+  await expect.poll(() => page.evaluate((families) => families.filter((family) =>
+    !Array.from(document.fonts).some(
+      (face) => face.family.replace(/^["']|["']$/g, '') === family && face.status === 'loaded',
+    )), PREVIEW_FAMILIES), { timeout: 30_000 }).toEqual([]);
+  const loaded = await page.evaluate((families) => Array.from(document.fonts)
+    .filter((face) => families.includes(face.family.replace(/^["']|["']$/g, '')))
+    .map((face) => ({ family: face.family.replace(/^["']|["']$/g, ''), status: face.status })), PREVIEW_FAMILIES);
+  expect(loaded).toHaveLength(PREVIEW_FAMILIES.length);
+  expect(loaded.every((face) => face.status === 'loaded')).toBe(true);
+
+  // Полные CJK принадлежат runtime-документу; в popup грузятся только preview.
+  expect(requests.some((path) => path.endsWith('/notosanssc-preview.ttf'))).toBe(true);
+  expect(requests.some((path) => path.endsWith('/notoserifsc-preview.ttf'))).toBe(true);
+  expect(requests.some((path) => path.endsWith('/notosanssc-regular.ttf'))).toBe(false);
+  expect(requests.some((path) => path.endsWith('/notoserifsc-regular.ttf'))).toBe(false);
+  expect(requests.filter((path) => path.endsWith('/dejavusans-regular.ttf'))).toHaveLength(1);
+
+  const firstOpenRequests = requests.length;
+  await combobox.press('Escape');
+  await combobox.click();
+  await expect(listbox).toBeVisible();
+  // Promise-кэш делит даже два пункта DejaVu Sans и не повторяет fetch.
+  expect(requests).toHaveLength(firstOpenRequests);
+  await options.nth(1).click();
+  await expect(listbox).toHaveCount(0);
+  await expect(combobox).toHaveAttribute('data-value', 'Cambria');
+  await expect(combobox).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
 test('воркер меряет текст настоящим сабсетом Carlito', async ({ page }) => {
   const workerPromise = page.waitForEvent('worker', {
     predicate: (candidate) => candidate.url().includes('docx_worker'),
@@ -79,4 +185,89 @@ test('воркер меряет текст настоящим сабсетом C
   ).toBeLessThanOrEqual(TOLERANCE_PX);
 
   expect(errors).toEqual([]);
+});
+
+test('combobox ведёт клавиатуру, typeahead, фокус и прокрутку', async ({ page }) => {
+  await openFontDocument(page);
+  const combobox = page.getByRole('combobox', { name: 'Гарнитура', exact: true });
+  const listbox = page.getByRole('listbox', { name: 'Гарнитура' });
+  await combobox.focus();
+  await page.keyboard.press('Enter');
+  await expect(listbox).toBeVisible();
+  await expect(combobox).toHaveAttribute('aria-expanded', 'true');
+  await expect(await activeOption(page)).toHaveText('Carlito');
+
+  await page.keyboard.press('ArrowDown');
+  await expect(await activeOption(page)).toHaveText('Caladea');
+  await page.keyboard.press('ArrowUp');
+  await expect(await activeOption(page)).toHaveText('Carlito');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(listbox).toHaveCount(0);
+  await expect(combobox).toHaveAttribute('data-value', 'Cambria');
+  await expect(combobox).toHaveText('Caladea');
+  await expect(combobox).toBeFocused();
+
+  // Space открывает на keyup; Home/End двигают active descendant, а не выбор.
+  await page.keyboard.press('Space');
+  await expect(listbox).toBeVisible();
+  await page.keyboard.press('Home');
+  await expect(await activeOption(page)).toHaveText('Carlito');
+  await expect(combobox).toHaveAttribute('data-value', 'Cambria');
+  await page.keyboard.press('End');
+  await expect(await activeOption(page)).toHaveText('OpenSymbol');
+  await expect.poll(() => listbox.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press('Space');
+  await expect(listbox).toHaveCount(0);
+  await expect(combobox).toHaveAttribute('data-value', 'OpenSymbol');
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.type('liberation ser', { delay: 30 });
+  await expect(await activeOption(page)).toHaveText('Liberation Serif');
+  await page.keyboard.press('Escape');
+  await expect(listbox).toHaveCount(0);
+  await expect(combobox).toBeFocused();
+  await expect(combobox).toHaveAttribute('data-value', 'OpenSymbol');
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.type('t');
+  await expect(await activeOption(page)).toHaveText('Tinos');
+  await page.keyboard.press('Space');
+  await expect(combobox).toHaveAttribute('data-value', 'Times New Roman');
+
+  await combobox.click();
+  await expect(listbox).toBeVisible();
+  await page.locator('.ofc-titlebar__doc').click();
+  await expect(listbox).toHaveCount(0);
+  await expect(combobox).toHaveAttribute('data-value', 'Times New Roman');
+
+  await combobox.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(listbox).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(listbox).toHaveCount(0);
+  await expect(combobox).not.toBeFocused();
+});
+
+test('preview повторяет неудачную загрузку и кэширует успешную', async ({ page }) => {
+  await openFontDocument(page);
+  let attempts = 0;
+  await page.route('**/caladea-regular.ttf', async (route) => {
+    attempts += 1;
+    if (attempts === 1) await route.abort('failed');
+    else await route.continue();
+  });
+  const combobox = page.getByRole('combobox', { name: 'Гарнитура', exact: true });
+  await combobox.click();
+  await expect.poll(() => attempts).toBe(1);
+  await combobox.press('Escape');
+  await combobox.click();
+  await expect.poll(() => attempts).toBe(2);
+  await page.waitForFunction(() => Array.from(document.fonts).some(
+    (face) => face.family === 'Caladea' && face.status === 'loaded',
+  ));
+  await combobox.press('Escape');
+  await combobox.click();
+  await expect(page.getByRole('listbox', { name: 'Гарнитура' })).toBeVisible();
+  expect(attempts).toBe(2);
 });

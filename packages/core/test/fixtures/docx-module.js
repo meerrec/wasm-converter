@@ -110,6 +110,36 @@ export function docx_image_bytes(id, ...args) {
   return new Uint8Array([id]);
 }
 
+// Шрифты в рантайме (ADR-0060): регистрация, список недостающих и
+// перераскладка. Список по умолчанию пуст — сценарии о шрифтах кладут свои
+// семейства в `__docxMissingFonts`; перераскладка возвращает те же страницы,
+// что и открытие, потому что заглушка раскладку не считает.
+
+export function register_font_family(family, bytes, ...args) {
+  record('register_font_family', [family, bytes.byteLength, ...args]);
+  // Реестр заглушки: `docx_fonts` отдаёт его экспорту PDF, как настоящий модуль.
+  (marks().fonts ??= []).push({ family, bytes: new Uint8Array(bytes) });
+}
+
+export function register_virtual_font(path, bytes, ...args) {
+  record('register_virtual_font', [path, bytes.byteLength, ...args]);
+}
+
+export function docx_missing_fonts(...args) {
+  record('docx_missing_fonts', args);
+  return globalThis.__docxMissingFonts ?? [];
+}
+
+export function docx_relayout(...args) {
+  record('docx_relayout', args);
+  return marks().pages;
+}
+
+export function docx_fonts(...args) {
+  record('docx_fonts', args);
+  return marks().fonts ?? [];
+}
+
 // Текстовые выгрузки: у каждой свой узнаваемый ответ, чтобы тест видел, какая
 // именно функция ответила на запрос формата.
 

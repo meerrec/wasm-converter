@@ -17,15 +17,15 @@ Rust-тест гейта считает его сам — иначе прове�
 результата поля — рекурсивно; `trim()`, пустые строки выброшены; сноски, концевые
 сноски, комментарии и колонтитулы в список не входят.
 
-Кандидаты — все 118 фикстур минус `broken/`, `alternate_content/` (mammoth читает
+Кандидаты — все 120 фикстур минус `broken/`, `alternate_content/` (mammoth читает
 `mc:Fallback`, мы `mc:Choice`), `track_changes/` (наши non-goal) и `notes/`
-(mammoth выносит их отдельно): 96.
+(mammoth выносит их отдельно): 98.
 
 ## Оракул
 
 [`test-fixtures/docx/mammoth-oracle.json`](../../test-fixtures/docx/mammoth-oracle.json)
 пишет тот же скрипт: заголовок (`generator`, `mammoth`, `threshold`,
-`min_comparable`, `candidates`) и `fixtures` — по записи на каждую из 118 фикстур,
+`min_comparable`, `candidates`) и `fixtures` — по записи на каждую из 120 фикстур,
 ключи по возрастанию:
 
 - `comparable` — фикстура входит в набор и mammoth её прочитал;
@@ -43,7 +43,7 @@ Rust-тест гейта считает его сам — иначе прове�
 - `expected` — расхождение принято и объяснено (политика mammoth или наше решение);
   **остаётся в знаменателе метрики**;
 - `non-goal` — фикстура вне области сравнения (элемента нет в модели v1 или его не
-  читает mammoth); **выводится из знаменателя**, потолок — 8 из 96;
+  читает mammoth); **выводится из знаменателя**, потолок — 8 из 98;
 - `bug` — дефект нашего парсера;
 - `unclassified` — решение не принято — значение по умолчанию.
 
@@ -56,14 +56,14 @@ Rust-тест гейта считает его сам — иначе прове�
 
 | Метрика | Значение |
 |---|---|
-| Кандидатов | 96 |
-| Сопоставимо (mammoth прочитал) | 96 |
-| `match` | 94 |
+| Кандидатов | 98 |
+| Сопоставимо (mammoth прочитал) | 98 |
+| `match` | 96 |
 | `expected` | 0 |
 | `non-goal` | 2 |
 | `bug` | 0 |
 | `unclassified` | 0 |
-| Доля match / (кандидаты − non-goal) | 94/94 = 1.0000 (порог 0.95) |
+| Доля match / (кандидаты − non-goal) | 96/96 = 1.0000 (порог 0.95) |
 | Гейт | пройден |
 
 ## Кандидаты
@@ -86,6 +86,7 @@ Rust-тест гейта считает его сам — иначе прове�
 | `cjk/japanese` | match | — | 1 / 1 |
 | `cjk/korean` | match | — | 1 / 1 |
 | `cjk/mixed_latin` | match | — | 1 / 1 |
+| `cjk/runtime_substitutes` | match | — | 2 / 2 |
 | `cjk/vertical_text` | match | — | 1 / 1 |
 | `columns/three_unequal` | match | — | 4 / 4 |
 | `columns/two_equal` | match | — | 5 / 5 |
@@ -133,6 +134,7 @@ Rust-тест гейта считает его сам — иначе прове�
 | `pagination/keep_next_tall` | match | — | 5 / 5 |
 | `pagination/widow_orphan` | match | — | 10 / 10 |
 | `rtl/arabic_basic` | match | — | 1 / 1 |
+| `rtl/arabic_noto` | match | — | 1 / 1 |
 | `rtl/hebrew_basic` | match | — | 1 / 1 |
 | `rtl/mixed_direction` | match | — | 1 / 1 |
 | `rtl/rtl_numbered_list` | match | — | 3 / 3 |

@@ -25,21 +25,23 @@ pub fn collect_faces(faces: impl IntoIterator<Item = (bool, bool)>) -> FaceSet {
     set
 }
 
-/// Символы текста команд страницы по начертаниям.
+/// Символы текста команд страницы по ключу начертания.
 ///
-/// Ключ — [`Face`], а не [`FontId`]: зонды идут до сессии, и id шрифтов ещё не
-/// существует. Обратное сопоставление делает `face_of`: у DOCX и PPTX это
+/// Ключ — [`Face`] у XLSX/PPTX и пара `(семейство, Face)` у DOCX, а не
+/// [`FontId`]: зонды идут до сессии, и id шрифтов ещё не существует. Обратное
+/// сопоставление делает `face_of`: у DOCX и PPTX это
 /// [`EmbeddedFonts::face`](crate::fonts::EmbeddedFonts::face), у XLSX — тот же
-/// метод на его `fonts`.
+/// метод на его `fonts`; семейство DOCX добавляет через
+/// [`EmbeddedFonts::family`](crate::fonts::EmbeddedFonts::family).
 ///
 /// Источник — те же операции, что уйдут в запись: пре-скан текста по элементам
 /// раскладки разошёлся бы с отрисовкой при первой же правке.
 #[must_use]
-pub fn collect_text_glyphs<'a>(
+pub fn collect_text_glyphs<'a, K: Ord>(
     ops: impl IntoIterator<Item = &'a Op>,
-    face_of: impl Fn(&FontId) -> Face,
-) -> BTreeMap<Face, BTreeSet<char>> {
-    let mut glyphs: BTreeMap<Face, BTreeSet<char>> = BTreeMap::new();
+    face_of: impl Fn(&FontId) -> K,
+) -> BTreeMap<K, BTreeSet<char>> {
+    let mut glyphs: BTreeMap<K, BTreeSet<char>> = BTreeMap::new();
     for op in ops {
         if let Op::WriteText { font, items, .. } = op {
             let set = glyphs.entry(face_of(font)).or_default();

@@ -12,11 +12,11 @@
 - **CLI** `@meerrec/cli`: `convert` и `batch` на тех же wasm-модулях, с
   пулом воркеров; работает под Node, Bun и Deno (см.
   [`packages/cli/README.md`](packages/cli/README.md)).
-- Монорепозиторий: пятнадцать Rust-крейтов (`core`, `render`, `xlsx`, `docx`,
-  четыре PPTX-крейта, `pdf`, пять wasm-модулей и общий `wasm-common`) и
-  десять JS/TS-пакетов (`@meerrec/core`, `@meerrec/cli`, `@meerrec/wasm`,
-  `@meerrec/wasm-docx`, `@meerrec/wasm-pdf`, `@meerrec/wasm-pptx`,
-  `@meerrec/wasm-pptx-pdf` и обёртки `@meerrec/react`/`vue`/`svelte`).
+- Монорепозиторий: двадцать один Rust-крейт (`core`, `render`, `xlsx`,
+  `docx`, четыре PPTX-крейта, `pdf`, `odf`, `xlsb`, девять wasm-модулей и
+  общий `wasm-common`) и пятнадцать JS/TS-пакетов (`@meerrec/core`,
+  `@meerrec/cli`, `@meerrec/fonts`, девять `@meerrec/wasm*` и обёртки
+  `@meerrec/react`/`vue`/`svelte`).
 
 ## Статус
 
@@ -24,7 +24,7 @@
 раскладка DOCX и XLSX, оба транспорта кадра first-class, просмотрщики,
 экспорт PDF/Markdown/HTML/текста, CLI с батч-конвертацией, оракул против
 LibreOffice, бенчмарки против JS-библиотек; спайк LibreOffice-WASM закрыт
-решением no-go. Текущий релиз — `2.3.1`, тег `v2.3.1`: четырнадцать пакетов
+решением no-go. Текущий релиз — `2.3.1`, тег `v2.3.1`: пятнадцать пакетов
 `@meerrec/*@2.3.1` в npmjs.org — основной реестр, установка без токена
 ([ADR-0027](docs/adr/0027-npmjs-primary-registry.md); GitHub Packages —
 зеркало, crates.io — non-goal,
@@ -98,9 +98,9 @@ GitHub Pages не отдаёт заголовки cross-origin isolation (COOP/C
 
 ### Установка
 
-Четырнадцать пакетов `@meerrec/*` версии `2.3.1`: `core`, `wasm`, `wasm-docx`,
-`wasm-pdf`, `wasm-pptx`, `wasm-pptx-pdf`, `wasm-xlsb`, `wasm-ods`, `wasm-odt`,
-`wasm-odp`, `cli`, `react`, `vue`, `svelte`.
+Пятнадцать пакетов `@meerrec/*` версии `2.3.1`: `core`, `fonts`, `wasm`,
+`wasm-docx`, `wasm-pdf`, `wasm-pptx`, `wasm-pptx-pdf`, `wasm-xlsb`, `wasm-ods`,
+`wasm-odt`, `wasm-odp`, `cli`, `react`, `vue`, `svelte`.
 Основной реестр — `registry.npmjs.org`, установка без токена
 ([ADR-0027](docs/adr/0027-npmjs-primary-registry.md)); **GitHub Packages** —
 действующее зеркало (нужна авторизация и `~/.npmrc`):
@@ -193,6 +193,39 @@ viewer.destroy();
 
 Без `docxWasm` открытие `.docx` вернёт внятную ошибку вместо страниц; без
 `pdfWasm` — ошибку вернёт экспорт в PDF.
+
+В бинарник вшит только Carlito; если документ просит другую family, её
+байты загружает вызывающий. `viewer.missingFonts` перечисляет недостающие
+семейства, `loadFontsForDocument` скачивает их, регистрирует и пересчитывает
+раскладку ([ADR-0060](docs/adr/0060-runtime-font-loading.md)). Шрифт — сетевой
+ассет, размер бандла не растёт; неудачная загрузка оставляет Carlito.
+
+```ts
+import { extraFontAsset } from '@meerrec/fonts';
+
+const viewer = await createDocxViewer(host, { docxWasm, pdfWasm });
+await viewer.open(bytes);
+if (viewer.missingFonts.length > 0) {
+  await loadFontsForDocument(viewer, (family) => {
+    const asset = extraFontAsset(family);
+    return asset === undefined ? null : `/fonts/${asset.file}`;
+  });
+}
+```
+
+Готовый набор файлов — пакет [`@meerrec/fonts`](packages/fonts/README.md):
+Carlito, Noto Naskh Arabic, Liberation Mono/Sans/Serif, OpenSymbol и открытые
+заменители гарнитур Microsoft (Arial → Arimo, Times New Roman → Tinos, Georgia
+→ Gelasio, Segoe UI → Selawik, Cambria → Caladea, Verdana и Lucida Sans →
+DejaVu Sans, Garamond → EB Garamond, Microsoft YaHei → Noto Sans SC, NSimSun →
+Noto Serif SC). Заменители регистрируются под именем семейства из документа,
+поэтому `w:rFonts` находит их без правок движка; у Arial, Times New Roman,
+Georgia и Segoe UI advance совпадает с оригиналом до единицы, у стилистических
+заменителей переносы различаются. Полные CJK загружаются только при наличии
+соответствующих семейств, а для подписей меню используются отдельные previews
+([ADR-0062](docs/adr/0062-on-demand-cjk-and-font-previews.md)). Aptos не
+поддержан — открытого клона нет, и семейство остаётся в `missingFonts`
+([ADR-0061](docs/adr/0061-font-asset-package.md)).
 
 ### Правка текста
 
@@ -315,22 +348,27 @@ round-trip < 1 мс на SAB против < 3 мс на буферах (RPC-сл
 
 | Ассет | Факт (gzip) | Бюджет |
 |---|---|---|
-| `@meerrec/core` xlsx-worker.js / docx-worker.js | 9,42 / 9,25 КБ | 550 / 550 КБ |
-| `@meerrec/core` pptx-worker.js / index.js | 9,09 / 17,24 КБ | 550 / 200 КБ |
-| `wasm (viewer)` — основной модуль (XLSX) | 482,58 КБ | 490 КБ |
-| `wasm (docx)` — ленивый модуль DOCX | 424,89 КБ | 425 КБ |
-| `wasm (pptx)` — ленивый просмотр PPTX | 224,09 КБ | 480 КБ |
-| `wasm (pptx-pdf)` — экспорт PPTX в PDF | 781,53 КБ | 800 КБ |
-| `wasm (pdf)` — ленивый модуль PDF | 1,05 МБ | 1050 КБ |
-| `@meerrec/react` / `@meerrec/vue` | 562 / 486 Б | 25 КБ каждый |
+| `@meerrec/core` xlsx-worker.js / docx-worker.js | 11,14 / 10,81 КБ | 550 / 550 КБ |
+| `@meerrec/core` pptx-worker.js / index.js | 10,41 / 25,97 КБ | 550 / 200 КБ |
+| `wasm (viewer)` — основной модуль (XLSX) | 495,99 КБ | 500 КБ |
+| `wasm (docx)` — ленивый модуль DOCX | 433,60 КБ | 435 КБ |
+| `wasm (pptx)` — ленивый просмотр PPTX | 225,51 КБ | 480 КБ |
+| `wasm (pptx-pdf)` — экспорт PPTX в PDF | 815,14 КБ | 830 КБ |
+| `wasm (pdf)` — ленивый модуль PDF | 1,11 МБ | 1120 КБ |
+| `@meerrec/react` / `@meerrec/vue` | 558 / 486 Б | 25 КБ каждый |
+| `@meerrec/fonts` — манифест ассетов | 685 Б | 5 КБ |
 
-Замеры — `pnpm size-limit` от 27.10.2026. Модули DOCX, PPTX и PDF грузятся по
+Замеры — `pnpm size-limit` от 02.12.2026. Модули DOCX, PPTX и PDF грузятся по
 требованию; PDF после ухода с printpdf на собственный бэкенд похудел на 31 %
 gzip. Бюджет основного модуля поднят в Спринте 12 из-за вшитых поднаборов
 Carlito (превью рисует той же гарнитурой, что и PDF), а в 2.0.2 — до 490 КБ
 под правку ячеек ([ADR-0043](docs/adr/0043-runtime-text-edits.md)). Модуль DOCX
-стоит впритык к бюджету — 424,89 из 425 КБ: следующий рост требует либо выноса
-шрифтов, либо осознанного пересмотра лимита. Источники остальных чисел —
+занимает 433,60 из 435 КБ: шрифты в рантайме
+([ADR-0060](docs/adr/0060-runtime-font-loading.md)) бюджета не двигали — они
+приходят по сети, а не вшиваются в бинарник; parse-only `docx_font_families`
+для ленивого CLI добавил небольшой экспорт ([ADR-0062](docs/adr/0062-on-demand-cjk-and-font-previews.md)).
+`@meerrec/fonts` — только манифест: сами файлы лежат в `fonts/` пакета и берутся
+по URL ([ADR-0061](docs/adr/0061-font-asset-package.md)). Источники остальных чисел —
 [ROADMAP.md](ROADMAP.md) §9 и [docs/bench-js.md](docs/bench-js.md).
 
 ## Ограничения

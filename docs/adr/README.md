@@ -63,6 +63,9 @@
 | 0057 | Несоответствие desktop-захвата и конверта manifest — экранные режимы, среда и синтетический `capture-only` | [`0057-desktop-capture-envelope-mismatch.md`](0057-desktop-capture-envelope-mismatch.md) |
 | 0058 | Шрифт эталона strict-viewer — Carlito в среде захвата и проверка `pdffonts` | [`0058-reference-font-environment.md`](0058-reference-font-environment.md) |
 | 0059 | Чтение `visual-diff` текста — глифовое расхождение ожидаемо, вёрстка нет | [`0059-glyph-diff-expectation.md`](0059-glyph-diff-expectation.md) |
+| 0060 | Шрифты в рантайме — регистрация семейства из JS вместо вшивания в бинарник | [`0060-runtime-font-loading.md`](0060-runtime-font-loading.md) |
+| 0061 | `@meerrec/fonts` — пакет шрифтовых ассетов и открытые заменители гарнитур Microsoft | [`0061-font-asset-package.md`](0061-font-asset-package.md) |
+| 0062 | Полные CJK по требованию, font previews и доступный выбор гарнитуры | [`0062-on-demand-cjk-and-font-previews.md`](0062-on-demand-cjk-and-font-previews.md) |
 
 ADR-0057 — предложение: фиксирует долг из ADR-0056, расширение схемы отложено
 до отдельного решения. ADR-0058 — принято: фикстуры объявляют Carlito,

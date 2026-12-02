@@ -44,17 +44,17 @@ pub fn set_cancel(flag: bool) {
 }
 
 /// Открытый документ: разобранная модель, реестр шрифтов и готовая раскладка.
-struct OpenDoc {
+pub(crate) struct OpenDoc {
     /// Модель документа: кадру она не нужна — раскладка уже посчитана, — но
     /// [`docx_images`] и [`docx_image_bytes`] берут из неё медиачасти, а
     /// поиску по тексту она понадобится дальше.
-    document: Document,
+    pub(crate) document: Document,
     /// Реестр, которым мерялась раскладка; остаётся, чтобы повторная раскладка
-    /// (другой кегль, другой шрифт) не регистрировала шрифты заново.
-    #[allow(dead_code)]
-    fonts: FontRegistry,
+    /// (правка текста, динамически загруженный шрифт) не регистрировала шрифты
+    /// заново.
+    pub(crate) fonts: FontRegistry,
     /// Раскладка страниц: из неё собирается каждый кадр.
-    layout: PageLayout,
+    pub(crate) layout: PageLayout,
 }
 
 /// Открыть документ из байтов: разобрать, разложить по страницам, запомнить.
@@ -79,6 +79,10 @@ pub(crate) fn install_document(document: Document) -> Result<JsValue, JsValue> {
     // Размер LRU-кэша метрик — общий `DEFAULT_FONT_CACHE` из
     // `doc_converter_render::font`.
     let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
+    // Шрифты, загруженные до открытия, обязаны участвовать в первом же расчёте
+    // переносов: иначе документ открылся бы на Carlito, а правильный вид
+    // появился бы только после явной перераскладки.
+    crate::font_api::apply_pending(&mut fonts);
     let laid_out = CANCEL.with(|cancelled| {
         layout_document_with_cancel(&document, &LayoutOptions::default(), &mut fonts, cancelled)
     });
@@ -343,6 +347,36 @@ pub fn docx_open_bytes(bytes: js_sys::Uint8Array) -> Result<JsValue, JsValue> {
 /// Общая с [`crate::export_api`]: у обоих путей ошибки одного вида.
 pub(crate) fn to_js(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
+}
+
+/// Доступ к открытому документу целиком — для [`crate::font_api`].
+///
+/// `None` — документ не открыт. Замыкание выполняется под заимствованием
+/// `DOC`: вызывающий не должен сам трогать `DOC` внутри.
+pub(crate) fn with_open<T>(read: impl FnOnce(&mut OpenDoc) -> T) -> Option<T> {
+    DOC.with(|doc| doc.borrow_mut().as_mut().map(read))
+}
+
+/// Доступ к реестру шрифтов открытого документа — для [`crate::font_api`].
+///
+/// `None` — документ не открыт: тогда шрифт копится в ожидающих.
+pub(crate) fn with_open_fonts<T>(write: impl FnOnce(&mut FontRegistry) -> T) -> Option<T> {
+    with_open(|open| write(&mut open.fonts))
+}
+
+/// Выполнить операцию под флагом отмены (ADR-0032).
+pub(crate) fn cancel_flag<T>(run: impl FnOnce(&Cell<bool>) -> T) -> T {
+    CANCEL.with(run)
+}
+
+/// Погасить флаг отмены: он одноразовый (ADR-0032).
+pub(crate) fn reset_cancel() {
+    CANCEL.with(|cancelled| cancelled.set(false));
+}
+
+/// Размеры страниц раскладки — для [`crate::font_api`].
+pub(crate) fn page_infos_of(layout: &PageLayout) -> Vec<PageInfoWire> {
+    page_infos(layout)
 }
 
 /// Доступ к раскладке открытого документа — для [`crate::text_api`].

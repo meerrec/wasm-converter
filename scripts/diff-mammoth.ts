@@ -72,8 +72,15 @@ const MAX_NON_GOAL = 8;
  * 93 → 96 пробелы матрицы: `fields/toc_ref` (TOC и REF, mammoth читает кэш
  * сложных полей), `images/inline_jpeg_emf` (текст подписи) и
  * `pagination/keep_next_tall` — тоже обычные кандидаты.
+ *
+ * 96 → 97 динамические шрифты: `rtl/arabic_noto` — тот же арабский абзац, что
+ * `rtl/arabic_basic`, но с явным `w:rFonts`; mammoth читает его как обычный
+ * текст, поэтому он кандидат, а не исключение.
+ *
+ * 97 → 98 CJK-заменители: `cjk/runtime_substitutes` проверяет гарнитуры в PDF,
+ * а для mammoth это обычный китайский текст двух прямых runs.
  */
-const EXPECTED_CANDIDATES = 96;
+const EXPECTED_CANDIDATES = 98;
 
 /**
  * Категории вне набора кандидатов и почему — причина называет сторону:

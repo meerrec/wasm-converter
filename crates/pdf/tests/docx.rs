@@ -554,3 +554,389 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     files.sort();
     files
 }
+
+// --- Гарнитуры, загруженные вызывающим (`export_docx_with_fonts`) ---
+
+/// Переименовать семейство TTF/OTF в записи `name`.
+///
+/// PDF называет встроенную программу PostScript-именем из файла, поэтому
+/// регистрация под другим именем семейства сама по себе `/BaseFont` не меняет:
+/// тесту нужна программа, чьё лицо отличается от Carlito. Меняются записи
+/// `FAMILY_NAME` (1), `FULL_FONT_NAME` (4), `POSTSCRIPT_NAME` (6) и
+/// `TYPOGRAPHIC_FAMILY` (16) во всех платформах; контрольные суммы таблицы и
+/// `head` не трогаются — их пересчитывает `subsetter`, а разбору `skrifa` они
+/// не мешают.
+fn rename_family(font: &[u8], family: &str, postscript: &str) -> Vec<u8> {
+    let mut bytes = font.to_vec();
+    let count = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+    let mut name_table = None;
+    for record in 0..count {
+        let at = 12 + record * 16;
+        let tag = &bytes[at..at + 4];
+        let offset = u32::from_be_bytes(bytes[at + 8..at + 12].try_into().expect("4 байта"));
+        let length = u32::from_be_bytes(bytes[at + 12..at + 16].try_into().expect("4 байта"));
+        if tag == b"name" {
+            name_table = Some((offset as usize, length as usize));
+        }
+    }
+    let (offset, length) = name_table.expect("у TTF есть таблица name");
+    let table = bytes[offset..offset + length].to_vec();
+    let string_count = usize::from(u16::from_be_bytes([table[2], table[3]]));
+    let storage = usize::from(u16::from_be_bytes([table[4], table[5]]));
+    // Подмена строк на месте невозможна (длина другая): собираем новое
+    // хранилище и новый массив записей, не меняя порядок и идентификаторы.
+    let mut strings = Vec::new();
+    let mut rebuilt = Vec::with_capacity(string_count);
+    for index in 0..string_count {
+        let at = 6 + index * 12;
+        let platform = u16::from_be_bytes([table[at], table[at + 1]]);
+        let encoding = u16::from_be_bytes([table[at + 2], table[at + 3]]);
+        let language = u16::from_be_bytes([table[at + 4], table[at + 5]]);
+        let name_id = u16::from_be_bytes([table[at + 6], table[at + 7]]);
+        let value_len = usize::from(u16::from_be_bytes([table[at + 8], table[at + 9]]));
+        let value_at = storage + usize::from(u16::from_be_bytes([table[at + 10], table[at + 11]]));
+        let original = table[value_at..value_at + value_len].to_vec();
+        let value = match name_id {
+            1 | 4 | 16 => encode_name(platform, family),
+            6 => encode_name(platform, postscript),
+            _ => original,
+        };
+        let at = strings.len();
+        strings.extend_from_slice(&value);
+        rebuilt.push((platform, encoding, language, name_id, value.len(), at));
+    }
+    let mut table_bytes = Vec::with_capacity(6 + rebuilt.len() * 12 + strings.len());
+    table_bytes.extend_from_slice(&0_u16.to_be_bytes());
+    table_bytes.extend_from_slice(
+        &u16::try_from(rebuilt.len())
+            .expect("записей немного")
+            .to_be_bytes(),
+    );
+    table_bytes.extend_from_slice(
+        &u16::try_from(6 + rebuilt.len() * 12)
+            .expect("заголовок мал")
+            .to_be_bytes(),
+    );
+    for (platform, encoding, language, name_id, len, at) in rebuilt {
+        for value in [
+            platform,
+            encoding,
+            language,
+            name_id,
+            u16::try_from(len).expect("строка короткая"),
+            u16::try_from(at).expect("хранилище маленькое"),
+        ] {
+            table_bytes.extend_from_slice(&value.to_be_bytes());
+        }
+    }
+    table_bytes.extend_from_slice(&strings);
+
+    // Новые строки не обязаны помещаться на место старых, поэтому таблица
+    // дописывается в конец файла, а её запись каталога получает новые сдвиг и
+    // длину. Контрольные суммы пересчитывает `subsetter` при подрезке.
+    let new_offset = bytes.len();
+    let new_length = table_bytes.len();
+    bytes.extend_from_slice(&table_bytes);
+    for record in 0..count {
+        let at = 12 + record * 16;
+        if &bytes[at..at + 4] == b"name" {
+            bytes[at + 8..at + 12].copy_from_slice(
+                &u32::try_from(new_offset)
+                    .expect("файл маленький")
+                    .to_be_bytes(),
+            );
+            bytes[at + 12..at + 16].copy_from_slice(
+                &u32::try_from(new_length)
+                    .expect("таблица маленькая")
+                    .to_be_bytes(),
+            );
+        }
+    }
+    bytes
+}
+
+/// Строка записи `name`: Unicode-платформы пишут UTF-16BE, остальные — байты.
+fn encode_name(platform: u16, value: &str) -> Vec<u8> {
+    if platform == 0 || platform == 3 {
+        value.encode_utf16().flat_map(u16::to_be_bytes).collect()
+    } else {
+        value.as_bytes().to_vec()
+    }
+}
+
+/// Все имена `/BaseFont` в документе (Type0 и его потомки дают одинаковое).
+fn base_fonts(pdf: &Pdf) -> Vec<String> {
+    let mut names = Vec::new();
+    for object in pdf.objects.values() {
+        let Ok(dict) = object.as_dict() else {
+            continue;
+        };
+        let Ok(base) = dict.get(b"BaseFont") else {
+            continue;
+        };
+        if let Ok(name) = base.as_name() {
+            names.push(String::from_utf8_lossy(name).into_owned());
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Программы `FontFile2` всех встроенных шрифтов — содержимое, не имена.
+fn embedded_programs(pdf: &Pdf) -> Vec<Vec<u8>> {
+    let mut programs = Vec::new();
+    for object in pdf.objects.values() {
+        let Ok(dict) = object.as_dict() else {
+            continue;
+        };
+        let Ok(file) = dict.get(b"FontFile2") else {
+            continue;
+        };
+        let id = file.as_reference().expect("FontFile2 — ссылка");
+        let stream = pdf
+            .get_object(id)
+            .and_then(lopdf::Object::as_stream)
+            .expect("FontFile2 — поток");
+        programs.push(stream.content.clone());
+    }
+    programs
+}
+
+/// Экспорт с дополнительными гарнитурами.
+fn export_with(doc: &Document, fonts: &[(String, Vec<u8>)]) -> Vec<u8> {
+    PdfExporter::new(PdfOptions::default())
+        .export_docx_with_fonts(doc, fonts)
+        .expect("документ с гарнитурами экспортируется")
+}
+
+/// Назвать первый run первого абзаца гарнитурой `family`.
+fn set_first_run_family(doc: &mut Document, family: &str) {
+    let Some(BlockItem::Paragraph(paragraph)) = doc.body.items.first_mut() else {
+        panic!("фикстура начинается с абзаца");
+    };
+    let Some(Inline::Run(run)) = paragraph.runs.first_mut() else {
+        panic!("у абзаца есть run");
+    };
+    run.rpr.r_fonts = Some(doc_converter_docx::RFonts {
+        ascii: Some(family.to_owned()),
+        h_ansi: Some(family.to_owned()),
+        cs: Some(family.to_owned()),
+        east_asia: None,
+        hint: None,
+    });
+}
+
+#[test]
+fn extra_family_is_embedded_and_used_by_its_runs() {
+    let mut doc = document("fonts/system_font_fallback.docx");
+    set_first_run_family(&mut doc, "Test Family");
+
+    let bold = doc_converter_render::font::bold_font_bytes();
+    let custom = rename_family(bold, "Test Family", "TestFamily-Regular");
+    let bytes = export_with(&doc, &[("Test Family".to_owned(), custom.clone())]);
+    let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
+
+    let names = base_fonts(&pdf);
+    assert!(
+        names
+            .iter()
+            .any(|name| name.ends_with("+TestFamily-Regular")),
+        "программа зарегистрированного семейства встроена: {names:?}"
+    );
+    assert!(
+        names.iter().any(|name| name.ends_with("+Carlito-Regular")),
+        "умолчание встроено рядом: {names:?}"
+    );
+
+    let page = *pdf.get_pages().values().next().expect("страница есть");
+    let runs = text_runs(&pdf, page);
+    let fonts = pdf.get_page_fonts(page).expect("шрифты страницы");
+    let resource = |needle: &str| {
+        let (resource, _) = runs
+            .iter()
+            .find(|(_, run)| run.contains(needle))
+            .unwrap_or_else(|| panic!("строка {needle:?} не найдена"));
+        let font = fonts
+            .iter()
+            .find(|(name, _)| name.as_slice() == resource.as_bytes())
+            .map(|(_, font)| *font)
+            .expect("ресурс шрифта есть");
+        let base = font
+            .get(b"BaseFont")
+            .and_then(lopdf::Object::as_name)
+            .expect("у шрифта есть BaseFont");
+        String::from_utf8_lossy(base).into_owned()
+    };
+    assert!(
+        resource("Times New Roman").ends_with("+TestFamily-Regular"),
+        "run с зарегистрированной гарнитурой выведен её программой"
+    );
+    assert!(
+        !resource("Wingdings").ends_with("+TestFamily-Regular"),
+        "незарегистрированная гарнитура остаётся на умолчании"
+    );
+}
+
+#[test]
+fn two_extra_families_embed_distinct_programs() {
+    // Фикстура называет Times New Roman и Wingdings, поэтому семейства
+    // подставляются в её первые два абзаца: иначе ни одно из них не встретится
+    // на странице и встраивать было бы нечего.
+    let mut doc = document("fonts/system_font_fallback.docx");
+    for (index, family) in ["Test Family", "Second Family"].into_iter().enumerate() {
+        let Some(BlockItem::Paragraph(paragraph)) = doc.body.items.get_mut(index) else {
+            panic!("у фикстуры есть абзац {index}");
+        };
+        let Some(Inline::Run(run)) = paragraph.runs.first_mut() else {
+            panic!("у абзаца {index} есть run");
+        };
+        run.rpr.r_fonts = Some(doc_converter_docx::RFonts {
+            ascii: Some(family.to_owned()),
+            h_ansi: Some(family.to_owned()),
+            cs: Some(family.to_owned()),
+            east_asia: None,
+            hint: None,
+        });
+    }
+    let regular = doc_converter_render::font::default_font_bytes();
+    let bold = doc_converter_render::font::bold_font_bytes();
+    let first = rename_family(regular, "Test Family", "TestFamily-Regular");
+    let second = rename_family(bold, "Second Family", "SecondFamily-Regular");
+    let bytes = export_with(
+        &doc,
+        &[
+            ("Test Family".to_owned(), first),
+            ("Second Family".to_owned(), second),
+        ],
+    );
+    let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
+    let names = base_fonts(&pdf);
+    for expected in ["+TestFamily-Regular", "+SecondFamily-Regular"] {
+        assert!(
+            names.iter().any(|name| name.ends_with(expected)),
+            "встроена программа {expected}: {names:?}"
+        );
+    }
+    let programs = embedded_programs(&pdf);
+    let unique: std::collections::BTreeSet<&[u8]> = programs.iter().map(Vec::as_slice).collect();
+    assert_eq!(
+        unique.len(),
+        programs.len(),
+        "каждая гарнитура встроена своей программой, а не копией Carlito"
+    );
+}
+
+#[test]
+fn unknown_family_still_exports_on_the_default_font() {
+    let doc = document("fonts/system_font_fallback.docx");
+    let bytes = export(&doc);
+    let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
+    let names = base_fonts(&pdf);
+    assert!(
+        names.iter().all(|name| name.contains("+Carlito-")),
+        "без зарегистрированных шрифтов всё выводится умолчанием: {names:?}"
+    );
+}
+
+#[test]
+fn noto_fixture_embeds_the_registered_arabic_family() {
+    // Настоящего Noto в пакете нет (файл лицензионно и размером тяжёлый),
+    // поэтому роль гарнитуры играет переименованный Carlito Bold: для PDF
+    // важно, что `/BaseFont` называет лицо зарегистрированного семейства, а
+    // не умолчание.
+    let doc = document("rtl/arabic_noto.docx");
+    let bold = doc_converter_render::font::bold_font_bytes();
+    let noto = rename_family(bold, "Noto Naskh Arabic", "NotoNaskhArabic-Regular");
+    let bytes = export_with(&doc, &[("Noto Naskh Arabic".to_owned(), noto)]);
+    let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
+    let names = base_fonts(&pdf);
+    assert!(
+        names
+            .iter()
+            .any(|name| name.ends_with("+NotoNaskhArabic-Regular")),
+        "арабская строка встроена своей гарнитурой: {names:?}"
+    );
+    assert!(
+        names.iter().any(|name| name.ends_with("+Carlito-Regular")),
+        "умолчание остаётся для остального документа: {names:?}"
+    );
+
+    // Та же фикстура без зарегистрированной гарнитуры — фолбэк, а не ошибка.
+    let fallback = export(&doc);
+    let pdf = Pdf::load_mem(&fallback).expect("PDF фолбэка разбирается lopdf");
+    let names = base_fonts(&pdf);
+    assert!(
+        names.iter().all(|name| name.contains("+Carlito-")),
+        "без регистрации Noto строка выводится умолчанием: {names:?}"
+    );
+}
+
+#[test]
+fn cjk_runtime_substitutes_embed_noto_subsets_and_preserve_text() {
+    const YAHEI_TEXT: &str = "微软雅黑：简体中文运行时替换。";
+    const NSIMSUN_TEXT: &str = "新宋体：另一个中文段落用于字体子集。";
+
+    let doc = document("cjk/runtime_substitutes.docx");
+    let font_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/fonts/fonts");
+    // Полные CJK-программы остаются вне тестового бинарника: читаем их только
+    // на время экспорта, как браузерный runtime, а не через include_bytes.
+    let read_font = |name: &str| {
+        let path = font_dir.join(name);
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let sans = read_font("notosanssc-regular.ttf");
+    let serif = read_font("notoserifsc-regular.ttf");
+    let smallest_full = sans.len().min(serif.len());
+
+    let bytes = export_with(
+        &doc,
+        &[
+            ("Microsoft YaHei".to_owned(), sans),
+            ("NSimSun".to_owned(), serif),
+        ],
+    );
+    let pdf = Pdf::load_mem(&bytes).expect("PDF с CJK-заменителями разбирается lopdf");
+    let names = base_fonts(&pdf);
+    for expected in ["+NotoSansSC-Regular", "+NotoSerifSC-Regular"] {
+        assert!(
+            names.iter().any(|name| name.ends_with(expected)),
+            "встроена программа {expected}: {names:?}"
+        );
+    }
+
+    // Текст восстанавливаем через те же ToUnicode-карты, что остальные PDF-
+    // проверки: наличие BaseFont само по себе не доказывает верные глифы.
+    let text = page_text(&bytes, 0);
+    for expected in [YAHEI_TEXT, NSIMSUN_TEXT] {
+        assert!(
+            text.contains(expected),
+            "исходный текст {expected:?} сохранился в PDF: {text:?}"
+        );
+    }
+
+    let programs = embedded_programs(&pdf);
+    assert!(
+        programs.len() >= 2,
+        "обе CJK-гарнитуры имеют встроенные программы"
+    );
+    for program in programs {
+        assert!(
+            program.len() < smallest_full,
+            "сабсет {} байт меньше каждой полной CJK-программы ({smallest_full} байт)",
+            program.len()
+        );
+    }
+}
+
+#[test]
+fn invalid_extra_font_is_an_error() {
+    let doc = document("fonts/system_font_fallback.docx");
+    let error = PdfExporter::new(PdfOptions::default())
+        .export_docx_with_fonts(&doc, &[("Broken".to_owned(), vec![0, 1, 2, 3])])
+        .expect_err("битые байты шрифта не должны молча пропускаться");
+    assert!(
+        error.to_string().contains("invalid font data"),
+        "ошибка называет шрифт: {error}"
+    );
+}

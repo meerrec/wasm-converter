@@ -63,6 +63,43 @@ export const cjkFixtures: FixtureSpec[] = [
         },
     },
     {
+        name: 'cjk/runtime_substitutes',
+        description: 'Runtime-заменители CJK: Microsoft YaHei → Noto Sans SC и NSimSun → Noto Serif SC',
+        expectedParagraphs: 2,
+        expectedTables: 0,
+        expectedImages: 0,
+        parts: packageParts({
+            body: body(
+                para('', cjkRun('微软雅黑：简体中文运行时替换。', 'Microsoft YaHei', 'zh-CN')) +
+                    para('', cjkRun('新宋体：另一个中文段落用于字体子集。', 'NSimSun', 'zh-CN')),
+            ),
+        }),
+        content: {
+            paragraphs: [
+                {
+                    text: '微软雅黑：简体中文运行时替换。',
+                    runs: [
+                        {
+                            text: '微软雅黑：简体中文运行时替换。',
+                            font: 'Microsoft YaHei',
+                            eastAsia: 'zh-CN',
+                        },
+                    ],
+                },
+                {
+                    text: '新宋体：另一个中文段落用于字体子集。',
+                    runs: [
+                        {
+                            text: '新宋体：另一个中文段落用于字体子集。',
+                            font: 'NSimSun',
+                            eastAsia: 'zh-CN',
+                        },
+                    ],
+                },
+            ],
+        },
+    },
+    {
         name: 'cjk/japanese',
         description: 'Японский: lang eastAsia="ja-JP" и правила кинсоку в настройках',
         expectedParagraphs: 1,

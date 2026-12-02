@@ -129,6 +129,20 @@ doc-converter batch './in/**/*.docx' --out ./out --format md
   wasm не проброшен — флага сжатия в CLI нет.
 - Легаси-форматы `.doc`/`.xls` не поддерживаются: нужен OOXML-пакет.
 - Каталоги обходятся без скрытых подкаталогов.
+- DOCX→PDF встраивает заменители шрифтов из `@meerrec/fonts`
+  ([ADR-0061](../../docs/adr/0061-font-asset-package.md)): Arial → Arimo,
+  Times New Roman → Tinos, Georgia → Gelasio, Segoe UI → Selawik,
+  Cambria → Caladea, Verdana → DejaVu Sans, Garamond → EB Garamond. Добавлены
+  настоящие Liberation Mono/Sans/Serif и OpenSymbol, Lucida Sans → DejaVu Sans,
+  Microsoft YaHei → Noto Sans SC, NSimSun → Noto Serif SC
+  ([ADR-0062](../../docs/adr/0062-on-demand-cjk-and-font-previews.md)). У Arial,
+  Times New Roman, Georgia и Segoe UI advance совпадает с оригиналом, у
+  остальных заменителей переносы разойдутся. Aptos не поддержан — текст
+  остаётся на Carlito. Гарнитуры Microsoft/Lucida в пакет не входят: они
+  несвободны. CLI сначала получает семейства конкретного DOCX через parse-only
+  `docx_font_families` и читает только их файлы; полные CJK не загружаются для
+  документов без Microsoft YaHei/NSimSun, а общий DejaVu кэшируется одним
+  файлом для Lucida Sans и Verdana.
 
 ## Разработка
 

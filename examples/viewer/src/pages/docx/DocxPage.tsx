@@ -7,6 +7,7 @@ import {
   LoadingOverlay,
   LogoWord,
   RibbonButton,
+  RibbonFontSelect,
   RibbonGroup,
   RibbonSelect,
   RibbonTabs,
@@ -18,9 +19,11 @@ import {
   SpellcheckDialog,
   TitleBar,
   type IconName,
+  type RibbonFontOption,
   type RibbonTab,
   type StatusZoomOption,
 } from '../../components/office/index.js';
+import { loadFontPreview } from '../../lib/font_previews.js';
 import { useDocxPage, type ExportKind } from './use_docx_page.js';
 
 /**
@@ -49,8 +52,27 @@ const TABS: RibbonTab[] = [
   { id: 'help', label: 'Справка' },
 ];
 
-/** Гарнитуры и размеры — те, что предлагает Word по умолчанию. */
-const FONTS = ['Calibri', 'Cambria', 'Times New Roman', 'Arial'];
+/**
+ * Видно реальное открытое лицо, а в `w:rFonts` уходит исходное семейство:
+ * по нему `@meerrec/fonts` находит файл заменителя при догрузке.
+ */
+const FONTS: readonly RibbonFontOption[] = [
+  { value: 'Calibri', label: 'Carlito' },
+  { value: 'Cambria', label: 'Caladea' },
+  { value: 'Times New Roman', label: 'Tinos' },
+  { value: 'Arial', label: 'Arimo' },
+  { value: 'Georgia', label: 'Gelasio' },
+  { value: 'Segoe UI', label: 'Selawik' },
+  { value: 'Verdana', label: 'DejaVu Sans' },
+  { value: 'Garamond', label: 'EB Garamond' },
+  { value: 'Liberation Mono', label: 'Liberation Mono' },
+  { value: 'Liberation Sans', label: 'Liberation Sans' },
+  { value: 'Liberation Serif', label: 'Liberation Serif' },
+  { value: 'Lucida Sans', label: 'DejaVu Sans' },
+  { value: 'Microsoft YaHei', label: 'Noto Sans SC' },
+  { value: 'NSimSun', label: 'Noto Serif SC' },
+  { value: 'OpenSymbol', label: 'OpenSymbol' },
+];
 const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '24'];
 
 /** Масштабы зума: те же, что у вьюера, и в том же виде, что в Office. */
@@ -189,6 +211,12 @@ interface HomeRibbonProps {
   editTarget: string | null;
   onEditText: (text: string) => void;
   onEditRun: () => void;
+  /** Семейства, которых документ требует, а движок не знает. */
+  missingFonts: string[];
+  /** Из них те, для которых в демо есть файл: только их и можно догрузить. */
+  loadableFonts: string[];
+  fontsBusy: boolean;
+  onLoadFonts: () => void;
   onCommand: (command: string, args?: Record<string, unknown>) => void;
 }
 
@@ -251,7 +279,19 @@ function HomeRibbon(props: HomeRibbonProps): ReactElement {
       <RibbonGroup label="Шрифт">
         <div className="ofc-stack">
           <div className="ofc-row">
-            <RibbonSelect options={FONTS} value={fontFamily} ariaLabel="Гарнитура" width={96} disabled={!props.opened} onChange={(value) => { setFontFamily(value); run('font-family', { value }); }} />
+            <RibbonFontSelect
+              id="font-family"
+              options={FONTS}
+              value={fontFamily}
+              ariaLabel="Гарнитура"
+              width={144}
+              disabled={!props.opened}
+              loadPreview={loadFontPreview}
+              onChange={(value) => {
+                setFontFamily(value);
+                run('font-family', { value });
+              }}
+            />
             <RibbonSelect options={SIZES} value={fontSize} ariaLabel="Размер шрифта" width={44} disabled={!props.opened} onChange={(value) => { setFontSize(value); run('font-size', { value: Number(value) }); }} />
             <RibbonButton icon="text-color" label="Цвет текста" disabled={!props.opened} onClick={() => { const value = window.prompt('Цвет текста RRGGBB', '000000'); if (value) run('text-color', { value }); }} />
             <RibbonButton icon="highlight" label="Выделение цветом" disabled={!props.opened} onClick={() => { const value = window.prompt('Цвет выделения', 'yellow'); if (value) run('highlight', { value }); }} />
@@ -320,6 +360,29 @@ function HomeRibbon(props: HomeRibbonProps): ReactElement {
               }}
             />
           </label>
+        </div>
+      </RibbonGroup>
+      {/* Шрифты: документ назвал гарнитуру, которой нет в движке. Кнопка
+          догружает те семейства, для которых в `@meerrec/fonts` есть файл
+          (ADR-0061), и перераскладывает документ — до этого текст меряется
+          Carlito. Семейства без файла (Aptos, SimSun) остаются в списке:
+          молчать о них значило бы выдавать неверную вёрстку за верную. */}
+      <RibbonGroup label="Шрифты">
+        <div className="ofc-stack">
+          <div className="ofc-row">
+            <RibbonButton
+              icon="font"
+              label={props.fontsBusy ? 'загрузка…' : 'догрузить'}
+              id="load-fonts"
+              disabled={props.loadableFonts.length === 0 || props.fontsBusy}
+              onClick={props.onLoadFonts}
+            />
+          </div>
+          <span className="ofc-edit-cell" id="missing-fonts">
+            {props.missingFonts.length === 0
+              ? 'все шрифты на месте'
+              : `нет: ${props.missingFonts.join(', ')}`}
+          </span>
         </div>
       </RibbonGroup>
       {/* Экспорт — первое, что делает вьюер: без открытого документа
@@ -445,6 +508,10 @@ export default function DocxPage(): ReactElement {
             editTarget={page.editTarget}
             onEditText={page.onEditText}
             onEditRun={page.onEditRun}
+            missingFonts={page.missingFonts}
+            loadableFonts={page.loadableFonts}
+            fontsBusy={page.fontsBusy}
+            onLoadFonts={page.onLoadFonts}
             onCommand={page.onCommand}
           />
         ) : (

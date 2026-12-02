@@ -59,6 +59,14 @@
 Особенности:
 
 - кэш метрик шрифтов `FontRegistry`;
+- регистрация шрифтов в рантайме: реестр `FontRegistry` per-document, вызывающий
+  передаёт байты TTF/OTF через `register_font_family`, а `missing_fonts`
+  возвращает family, которых документу не хватает (ADR-0060); файлы берутся из
+  пакета `@meerrec/fonts` — Carlito, Noto Naskh Arabic, Liberation, OpenSymbol и
+  открытые заменители гарнитур Microsoft (ADR-0061). Полные Noto Sans/Serif SC
+  загружаются только для CJK-документов; CLI сначала получает семейства через
+  parse-only `docx_font_families`, а меню демо использует отдельные previews и
+  custom listbox с реальными гарнитурами подписей (ADR-0062);
 - обработка переполнения ячеек `#####`;
 - постраничный SSIM-анализ.
 

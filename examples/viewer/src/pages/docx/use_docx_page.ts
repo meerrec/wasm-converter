@@ -7,13 +7,19 @@ import {
   type DragEvent,
   type RefObject,
 } from 'react';
-import { createDocxViewer, type DocxViewerHandle, type PageInfo } from '@meerrec/core';
+import {
+  createDocxViewer,
+  loadFontsForDocument,
+  type DocxViewerHandle,
+  type PageInfo,
+} from '@meerrec/core';
 import { publishViewer } from '../../lib/bridge.js';
 import { csvRecords } from '../../lib/csv.js';
 import { cacheStats, fileDocumentKey, getDocument, putDocument } from '../../lib/doc_cache.js';
 import { downloadBlob, exportFileName } from '../../lib/download.js';
 import { copyText, OOXML_MIME, pickFile, printPdf, readText, sharePdf } from '../../lib/file_actions.js';
 import { fetchFixture, listFixtures } from '../../lib/fixtures.js';
+import { fontUrl, hasFont } from '../../lib/font_assets.js';
 import { useEditor } from '../../lib/use_editor.js';
 import { useViewer } from '../../lib/use_viewer.js';
 import type { EditorArgs, EditorResult } from '../../editor/types.js';
@@ -73,6 +79,17 @@ export interface DocxPageController {
   onEditRun: () => void;
   /** Документ не открыт — править нечего. */
   editDisabled: boolean;
+  /**
+   * Семейства, которых документ требует, а движок не знает: их можно
+   * догрузить кнопкой «шрифты».
+   */
+  missingFonts: string[];
+  /** Из них те, для которых в демо есть файл: только их и можно догрузить. */
+  loadableFonts: string[];
+  /** Идёт загрузка шрифтов — кнопка занята. */
+  fontsBusy: boolean;
+  /** Догрузить недостающие шрифты и перераскладывать документ. */
+  onLoadFonts: () => void;
   zoom: number;
   setZoom: (zoom: number) => void;
   fixtures: string[];
@@ -112,6 +129,11 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Семейства из списка, для которых в пакете `@meerrec/fonts` есть файл. */
+function loadable(families: readonly string[]): string[] {
+  return families.filter(hasFont);
+}
+
 /**
  * Вся работа DOCX-страницы: вьюер, открытие документа, пагинация, зум, фикстуры
  * и экспорт. Страница остаётся каркасом Office и контрактом id, а состояние и
@@ -140,6 +162,9 @@ export function useDocxPage(): DocxPageController {
   /** Run под курсором: его адрес правка несёт воркеру; живёт ref'ом, а не
       состоянием — клик не обязан перерисовывать страницу. */
   const editAnchorRef = useRef<{ paragraph: number; run: number } | null>(null);
+  /** Недостающие семейства и занятость их загрузки — для кнопки «шрифты». */
+  const [missingFonts, setMissingFonts] = useState<string[]>([]);
+  const [fontsBusy, setFontsBusy] = useState(false);
 
   // Вьюер создаётся один раз за жизнь страницы и публикуется для сквозных
   // тестов: их мост к странице — `window.docConverter`.
@@ -210,6 +235,9 @@ export function useDocxPage(): DocxPageController {
       }
       setLabel(name);
       setPager({ index: viewer.pageIndex, count: viewer.pageCount });
+      // Список недостающих семейств пришёл с ответом открытия: интерфейс
+      // показывает кнопку догрузки до первого кадра.
+      setMissingFonts([...viewer.missingFonts]);
       // Новый документ — новая нумерация абзацев: адрес старой правки гасится.
       editAnchorRef.current = null;
       setEditTarget(null);
@@ -694,6 +722,35 @@ export function useDocxPage(): DocxPageController {
     });
   }, [viewer, editText, editTarget, runEditor]);
 
+  /**
+   * Догрузить недостающие шрифты: имя семейства превращается в URL манифестом
+   * `@meerrec/fonts`, загрузчик скачивает, регистрирует и перераскладывает
+   * документ. Неудача одного шрифта не мешает остальным.
+   */
+  const onLoadFonts = useCallback(() => {
+    const active = viewer;
+    if (active === null) return;
+    const wanted = loadable(active.missingFonts);
+    if (wanted.length === 0) return;
+    setFontsBusy(true);
+    setStatus(`загружаю шрифты: ${wanted.join(', ')}…`);
+    void loadFontsForDocument(active, fontUrl)
+      .then((result) => {
+        setMissingFonts([...active.missingFonts]);
+        setPager({ index: active.pageIndex, count: active.pageCount });
+        const parts = [`загружено: ${result.loaded.length}`];
+        if (result.failed.length > 0) parts.push(`не удалось: ${result.failed.join(', ')}`);
+        if (result.missing.length > 0) parts.push(`всё ещё нет: ${result.missing.join(', ')}`);
+        setStatus(`шрифты — ${parts.join('; ')}`);
+      })
+      .catch((e: unknown) => {
+        setStatus(`шрифты не загрузились: ${errorText(e)}`);
+      })
+      .finally(() => {
+        setFontsBusy(false);
+      });
+  }, [viewer]);
+
   const ready = viewer !== null;
   const opened = ready && label !== null;
   const pageInfo = pager.count === 0 ? '—' : `${pager.index + 1} / ${pager.count}`;
@@ -717,6 +774,10 @@ export function useDocxPage(): DocxPageController {
     onEditText,
     onEditRun,
     editDisabled: !opened,
+    missingFonts,
+    loadableFonts: loadable(missingFonts),
+    fontsBusy,
+    onLoadFonts,
     zoom,
     setZoom,
     fixtures,

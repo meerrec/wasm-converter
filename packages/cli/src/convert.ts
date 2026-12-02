@@ -9,6 +9,7 @@ import { dirname } from 'node:path';
 import { toDiagnostic, type ConversionStats, type PdfOptions } from '@meerrec/core';
 
 import { CliError } from './errors.js';
+import { loadExtraFonts } from './fonts.js';
 import { assertSupported, INPUT_EXTENSIONS, inputKind, type InputKind, type OutputFormat } from './formats.js';
 import { loadDocxWasm, loadOdpWasm, loadOdtWasm, loadPdfWasm, loadPptxPdfWasm, loadPptxWasm } from './wasm.js';
 
@@ -89,10 +90,26 @@ async function toPdf(kind: InputKind, bytes: Uint8Array, pdf: PdfOptions): Promi
   if (kind === 'pptx') return (await loadPptxPdfWasm()).export_pptx_pdf(bytes, options);
   if (kind === 'odp') return (await loadPptxPdfWasm()).export_odp_pdf(bytes, options);
 
+  if (kind === 'docx') {
+    // Сначала лёгкий parse-only модуль называет семейства, затем загружаются
+    // только совпавшие файлы. Экспортёр разбирает документ заново и реестра
+    // просмотрщика не видит, поэтому получает байты отдельным аргументом.
+    const docx = await loadDocxWasm();
+    const families: string[] = docx.docx_font_families(bytes);
+    const fonts = await loadExtraFonts(families);
+    const wasm = await loadPdfWasm();
+    // Правок текста у CLI нет — третий аргумент пуст.
+    return wasm.export_docx_pdf_with(
+      bytes,
+      options,
+      undefined,
+      fonts.map((font) => ({ family: font.family, bytes: font.bytes })),
+    );
+  }
+
   // Остальные PDF — через wasm-pdf. У ODT/ODS/XLSB `sheetIndex` не
   // поддерживается: документ/книга экспортируются целиком, лист не выбирается.
   const wasm = await loadPdfWasm();
-  if (kind === 'docx') return wasm.export_docx_pdf(bytes, options);
   if (kind === 'odt') return wasm.export_odt_pdf(bytes, options);
   if (kind === 'ods') return wasm.export_ods_pdf(bytes, options);
   if (kind === 'xlsb') return wasm.export_xlsb_pdf(bytes, options);
