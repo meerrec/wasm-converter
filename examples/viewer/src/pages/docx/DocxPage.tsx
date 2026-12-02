@@ -49,16 +49,19 @@ const TABS: RibbonTab[] = [
   { id: 'help', label: 'Справка' },
 ];
 
-/** Гарнитуры с лицом в движке или открытым заменителем; Aptos не предлагаем. */
+/**
+ * Видно реальное открытое лицо, а в `w:rFonts` уходит исходное семейство:
+ * по нему `@meerrec/fonts` находит файл заменителя при догрузке.
+ */
 const FONTS = [
-  'Calibri',
-  'Cambria',
-  'Times New Roman',
-  'Arial',
-  'Georgia',
-  'Segoe UI',
-  'Verdana',
-  'Garamond',
+  { label: 'Carlito', value: 'Calibri' },
+  { label: 'Caladea', value: 'Cambria' },
+  { label: 'Tinos', value: 'Times New Roman' },
+  { label: 'Arimo', value: 'Arial' },
+  { label: 'Gelasio', value: 'Georgia' },
+  { label: 'Selawik', value: 'Segoe UI' },
+  { label: 'DejaVu Sans', value: 'Verdana' },
+  { label: 'EB Garamond', value: 'Garamond' },
 ];
 const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '24'];
 

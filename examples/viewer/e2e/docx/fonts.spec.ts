@@ -57,20 +57,37 @@ const measure = async (text: string): Promise<number> => {
   return ctx.measureText(text).width;
 };
 
-test('лента предлагает все поддерживаемые гарнитуры', async ({ page }) => {
+test('лента показывает реальные заменители и передаёт исходные семейства', async ({ page }) => {
   const errors = await boot(page, '/docx');
 
-  await expect(page.getByRole('combobox', { name: 'Гарнитура', exact: true }).locator('option'))
-    .toHaveText([
-      'Calibri',
-      'Cambria',
-      'Times New Roman',
-      'Arial',
-      'Georgia',
-      'Segoe UI',
-      'Verdana',
-      'Garamond',
-    ]);
+  const select = page.getByRole('combobox', { name: 'Гарнитура', exact: true });
+  const options = select.locator('option');
+  await expect(options).toHaveText([
+    'Carlito',
+    'Caladea',
+    'Tinos',
+    'Arimo',
+    'Gelasio',
+    'Selawik',
+    'DejaVu Sans',
+    'EB Garamond',
+  ]);
+  expect(
+    await options.evaluateAll((elements) =>
+      elements.map((element) => (element as HTMLOptionElement).value),
+    ),
+  ).toEqual([
+    'Calibri',
+    'Cambria',
+    'Times New Roman',
+    'Arial',
+    'Georgia',
+    'Segoe UI',
+    'Verdana',
+    'Garamond',
+  ]);
+  await expect(select).toHaveValue('Calibri');
+  await expect(select.locator('option:checked')).toHaveText('Carlito');
 
   expect(errors).toEqual([]);
 });
