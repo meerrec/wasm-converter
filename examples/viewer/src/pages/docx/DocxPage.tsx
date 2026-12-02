@@ -49,8 +49,17 @@ const TABS: RibbonTab[] = [
   { id: 'help', label: 'Справка' },
 ];
 
-/** Гарнитуры и размеры — те, что предлагает Word по умолчанию. */
-const FONTS = ['Calibri', 'Cambria', 'Times New Roman', 'Arial'];
+/** Гарнитуры с лицом в движке или открытым заменителем; Aptos не предлагаем. */
+const FONTS = [
+  'Calibri',
+  'Cambria',
+  'Times New Roman',
+  'Arial',
+  'Georgia',
+  'Segoe UI',
+  'Verdana',
+  'Garamond',
+];
 const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '24'];
 
 /** Масштабы зума: те же, что у вьюера, и в том же виде, что в Office. */
