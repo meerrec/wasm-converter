@@ -57,6 +57,24 @@ const measure = async (text: string): Promise<number> => {
   return ctx.measureText(text).width;
 };
 
+test('лента предлагает все поддерживаемые гарнитуры', async ({ page }) => {
+  const errors = await boot(page, '/docx');
+
+  await expect(page.getByRole('combobox', { name: 'Гарнитура', exact: true }).locator('option'))
+    .toHaveText([
+      'Calibri',
+      'Cambria',
+      'Times New Roman',
+      'Arial',
+      'Georgia',
+      'Segoe UI',
+      'Verdana',
+      'Garamond',
+    ]);
+
+  expect(errors).toEqual([]);
+});
+
 test('воркер меряет текст настоящим сабсетом Carlito', async ({ page }) => {
   const workerPromise = page.waitForEvent('worker', {
     predicate: (candidate) => candidate.url().includes('docx_worker'),
