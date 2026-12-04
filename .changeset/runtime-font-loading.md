@@ -1,0 +1,21 @@
+---
+'@meerrec/core': minor
+'@meerrec/fonts': minor
+'@meerrec/cli': minor
+'@meerrec/wasm-docx': minor
+'@meerrec/wasm-pdf': minor
+---
+
+DOCX: шрифты грузятся в рантайме (ADR-0060). `viewer.missingFonts` перечисляет
+семейства, которых нет в документе, `viewer.registerFont(family, bytes)`
+регистрирует файл и пересчитывает раскладку, `loadFontsForDocument` скачивает
+недостающее по резолверу. Экспорт в PDF встраивает загруженные семейства
+(`export_docx_pdf_with`), а не только вшитый Carlito.
+
+Новый пакет `@meerrec/fonts` (ADR-0061) — шрифтовые ассеты и манифест
+«семейство → файл»: Carlito, Noto Naskh Arabic и открытые метрические
+заменители гарнитур Microsoft (Arial → Arimo, Times New Roman → Tinos,
+Georgia → Gelasio, Segoe UI → Selawik, Cambria → Caladea, Verdana → DejaVu
+Sans, Garamond → EB Garamond). Заменители регистрируются под именем семейства
+из документа. Aptos не поддержан — открытого клона нет. CLI встраивает
+заменители в DOCX→PDF.

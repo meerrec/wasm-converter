@@ -73,6 +73,13 @@ export {
 } from './render/odt_viewer.js';
 
 export {
+  loadFontsForDocument,
+  type FontTarget,
+  type LoadFontsOptions,
+  type LoadFontsResult,
+} from './font_loader.js';
+
+export {
   diagnosticError,
   formatDiagnostic,
   toDiagnostic,

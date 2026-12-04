@@ -1,0 +1,24 @@
+{
+  "metadata": {
+    "name": "rtl/arabic_noto",
+    "category": "rtl",
+    "description": "Арабский абзац: RTL-прогон с явным семейством Noto Naskh Arabic",
+    "docTitle": "Арабский абзац: RTL-прогон с явным семейством Noto Naskh Arabic",
+    "expectedParagraphs": 1,
+    "expectedTables": 0,
+    "expectedImages": 0,
+    "expectedWarnings": []
+  },
+  "content": {
+    "direction": "rtl",
+    "paragraphs": [
+      {
+        "text": "مرحبا بالعالم",
+        "style": "RtlParagraph",
+        "bidi": true,
+        "rtl": true,
+        "font": "Noto Naskh Arabic"
+      }
+    ]
+  }
+}

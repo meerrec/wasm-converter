@@ -235,10 +235,7 @@ fn apply_edits(book: &doc_converter_xlsx::Workbook, edits: JsValue) -> Result<()
 /// документа не собралась или PDF не собрался.
 #[wasm_bindgen]
 pub fn export_docx_pdf(bytes: &[u8], options: JsValue) -> Result<Vec<u8>, JsValue> {
-    let options = parse_options(options)?;
-    let document = doc_converter_docx::open(bytes.to_vec()).map_err(to_js)?;
-    let mut exporter = PdfExporter::new(options);
-    exporter.export_docx(&document).map_err(to_js)
+    export_docx_pdf_with(bytes, options, JsValue::UNDEFINED, JsValue::UNDEFINED)
 }
 
 /// Экспортировать документ ODT в PDF. Документ приходит байтами ODF и
@@ -273,11 +270,61 @@ pub fn export_docx_pdf_edits(
     options: JsValue,
     edits: JsValue,
 ) -> Result<Vec<u8>, JsValue> {
+    export_docx_pdf_with(bytes, options, edits, JsValue::UNDEFINED)
+}
+
+/// [`export_docx_pdf_edits`] с дополнительными гарнитурами: `fonts` — массив
+/// `{ family, bytes }` (`bytes` — `Uint8Array`), обычно снятый с шрифтов,
+/// которые интерфейс уже зарегистрировал в основном модуле.
+///
+/// Шрифты регистрируются до раскладки: строки меряются и рисуются одним
+/// лицом, а в PDF встраивается подмножество каждой использованной гарнитуры.
+/// `null`/`undefined` — обычный экспорт без дополнительных шрифтов.
+///
+/// # Errors
+/// Как у [`export_docx_pdf`], плюс неверный адрес run'а в снимке, нечитаемый
+/// список шрифтов и байты, не являющиеся TTF/OTF.
+#[wasm_bindgen]
+pub fn export_docx_pdf_with(
+    bytes: &[u8],
+    options: JsValue,
+    edits: JsValue,
+    fonts: JsValue,
+) -> Result<Vec<u8>, JsValue> {
     let options = parse_options(options)?;
     let document = doc_converter_docx::open(bytes.to_vec()).map_err(to_js)?;
     apply_docx_edits(&document, edits)?;
+    let fonts = parse_docx_fonts(fonts)?;
     let mut exporter = PdfExporter::new(options);
-    exporter.export_docx(&document).map_err(to_js)
+    exporter
+        .export_docx_with_fonts(&document, &fonts)
+        .map_err(to_js)
+}
+
+/// Список гарнитур из JS; пустое значение — «шрифтов не передали».
+///
+/// Разбор ручной, а не через `serde`: `Vec<u8>` в serde идёт поэлементной
+/// последовательностью, и шрифт в 180 КБ стоил бы столько же переходов
+/// JS → Rust. `Uint8Array::to_vec` копирует буфер одним вызовом.
+fn parse_docx_fonts(fonts: JsValue) -> Result<Vec<(String, Vec<u8>)>, JsValue> {
+    if fonts.is_undefined() || fonts.is_null() {
+        return Ok(Vec::new());
+    }
+    let list: js_sys::Array = fonts
+        .dyn_into()
+        .map_err(|_| JsValue::from_str("fonts must be an array of { family, bytes }"))?;
+    let mut parsed = Vec::with_capacity(list.length() as usize);
+    for entry in list.iter() {
+        let family = js_sys::Reflect::get(&entry, &JsValue::from_str("family"))?
+            .as_string()
+            .ok_or_else(|| JsValue::from_str("font family must be a string"))?;
+        let bytes = js_sys::Reflect::get(&entry, &JsValue::from_str("bytes"))?
+            .dyn_into::<js_sys::Uint8Array>()
+            .map_err(|_| JsValue::from_str("font bytes must be a Uint8Array"))?
+            .to_vec();
+        parsed.push((family, bytes));
+    }
+    Ok(parsed)
 }
 
 /// Приложить снимок правок интерфейса к заново разобранному документу.

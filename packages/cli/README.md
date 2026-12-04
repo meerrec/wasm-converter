@@ -129,6 +129,13 @@ doc-converter batch './in/**/*.docx' --out ./out --format md
   wasm не проброшен — флага сжатия в CLI нет.
 - Легаси-форматы `.doc`/`.xls` не поддерживаются: нужен OOXML-пакет.
 - Каталоги обходятся без скрытых подкаталогов.
+- DOCX→PDF встраивает заменители шрифтов из `@meerrec/fonts`
+  ([ADR-0061](../../docs/adr/0061-font-asset-package.md)): Arial → Arimo,
+  Times New Roman → Tinos, Georgia → Gelasio, Segoe UI → Selawik,
+  Cambria → Caladea, Verdana → DejaVu Sans, Garamond → EB Garamond. У Arial,
+  Times New Roman, Georgia и Segoe UI advance совпадает с оригиналом, у
+  остальных переносы разойдутся. Aptos не поддержан — текст остаётся на
+  Carlito. Гарнитуры Microsoft в пакет не входят: они несвободны.
 
 ## Разработка
 

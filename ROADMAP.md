@@ -42,13 +42,15 @@
   Firefox 105+ — реальный порог по `OffscreenCanvas`; fallback на main-thread
   не реализован (см. §3.3 п. 6).
 
-**Публичные пакеты:**
-- `@meerrec/core` — есть (вьюеры XLSX и DOCX живут в `core`)
-- `@meerrec/wasm`, `@meerrec/wasm-docx`, `@meerrec/wasm-pdf` — есть (wasm-bindgen-биндинги, ленивая загрузка)
-- `@meerrec/cli` — есть (0.1.0 → 1.0.0 в релизе)
-- `@meerrec/docx` — не выделен (вьюер DOCX живёт в `core`)
-- `@meerrec/xlsx` — не выделен (вьюер XLSX живёт в `core`)
-- `@meerrec/react` — не начат
+**Публичные пакеты** (пятнадцать, lockstep `2.3.1`):
+- `@meerrec/core` — вьюеры XLSX, DOCX и PPTX, протокол, транспорты кадра
+- `@meerrec/wasm`, `@meerrec/wasm-docx`, `@meerrec/wasm-pdf`, `@meerrec/wasm-pptx`,
+  `@meerrec/wasm-pptx-pdf`, `@meerrec/wasm-xlsb`, `@meerrec/wasm-ods`,
+  `@meerrec/wasm-odt`, `@meerrec/wasm-odp` — wasm-bindgen-биндинги, ленивая загрузка
+- `@meerrec/fonts` — шрифтовые ассеты и манифест «семейство → файл» (ADR-0061)
+- `@meerrec/cli` — `convert`/`batch` на тех же wasm-модулях
+- `@meerrec/react`, `@meerrec/vue`, `@meerrec/svelte` — обёртки над вьюерами
+- `@meerrec/docx`, `@meerrec/xlsx` — не выделены (вьюеры живут в `core`)
 
 **Rust-крейты (в workspace; в crates.io не публикуются — non-goal v1.x, [ADR-0026](docs/adr/0026-rust-crates-distribution.md)):**
 - `doc-converter-core`
@@ -1203,22 +1205,24 @@ DOCX: страницы ±1 у **99/99** фикстур, SSIM первой стр
 JS-бандлы: `@meerrec/core` — бюджет 200 КБ, факт 24,78 КБ; воркеры по форматам —
 бюджет 550 КБ каждый, факт 10,41–11,14 КБ; обёртки `react`/`vue`/`svelte` — по
 25 КБ, факт 0,5–0,8 КБ (`react` 558 Б, `vue` 486 Б, `svelte` 852 Б — у
-svelte в замер входят скомпилированный компонент, `svelteMeasure`).
+svelte в замер входят скомпилированный компонент, `svelteMeasure`);
+`@meerrec/fonts` — бюджет 5 КБ, факт 518 Б (только манифест: файлы шрифтов
+лежат в `fonts/` и берутся по URL, ADR-0061).
 
 `size-limit` меряет и девять wasm-модулей — по строке на каждый публикуемый
 `wasm-*`:
 
 | Строка | Бюджет gzip | Факт |
 |---|---|---|
-| `wasm (viewer)` — XLSX-просмотрщик | 500 КБ | 495,98 КБ |
-| `wasm (docx)` — просмотр DOCX | 435 КБ | 427,83 КБ |
-| `wasm (pptx)` — просмотр PPTX | 480 КБ | 225,50 КБ |
-| `wasm (pptx-pdf)` — экспорт PPTX→PDF | 830 КБ | 808,43 КБ |
+| `wasm (viewer)` — XLSX-просмотрщик | 500 КБ | 492,29 КБ |
+| `wasm (docx)` — просмотр DOCX | 435 КБ | 430,92 КБ |
+| `wasm (pptx)` — просмотр PPTX | 480 КБ | 224,10 КБ |
+| `wasm (pptx-pdf)` — экспорт PPTX→PDF | 830 КБ | 809,12 КБ |
 | `wasm (pdf)` — экспорт PDF | 1120 КБ | 1,10 МБ |
-| `wasm (xlsb)` — XLSB | 260 КБ | 252,10 КБ |
-| `wasm (ods)` — ODS | 275 КБ | 269,27 КБ |
-| `wasm (odt)` — ODT | 330 КБ | 316,57 КБ |
-| `wasm (odp)` — ODP | 235 КБ | 225,05 КБ |
+| `wasm (xlsb)` — XLSB | 260 КБ | 250,56 КБ |
+| `wasm (ods)` — ODS | 275 КБ | 267,93 КБ |
+| `wasm (odt)` — ODT | 330 КБ | 314,41 КБ |
+| `wasm (odp)` — ODP | 235 КБ | 223,68 КБ |
 
 `wasm (viewer)` поднят с 490 до 500 КБ по ADR-0055: выделение полного листа,
 навигация и подсветка добавили 5,7 КБ gzip. Ранее он был поднят с 300 до 480 КБ
@@ -1239,6 +1243,11 @@ XLSB/ODS/ODT/ODP доводятся до моделей XLSX/DOCX/PPTX (ADR-0046
 Поэтому `wasm (pdf)` поднят 1050 → 1120 КБ (потянул `doc-converter-odf` с
 ods+odt и `doc-converter-xlsb`), `wasm (pptx-pdf)` — 800 → 830 КБ (разбор
 ODP), `wasm (docx)` — 425 → 435 КБ (слой правок текста run, ADR-0043).
+Шрифты в рантайме (ADR-0060) бюджета не двигали: они приходят по сети, а в
+модуле прибавились только регистрация семейства, список недостающих и
+`docx_fonts` для экспорта PDF — 430,92 КБ gzip против 427,83 КБ до работы.
+Пакет `@meerrec/fonts` (ADR-0061) бюджета не двигал вовсе: в бандл попадает
+только манифест «семейство → файл» (518 Б gzip), а сами TTF — сетевые ассеты.
 Запас у каждой строки ~2–3 %, как у соседей.
 
 CI-гейт: `pnpm size-limit` (шаг на Node 20) блокирует merge при превышении
