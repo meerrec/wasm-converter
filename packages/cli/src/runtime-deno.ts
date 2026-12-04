@@ -107,6 +107,8 @@ export function createRuntime(): CliRuntime {
 
     loadWasmBytes: wasmBytes,
 
+    loadAssetBytes: assetBytes,
+
     availableParallelism() {
       const value = globals.navigator?.hardwareConcurrency;
       return typeof value === 'number' && value > 0 ? value : 1;
@@ -125,6 +127,35 @@ async function wasmBytes(jsSpecifier: string): Promise<Uint8Array> {
     }
   }
   throw new Error(`cannot read wasm bytes for '${jsSpecifier}' under Deno (${errors.join('; ')})`);
+}
+
+/** Байты файла-ассета: спека разрешается как есть, без замены расширения. */
+async function assetBytes(specifier: string): Promise<Uint8Array> {
+  const errors: string[] = [];
+  for (const candidate of resolveAssetCandidates(specifier)) {
+    try {
+      return await readBytes(candidate);
+    } catch (error) {
+      errors.push(`${candidate}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  throw new Error(`cannot read asset bytes for '${specifier}' under Deno (${errors.join('; ')})`);
+}
+
+/** URL'ы ассета: от `import.meta.resolve` и `createRequire`, без правки пути. */
+function resolveAssetCandidates(specifier: string): string[] {
+  const urls: string[] = [];
+  try {
+    urls.push(import.meta.resolve(specifier));
+  } catch {
+    // Разрешение отдадим `createRequire` ниже.
+  }
+  try {
+    urls.push(createRequire(import.meta.url).resolve(specifier));
+  } catch {
+    // Оба способа не сработали — об этом скажет итоговая ошибка.
+  }
+  return [...new Set(urls)];
 }
 
 /** URL'ы `.wasm`, лежащего рядом с клеем: от `import.meta.resolve` и `createRequire`. */

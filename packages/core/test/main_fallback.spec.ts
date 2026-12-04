@@ -62,6 +62,14 @@ class FakeWorker {
 
   postMessage(msg: Record<string, unknown>, transfer: unknown[] = []): void {
     this.sent.push({ msg, transfer });
+    // Настоящий воркер отсоединяет переданные буферы: без этого тест не
+    // заметил бы, что вьюер читает байты уже после `postMessage`. Только для
+    // `register-font` — кадровые буферы тест держит у себя и сверяет после.
+    if (msg.type === 'register-font') {
+      for (const item of transfer) {
+        if (item instanceof ArrayBuffer) structuredClone(item, { transfer: [item] });
+      }
+    }
     if (msg.type === 'init') {
       this.reply({
         type: 'ready',
@@ -71,6 +79,12 @@ class FakeWorker {
         totalBytes: 2048,
         crossOriginIsolated: false,
       });
+    }
+    if (msg.type === 'register-font') {
+      this.reply({ type: 'font-registered', id: msg.id });
+    }
+    if (msg.type === 'relayout') {
+      this.reply({ type: 'docx-relayouted', id: msg.id, pages: [], missingFonts: [] });
     }
   }
 
@@ -284,6 +298,42 @@ describe('кадр на main-потоке', () => {
 });
 
 describe('DOCX на main-потоке', () => {
+  it('загруженный шрифт заводится лицом на странице с настоящими байтами', async () => {
+    // Кадр в main-режиме рисует страница: без `FontFace` под именем семейства
+    // из документа `ctx.font` подставил бы системный шрифт. Байты уходят в
+    // воркер переводом владения, поэтому лицо должно получить копию, снятую
+    // до `postMessage`, — иначе оно окажется пустым.
+    const added: Array<{ family: string; source: Uint8Array }> = [];
+    vi.stubGlobal(
+      'FontFace',
+      class {
+        status = 'unloaded';
+        constructor(
+          readonly family: string,
+          readonly source: Uint8Array,
+        ) {}
+        load(): Promise<this> {
+          this.status = 'loaded';
+          return Promise.resolve(this);
+        }
+      },
+    );
+    vi.stubGlobal('fonts', {
+      add: (face: { family: string; source: Uint8Array }) => {
+        added.push({ family: face.family, source: face.source });
+      },
+    });
+
+    const { viewer } = await startDocx();
+    const bytes = new Uint8Array([0, 1, 0, 0, 7, 7, 7, 7]);
+
+    await viewer.registerFont('Arial', bytes);
+
+    expect(added).toHaveLength(1);
+    expect(added[0]?.family).toBe('Arial');
+    expect([...(added[0]?.source ?? [])]).toEqual([...bytes]);
+  });
+
   it('ресайз и снимок делает main, destroy освобождает painter', async () => {
     const { viewer, worker } = await startDocx();
 

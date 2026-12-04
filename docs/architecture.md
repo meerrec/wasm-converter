@@ -59,6 +59,11 @@
 Особенности:
 
 - кэш метрик шрифтов `FontRegistry`;
+- регистрация шрифтов в рантайме: реестр `FontRegistry` per-document, вызывающий
+  передаёт байты TTF/OTF через `register_font_family`, а `missing_fonts`
+  возвращает family, которых документу не хватает (ADR-0060); файлы берутся из
+  пакета `@meerrec/fonts` — Carlito, Noto Naskh Arabic и открытые заменители
+  гарнитур Microsoft (ADR-0061);
 - обработка переполнения ячеек `#####`;
 - постраничный SSIM-анализ.
 

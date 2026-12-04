@@ -1,0 +1,262 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  EXTRA_FONTS,
+  FONTS,
+  UNSUPPORTED_FAMILIES,
+  extraFontAsset,
+  fontAsset,
+  fontFamilies,
+} from '../src/index.js';
+
+/** Каталог `fonts/` пакета и копия Carlito в Rust-крейте — источник истины. */
+const fontsDir = fileURLToPath(new URL('../fonts/', import.meta.url));
+const renderFontsDir = fileURLToPath(new URL('../../../crates/render/src/fonts/', import.meta.url));
+
+/** Байты файла как `Uint8Array`: `readFile` отдаёт `Buffer`, а он тянет свои типы. */
+async function readBytes(path: string): Promise<Uint8Array> {
+  return new Uint8Array(await readFile(path));
+}
+
+/** Совпадают ли два набора байтов. */
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** Первые байты TTF/OTF: `0x00010000`, `OTTO` (CFF) или `true` (старый Apple). */
+function isFontFile(bytes: Uint8Array): boolean {
+  const tag = String.fromCharCode(...bytes.subarray(0, 4));
+  return (
+    tag === 'OTTO' ||
+    tag === 'true' ||
+    (bytes[0] === 0 && bytes[1] === 1 && bytes[2] === 0 && bytes[3] === 0)
+  );
+}
+
+/** Имя семейства из таблицы `name` шрифта: `nameID` 1. */
+function familyName(bytes: Uint8Array): string {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const numTables = view.getUint16(4);
+  let nameOffset = -1;
+  for (let i = 0; i < numTables; i += 1) {
+    const record = 12 + i * 16;
+    const tag = String.fromCharCode(...bytes.subarray(record, record + 4));
+    if (tag === 'name') {
+      nameOffset = view.getUint32(record + 8);
+      break;
+    }
+  }
+  if (nameOffset < 0) throw new Error('шрифт без таблицы name');
+  const count = view.getUint16(nameOffset + 2);
+  const strings = nameOffset + view.getUint16(nameOffset + 4);
+  for (let i = 0; i < count; i += 1) {
+    const record = nameOffset + 6 + i * 12;
+    const platform = view.getUint16(record);
+    const nameId = view.getUint16(record + 6);
+    if (nameId !== 1) continue;
+    const length = view.getUint16(record + 8);
+    const offset = strings + view.getUint16(record + 10);
+    const raw = bytes.subarray(offset, offset + length);
+    // Windows-платформа пишет UTF-16BE, Mac — однобайтовую Latin-1.
+    if (platform === 3) {
+      let out = '';
+      for (let j = 0; j < raw.length; j += 2) {
+        out += String.fromCharCode((raw[j]! << 8) | raw[j + 1]!);
+      }
+      return out;
+    }
+    return String.fromCharCode(...raw);
+  }
+  throw new Error('шрифт без имени семейства');
+}
+
+describe('манифест шрифтов', () => {
+  it('каждый файл манифеста лежит в fonts/ и разбирается как шрифт', async () => {
+    for (const asset of FONTS) {
+      const bytes = await readBytes(`${fontsDir}${asset.file}`);
+      expect(bytes.byteLength, asset.file).toBeGreaterThan(1000);
+      expect(isFontFile(bytes), asset.file).toBe(true);
+    }
+  });
+
+  it('рядом с каждым файлом лежит текст лицензии', async () => {
+    for (const asset of FONTS) {
+      const text = await readFile(`${fontsDir}${asset.license}`, 'utf8');
+      // DejaVu — Bitstream Vera, остальные — SIL OFL 1.1.
+      expect(text, asset.license).toMatch(/SIL Open Font License|Bitstream Vera/);
+    }
+  });
+
+  it('имя семейства в файле совпадает с заявленным заменителем', async () => {
+    // Расхождение означало бы, что PDF назовёт `/BaseFont` не тем шрифтом,
+    // которым нарисован текст.
+    for (const asset of FONTS) {
+      const bytes = await readBytes(`${fontsDir}${asset.file}`);
+      expect(familyName(bytes), asset.file).toBe(asset.substitute);
+    }
+  });
+
+  it('Carlito пакета — те же байты, что вшиты в crates/render', async () => {
+    // Расхождение означало бы, что экран и PDF меряют разными файлами: ширины
+    // и переносы разъехались бы молча.
+    for (const asset of FONTS.filter((entry) => entry.family === 'Carlito')) {
+      const shipped = await readBytes(`${fontsDir}${asset.file}`);
+      const compiled = await readBytes(`${renderFontsDir}${asset.file}`);
+      expect(sameBytes(shipped, compiled), asset.file).toBe(true);
+    }
+  });
+
+  it('находит файл по семейству без учёта регистра и по начертанию', () => {
+    expect(fontAsset('Noto Naskh Arabic')?.file).toBe('NotoNaskhArabic-Regular.ttf');
+    expect(fontAsset('noto naskh arabic')?.file).toBe('NotoNaskhArabic-Regular.ttf');
+    expect(fontAsset('Carlito', 'bold')?.file).toBe('carlito-bold-subset.ttf');
+    expect(fontAsset('Carlito', 'bold-italic')?.file).toBe('carlito-bolditalic-subset.ttf');
+    expect(fontAsset('Carlito', 'italic')?.file).toBe('carlito-italic-subset.ttf');
+    expect(fontAsset('times new roman')?.file).toBe('tinos-regular.ttf');
+    expect(fontAsset('Aptos')).toBeUndefined();
+  });
+
+  it('перечисляет семейства без повторов', () => {
+    expect(fontFamilies()).toEqual([
+      'Carlito',
+      'Noto Naskh Arabic',
+      'Arial',
+      'Times New Roman',
+      'Georgia',
+      'Cambria',
+      'Segoe UI',
+      'Verdana',
+      'Garamond',
+    ]);
+  });
+
+  it('Carlito не попадает в список шрифтов для рантайм-регистрации', () => {
+    // Регистрация Carlito подменила бы вшитый regular другим начертанием.
+    expect(EXTRA_FONTS.map((asset) => asset.family)).not.toContain('Carlito');
+    expect(extraFontAsset('Carlito')).toBeUndefined();
+    expect(extraFontAsset('Noto Naskh Arabic')?.file).toBe('NotoNaskhArabic-Regular.ttf');
+    expect(extraFontAsset('Arial')?.file).toBe('arimo-regular.ttf');
+  });
+
+  it('Aptos назван неподдержанным, а не подменён молча', () => {
+    expect(UNSUPPORTED_FAMILIES).toContain('Aptos');
+    expect(fontAsset('Aptos')).toBeUndefined();
+  });
+});
+
+/** Смещение таблицы в файле: `null`, если её нет. */
+function tableOffset(bytes: Uint8Array, tag: string): number | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const numTables = view.getUint16(4);
+  for (let i = 0; i < numTables; i += 1) {
+    const record = 12 + i * 16;
+    if (String.fromCharCode(...bytes.subarray(record, record + 4)) === tag) {
+      return view.getUint32(record + 8);
+    }
+  }
+  return null;
+}
+
+/** Номер глифа по кодпоинту: подтаблица `cmap` формата 4 (BMP). */
+function glyphId(bytes: Uint8Array, code: number): number {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const cmap = tableOffset(bytes, 'cmap');
+  if (cmap === null) throw new Error('шрифт без таблицы cmap');
+  const count = view.getUint16(cmap + 2);
+  let sub = -1;
+  for (let i = 0; i < count; i += 1) {
+    const record = cmap + 4 + i * 8;
+    const platform = view.getUint16(record);
+    const encoding = view.getUint16(record + 2);
+    if (platform === 3 && (encoding === 1 || encoding === 0)) {
+      sub = cmap + view.getUint32(record + 4);
+      break;
+    }
+  }
+  if (sub < 0) throw new Error('шрифт без Windows-подтаблицы cmap');
+  if (view.getUint16(sub) !== 4) throw new Error('cmap не формата 4');
+  const segCount = view.getUint16(sub + 6) / 2;
+  const ends = sub + 14;
+  const starts = ends + segCount * 2 + 2;
+  const deltas = starts + segCount * 2;
+  const ranges = deltas + segCount * 2;
+  for (let i = 0; i < segCount; i += 1) {
+    const end = view.getUint16(ends + i * 2);
+    const start = view.getUint16(starts + i * 2);
+    if (code < start || code > end) continue;
+    const delta = view.getInt16(deltas + i * 2);
+    const range = view.getUint16(ranges + i * 2);
+    if (range === 0) return (code + delta) & 0xffff;
+    const at = ranges + i * 2 + range + (code - start) * 2;
+    const gid = view.getUint16(at);
+    return gid === 0 ? 0 : (gid + delta) & 0xffff;
+  }
+  return 0;
+}
+
+/** Advance символа в долях em — то, чем меряется текст в раскладке. */
+function advanceEm(bytes: Uint8Array, code: number): number {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const head = tableOffset(bytes, 'head');
+  const hhea = tableOffset(bytes, 'hhea');
+  const hmtx = tableOffset(bytes, 'hmtx');
+  if (head === null || hhea === null || hmtx === null) throw new Error('шрифт без метрик');
+  const upm = view.getUint16(head + 18);
+  const metrics = view.getUint16(hhea + 34);
+  const gid = glyphId(bytes, code);
+  if (gid === 0) throw new Error(`нет глифа для U+${code.toString(16)}`);
+  // За пределами `numberOfHMetrics` advance последнего моноширинного глифа.
+  const index = Math.min(gid, metrics - 1);
+  return view.getUint16(hmtx + index * 4) / upm;
+}
+
+/** Строка, на которой сверяются метрики: 40 разных символов, включая широкие. */
+const METRIC_TEXT = 'The quick brown fox jumps over the lazy dog 0123456789 WWMMii';
+
+/**
+ * Advance'ы оригиналов Microsoft в долях em — эталон совместимости.
+ *
+ * Сняты с Arial 5.01, Times New Roman 5.01, Georgia 5.00, Segoe UI 1.29,
+ * Calibri 6.90i, Cambria 6.90i и Verdana 5.01 (`fontTools`, `hmtx`/`head`).
+ * В репозитории их нет: гарнитуры несвободны, поэтому таблица — единственный
+ * способ проверить обещание `metricCompatible` без них. Garamond в таблице
+ * нет — на машине замера его не было, и пара остаётся непроверенной.
+ */
+const REFERENCE_ADVANCES: Readonly<Record<string, readonly number[]>> = {
+  Arial: [0.6108, 0.5562, 0.5562, 0.2778, 0.5562, 0.5562, 0.2222, 0.5, 0.5, 0.5562, 0.333, 0.5562, 0.7222, 0.5562, 0.2778, 0.5, 0.2222, 0.833, 0.5562, 0.5, 0.5, 0.2778, 0.2222, 0.5562, 0.5, 0.5, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.9438, 0.833],
+  'Times New Roman': [0.6108, 0.5, 0.4438, 0.25, 0.5, 0.5, 0.2778, 0.4438, 0.5, 0.5, 0.333, 0.5, 0.7222, 0.5, 0.333, 0.5, 0.2778, 0.7778, 0.5, 0.3892, 0.5, 0.2778, 0.2778, 0.4438, 0.4438, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.9438, 0.8892],
+  Georgia: [0.6187, 0.582, 0.4834, 0.2412, 0.5596, 0.5752, 0.293, 0.4541, 0.5356, 0.5601, 0.4097, 0.5391, 0.7373, 0.5908, 0.3252, 0.5049, 0.292, 0.8809, 0.5713, 0.4321, 0.4966, 0.3452, 0.2861, 0.5039, 0.4438, 0.4922, 0.5742, 0.5093, 0.6138, 0.4297, 0.5586, 0.5518, 0.5649, 0.5283, 0.5659, 0.5024, 0.5962, 0.5659, 0.9756, 0.9272],
+  'Segoe UI': [0.5239, 0.5659, 0.5229, 0.2739, 0.5889, 0.5659, 0.2422, 0.4619, 0.4971, 0.5879, 0.3477, 0.5859, 0.7227, 0.5659, 0.313, 0.459, 0.2422, 0.8613, 0.5879, 0.4243, 0.479, 0.3389, 0.2422, 0.5088, 0.4521, 0.4839, 0.5889, 0.5889, 0.5391, 0.5391, 0.5391, 0.5391, 0.5391, 0.5391, 0.5391, 0.5391, 0.5391, 0.5391, 0.9341, 0.8979],
+  Calibri: [0.4873, 0.5254, 0.4976, 0.2261, 0.5254, 0.5254, 0.2295, 0.4229, 0.4546, 0.5254, 0.3486, 0.5273, 0.7148, 0.5254, 0.3052, 0.4331, 0.2393, 0.7988, 0.5254, 0.3911, 0.4517, 0.335, 0.2295, 0.479, 0.395, 0.4526, 0.5254, 0.4707, 0.5068, 0.5068, 0.5068, 0.5068, 0.5068, 0.5068, 0.5068, 0.5068, 0.5068, 0.5068, 0.8896, 0.855],
+  // Ниже — пары, где совместимости нет: эталон нужен, чтобы `false` в
+  // манифесте тоже был проверен, а не принят на слово.
+  Cambria: [0.5928, 0.5518, 0.4878, 0.2202, 0.5469, 0.5522, 0.2778, 0.4409, 0.5244, 0.5474, 0.4136, 0.5308, 0.7744, 0.5581, 0.3027, 0.4834, 0.2661, 0.832, 0.5562, 0.4297, 0.5039, 0.3384, 0.2715, 0.4883, 0.4546, 0.5039, 0.5547, 0.4941, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.9214, 0.8154],
+  Verdana: [0.6162, 0.6328, 0.5957, 0.3516, 0.623, 0.6328, 0.2744, 0.521, 0.5918, 0.623, 0.4268, 0.6069, 0.8184, 0.6328, 0.3516, 0.5918, 0.3442, 0.9727, 0.623, 0.521, 0.5918, 0.394, 0.2744, 0.6006, 0.5254, 0.5918, 0.623, 0.623, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.9888, 0.8428],
+};
+
+describe('метрики заменителей', () => {
+  it('обещанная совместимость подтверждается ширинами advance, а не заявлением', async () => {
+    // `metricCompatible: true` — обещание потребителю: переносы и ширина
+    // колонок совпадут с документом. Ошибка в флаге молча развела бы
+    // предпросмотр с Word, поэтому таблица оригиналов сверяется с файлами.
+    for (const asset of EXTRA_FONTS) {
+      const reference = REFERENCE_ADVANCES[asset.family];
+      if (reference === undefined) continue;
+      const bytes = await readBytes(`${fontsDir}${asset.file}`);
+      // По одному кодпоинту на символ: таблица эталона — уникальные символы.
+      const codes = [...new Set(METRIC_TEXT)].map((ch) => ch.codePointAt(0)!);
+      const measured = codes.map((code) => advanceEm(bytes, code));
+      const maxDiff = Math.max(...measured.map((value, i) => Math.abs(value - reference[i]!)));
+      if (asset.metricCompatible) {
+        expect(maxDiff, `${asset.family} → ${asset.substitute}`).toBeLessThan(0.0002);
+      } else {
+        expect(maxDiff, `${asset.family} → ${asset.substitute}`).toBeGreaterThan(0.01);
+      }
+    }
+  });
+});

@@ -97,3 +97,42 @@ export async function registerPaintFonts(mod: FontBytesSource): Promise<boolean>
     return false;
   }
 }
+
+/**
+ * Зарегистрировать в `self.fonts` лицо семейства, пришедшего в рантайме.
+ *
+ * Раскладка уже меряет текст настоящим файлом (его байты уехали в wasm), но
+ * canvas рисует по имени семейства из кадра: без `FontFace` браузер подставит
+ * системный шрифт, и картинка разойдётся с переносами. Имя — ровно то, что
+ * документ написал в `w:rFonts`: под ним шрифт и зарегистрирован в реестре.
+ *
+ * Одно лицо на семейство: у заменителей из `@meerrec/fonts` один файл, а
+ * полужирный и курсив canvas синтезирует из regular. Ошибка разбора не
+ * фатальна — раскладка и PDF уже получили байты, страдает только предпросмотр.
+ *
+ * @param family — имя семейства из `w:rFonts`
+ * @param bytes — те же байты, что ушли в `register_font_family`
+ * @returns `true`, если лицо добавлено и разобрано
+ */
+export async function registerFamilyFace(
+  family: string,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  const scope = globalThis as {
+    fonts?: FontFaceSet;
+    FontFace?: typeof FontFace;
+  };
+  const FaceCtor = scope.FontFace;
+  const fonts =
+    scope.fonts ?? (typeof document === 'undefined' ? undefined : document.fonts);
+  if (!FaceCtor || !fonts) return false;
+  try {
+    const face = new FaceCtor(family, bytes as BufferSource, { style: 'normal', weight: '400' });
+    fonts.add(face);
+    await face.load();
+    return true;
+  } catch (error) {
+    console.warn(`[fonts] ${family} не зарегистрирован для canvas:`, String(error));
+    return false;
+  }
+}

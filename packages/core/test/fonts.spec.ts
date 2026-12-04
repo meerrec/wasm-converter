@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { registerPaintFonts, type FontBytesSource } from '../src/worker/fonts.js';
+import {
+  registerFamilyFace,
+  registerPaintFonts,
+  type FontBytesSource,
+} from '../src/worker/fonts.js';
 
 /**
  * Лицо-заглушка: регистрация трогает конструктор, `add` и `load` — больше от
@@ -148,5 +152,40 @@ describe('registerPaintFonts', () => {
 
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[1])).toContain('font parse failed');
+  });
+});
+
+describe('registerFamilyFace', () => {
+  it('заводит лицо под именем семейства из документа и дожидается разбора', async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+
+    await expect(registerFamilyFace('Arial', bytes)).resolves.toBe(true);
+
+    // Имя — ровно то, что документ написал в `w:rFonts`: под ним шрифт и
+    // зарегистрирован в реестре, и по нему canvas ищет лицо.
+    expect(fonts.added.map((face) => face.family)).toEqual(['Arial']);
+    expect(fonts.added[0]?.source).toBe(bytes);
+    expect(fonts.added[0]?.status).toBe('loaded');
+  });
+
+  it('без FontFace возвращает «не зарегистрировано», а не падает', async () => {
+    vi.stubGlobal('FontFace', undefined);
+    vi.stubGlobal('fonts', undefined);
+
+    await expect(registerFamilyFace('Arial', new Uint8Array([1]))).resolves.toBe(false);
+  });
+
+  it('сломанный разбор лица — предупреждение, а не исключение', async () => {
+    class BrokenFace extends FakeFontFace {
+      override load(): Promise<FontFace> {
+        return Promise.reject(new Error('bad font'));
+      }
+    }
+    vi.stubGlobal('FontFace', BrokenFace);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // Раскладка и PDF уже получили байты: страдает только предпросмотр.
+    await expect(registerFamilyFace('Arial', new Uint8Array([1]))).resolves.toBe(false);
+    expect(String(warn.mock.calls[0]?.[1])).toContain('bad font');
   });
 });

@@ -189,6 +189,12 @@ interface HomeRibbonProps {
   editTarget: string | null;
   onEditText: (text: string) => void;
   onEditRun: () => void;
+  /** Семейства, которых документ требует, а движок не знает. */
+  missingFonts: string[];
+  /** Из них те, для которых в демо есть файл: только их и можно догрузить. */
+  loadableFonts: string[];
+  fontsBusy: boolean;
+  onLoadFonts: () => void;
   onCommand: (command: string, args?: Record<string, unknown>) => void;
 }
 
@@ -322,6 +328,29 @@ function HomeRibbon(props: HomeRibbonProps): ReactElement {
           </label>
         </div>
       </RibbonGroup>
+      {/* Шрифты: документ назвал гарнитуру, которой нет в движке. Кнопка
+          догружает те семейства, для которых в `@meerrec/fonts` есть файл
+          (ADR-0061), и перераскладывает документ — до этого текст меряется
+          Carlito. Семейства без файла (Aptos, SimSun) остаются в списке:
+          молчать о них значило бы выдавать неверную вёрстку за верную. */}
+      <RibbonGroup label="Шрифты">
+        <div className="ofc-stack">
+          <div className="ofc-row">
+            <RibbonButton
+              icon="font"
+              label={props.fontsBusy ? 'загрузка…' : 'догрузить'}
+              id="load-fonts"
+              disabled={props.loadableFonts.length === 0 || props.fontsBusy}
+              onClick={props.onLoadFonts}
+            />
+          </div>
+          <span className="ofc-edit-cell" id="missing-fonts">
+            {props.missingFonts.length === 0
+              ? 'все шрифты на месте'
+              : `нет: ${props.missingFonts.join(', ')}`}
+          </span>
+        </div>
+      </RibbonGroup>
       {/* Экспорт — первое, что делает вьюер: без открытого документа
           экспортировать нечего, поэтому кнопки ждут его. */}
       <RibbonGroup label="Экспорт">
@@ -445,6 +474,10 @@ export default function DocxPage(): ReactElement {
             editTarget={page.editTarget}
             onEditText={page.onEditText}
             onEditRun={page.onEditRun}
+            missingFonts={page.missingFonts}
+            loadableFonts={page.loadableFonts}
+            fontsBusy={page.fontsBusy}
+            onLoadFonts={page.onLoadFonts}
             onCommand={page.onCommand}
           />
         ) : (

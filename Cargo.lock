@@ -547,6 +547,7 @@ dependencies = [
  "doc-converter-docx",
  "doc-converter-odf",
  "doc-converter-pdf",
+ "doc-converter-render",
  "doc-converter-xlsb",
  "doc-converter-xlsx",
  "js-sys",
