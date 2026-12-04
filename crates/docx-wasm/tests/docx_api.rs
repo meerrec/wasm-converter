@@ -5,6 +5,7 @@
 //! Фикстура вкомпилирована (`include_bytes!`): у теста под wasm нет файловой
 //! системы, а путь от `CARGO_MANIFEST_DIR` тот же, что у нативных тестов.
 
+use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_test::*;
 
@@ -263,6 +264,169 @@ fn unknown_image_id_is_an_error() {
         .expect_err("картинки с таким id нет");
     let message = error.as_string().unwrap_or_default();
     assert!(message.contains("does not exist"), "сообщение: {message}");
+
+    doc_converter_docx_wasm::docx_api::docx_close();
+}
+
+/// Документ, назвавший семейство, которого нет в движке: арабский прогон с
+/// явным `w:rFonts w:cs="Noto Naskh Arabic"`.
+const ARABIC_NOTO: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../test-fixtures/docx/rtl/arabic_noto.docx"
+));
+
+/// Байты настоящего TTF для регистрации: сабсет Carlito из `doc-converter-render`.
+///
+/// Тест проверяет проводку «регистрация → перераскладка → список», а не форму
+/// глифов, поэтому годится любой валидный шрифт: под именем `Noto Naskh Arabic`
+/// он закрывает семейство, и документ перестаёт его требовать.
+const FONT_BYTES: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../render/src/fonts/carlito-subset.ttf"
+));
+
+/// Список недостающих семейств из ответа `docx_missing_fonts`.
+fn missing_fonts() -> Vec<String> {
+    let value = doc_converter_docx_wasm::font_api::docx_missing_fonts()
+        .expect("документ открыт — список есть");
+    js_sys::Array::from(&value)
+        .iter()
+        .map(|item| item.as_string().unwrap_or_default())
+        .collect()
+}
+
+/// Parse-only запрос находит w:eastAsia и не открывает документ в thread-local DOC.
+#[wasm_bindgen_test]
+fn font_families_parse_bytes_without_opening_a_document() {
+    doc_converter_docx_wasm::docx_api::docx_close();
+    let value = doc_converter_docx_wasm::font_api::docx_font_families(ARABIC_NOTO.to_vec())
+        .expect("фикстура разбирается без раскладки");
+    let families: Vec<String> = js_sys::Array::from(&value)
+        .iter()
+        .map(|item| item.as_string().unwrap_or_default())
+        .collect();
+
+    assert!(families.iter().any(|name| name == "SimSun"), "{families:?}");
+    assert_eq!(
+        families
+            .iter()
+            .filter(|name| name.eq_ignore_ascii_case("Noto Naskh Arabic"))
+            .count(),
+        1,
+        "повторы с другим регистром слиты: {families:?}"
+    );
+    assert!(
+        !doc_converter_docx_wasm::docx_api::docx_is_open(),
+        "parse-only запрос не должен открывать документ"
+    );
+}
+
+/// Ошибка разбора возвращается так же, как у остального публичного wasm API.
+#[wasm_bindgen_test]
+fn font_families_reject_invalid_docx_bytes() {
+    let error = doc_converter_docx_wasm::font_api::docx_font_families(b"not a zip".to_vec())
+        .expect_err("не OOXML-пакет — ошибка");
+    let message = error.as_string().unwrap_or_default();
+    assert!(
+        message.to_lowercase().contains("zip"),
+        "сообщение: {message}"
+    );
+}
+
+/// Открытие называет семейство, которого нет в реестре, а регистрация шрифта и
+/// перераскладка его закрывают.
+#[wasm_bindgen_test]
+fn registering_a_font_removes_it_from_the_missing_list() {
+    doc_converter_docx_wasm::docx_api::docx_open(ARABIC_NOTO.to_vec())
+        .expect("фикстура открывается");
+
+    let before = missing_fonts();
+    assert!(
+        before.iter().any(|name| name == "Noto Naskh Arabic"),
+        "семейство названо документом: {before:?}"
+    );
+
+    doc_converter_docx_wasm::font_api::register_font_family(
+        "Noto Naskh Arabic".to_owned(),
+        FONT_BYTES.to_vec(),
+    )
+    .expect("валидный TTF регистрируется");
+
+    // Регистрация сама раскладку не трогает: список обновляет перераскладка.
+    let pages = doc_converter_docx_wasm::font_api::docx_relayout().expect("перераскладка проходит");
+    assert_eq!(js_sys::Array::from(&pages).length(), 1, "одна страница");
+
+    let after = missing_fonts();
+    assert!(
+        !after.iter().any(|name| name == "Noto Naskh Arabic"),
+        "семейство закрыто: {after:?}"
+    );
+
+    doc_converter_docx_wasm::docx_api::docx_close();
+}
+
+/// Повреждённые байты отвергаются до перераскладки: реестр не получает мусор,
+/// а вызывающий узнаёт об ошибке.
+#[wasm_bindgen_test]
+fn invalid_font_bytes_are_rejected() {
+    let error =
+        doc_converter_docx_wasm::font_api::register_font_family("Broken".to_owned(), vec![0u8; 32])
+            .expect_err("не TTF — ошибка");
+    let message = error.as_string().unwrap_or_default();
+    assert!(message.contains("invalid font"), "сообщение: {message}");
+}
+
+/// Список для экспорта PDF: зарегистрированные семейства с байтами, без
+/// умолчания — у экспортёра Carlito свой.
+#[wasm_bindgen_test]
+fn docx_fonts_lists_registered_families_with_bytes() {
+    doc_converter_docx_wasm::docx_api::docx_open(ARABIC_NOTO.to_vec())
+        .expect("фикстура открывается");
+
+    // Умолчание в списке не появляется: передавать его байты незачем.
+    let empty = doc_converter_docx_wasm::font_api::docx_fonts();
+    assert_eq!(empty.length(), 0, "без регистраций список пуст");
+
+    doc_converter_docx_wasm::font_api::register_font_family(
+        "Noto Naskh Arabic".to_owned(),
+        FONT_BYTES.to_vec(),
+    )
+    .expect("валидный TTF регистрируется");
+
+    let list = doc_converter_docx_wasm::font_api::docx_fonts();
+    assert_eq!(list.length(), 1, "одно зарегистрированное семейство");
+    let entry = list.get(0);
+    let family = js_sys::Reflect::get(&entry, &JsValue::from_str("family"))
+        .expect("поле family есть")
+        .as_string()
+        .expect("family — строка");
+    assert_eq!(family, "Noto Naskh Arabic");
+    let bytes = js_sys::Reflect::get(&entry, &JsValue::from_str("bytes"))
+        .expect("поле bytes есть")
+        .dyn_into::<js_sys::Uint8Array>()
+        .expect("bytes — Uint8Array");
+    assert_eq!(bytes.length() as usize, FONT_BYTES.len(), "байты целиком");
+
+    doc_converter_docx_wasm::docx_api::docx_close();
+}
+
+/// Шрифт, зарегистрированный до открытия, участвует в первой же раскладке:
+/// документ открывается уже без недостающего семейства.
+#[wasm_bindgen_test]
+fn font_registered_before_open_applies_to_the_first_layout() {
+    doc_converter_docx_wasm::font_api::register_font_family(
+        "Noto Naskh Arabic".to_owned(),
+        FONT_BYTES.to_vec(),
+    )
+    .expect("валидный TTF регистрируется");
+
+    doc_converter_docx_wasm::docx_api::docx_open(ARABIC_NOTO.to_vec())
+        .expect("фикстура открывается");
+    let missing = missing_fonts();
+    assert!(
+        !missing.iter().any(|name| name == "Noto Naskh Arabic"),
+        "ожидающий шрифт применён при открытии: {missing:?}"
+    );
 
     doc_converter_docx_wasm::docx_api::docx_close();
 }

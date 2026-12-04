@@ -70,6 +70,9 @@ function fakeDocxHandle(): DocxViewerHandle {
     getTextLayer: vi.fn(),
     getFullTextLayer: vi.fn(),
     editRun: vi.fn(),
+    missingFonts: [],
+    registerFont: vi.fn(),
+    relayout: vi.fn(),
     onTick: vi.fn(),
     destroy: vi.fn(),
   };

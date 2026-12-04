@@ -600,6 +600,29 @@ export interface EditDocxMsg {
   text: string;
 }
 
+/**
+ * Зарегистрировать шрифт под именем семейства из `w:rFonts`. Байты — TTF/OTF,
+ * приходят переводом владения. Ответ — `font-registered`; раскладку
+ * пересчитывает отдельный `relayout`, чтобы несколько шрифтов можно было
+ * загрузить подряд и перераскладывать один раз.
+ */
+export interface RegisterFontMsg {
+  type: 'register-font';
+  id: number;
+  family: string;
+  bytes: ArrayBuffer;
+}
+
+/**
+ * Перераскладывать открытый документ текущим набором шрифтов. Ответ —
+ * `docx-relayouted` с новыми размерами страниц и обновлённым списком
+ * недостающих семейств.
+ */
+export interface RelayoutMsg {
+  type: 'relayout';
+  id: number;
+}
+
 export type InMsg =
   | InitMsg
   | ResizeMsg
@@ -622,6 +645,8 @@ export type InMsg =
   | HyperlinkAtMsg
   | EditCellMsg
   | EditDocxMsg
+  | RegisterFontMsg
+  | RelayoutMsg
   | ExportPngMsg
   | ExportPdfMsg
   | ExportDocxPdfMsg
@@ -664,7 +689,18 @@ export interface OpenedMsg { type: 'opened'; id: number; sheets: SheetInfo[] }
  * Тег свой, а не `opened` с другим полем: сообщения с общим `type` в union не
  * сужаются, и ветка `opened` на main-стороне потеряла бы `sheets`.
  */
-export interface DocxOpenedMsg { type: 'docx-opened'; id: number; pages: PageInfo[] }
+export interface DocxOpenedMsg {
+  type: 'docx-opened';
+  id: number;
+  pages: PageInfo[];
+  /**
+   * Семейства, которые документ называет, а движок не знает: их можно
+   * загрузить и зарегистрировать (`register-font`), затем перераскладывать.
+   * Поле необязательное — старый воркер его не шлёт, и вьюер считает список
+   * пустым.
+   */
+  missingFonts?: string[];
+}
 /**
  * Презентация разложена: слайды с именами и размерами.
  *
@@ -677,6 +713,18 @@ export interface PptxOpenedMsg { type: 'pptx-opened'; id: number; slides: SlideI
  * измениться — размеры отдаются целиком, чтобы вьюер перестроил стопку.
  */
 export interface DocxEditedMsg { type: 'docx-edited'; id: number; pages: PageInfo[] }
+/** Шрифт принят реестром; раскладка ещё старая — её обновит `relayout`. */
+export interface FontRegisteredMsg { type: 'font-registered'; id: number }
+/**
+ * Документ перераскладыван после регистрации шрифтов: размеры страниц и
+ * обновлённый список недостающих семейств.
+ */
+export interface DocxRelayoutedMsg {
+  type: 'docx-relayouted';
+  id: number;
+  pages: PageInfo[];
+  missingFonts: string[];
+}
 /** Ответ на `hit-test`: строка и столбец либо ничего, если точка мимо. */
 export interface HitMsg { type: 'hit'; id: number; cell: [number, number] | null }
 export interface SheetHitResultMsg { type: 'sheet-hit'; id: number; hit: SheetHit }
@@ -758,6 +806,8 @@ export type OutMsg =
   | DocxOpenedMsg
   | PptxOpenedMsg
   | DocxEditedMsg
+  | FontRegisteredMsg
+  | DocxRelayoutedMsg
   | HitMsg
   | SheetHitResultMsg
   | SelectionNormalizedMsg

@@ -7,12 +7,15 @@
 //! геометрией, что и лист XLSX ([`PageGeometry`]): вторая конвенция пересчёта
 //! разошлась бы с первой на первой же правке.
 //!
-//! Шрифт один — Carlito из `doc-converter-render`, тот же, которым раскладка
-//! мерила текст, поэтому точки переноса в PDF совпадают с canvas-путём по
-//! построению (ADR-0005). По той же причине не используется
-//! `LayoutItem::Paragraph::font_family`: реестр знает одну гарнитуру, а рисовать
-//! строку другой значило бы разойтись с её измеренной шириной — так же решает
-//! и canvas-путь (`doc_converter_docx::render`).
+//! Шрифт по умолчанию — Carlito из `doc-converter-render`, тот же, которым
+//! раскладка мерила текст, поэтому точки переноса в PDF совпадают с
+//! canvas-путём по построению (ADR-0005). Дополнительные гарнитуры вызывающий
+//! регистрирует байтами (`extra_fonts`): раскладка меряет строку уже этим
+//! семейством, и [`LayoutItem::Paragraph::font_family`] несёт его имя — по
+//! нему запись выбирает встроенную программу. Незарегистрированная гарнитура
+//! мерилась умолчанием, поэтому и рисуется умолчанием: своей программы она не
+//! получает, иначе PDF разошёлся бы с измеренной шириной — так же решает и
+//! canvas-путь (`doc_converter_docx::render`).
 //!
 //! Подчёркивание в PDF пока не рисуется: бэкенд линию сам не ставит, а
 //! отдельный срез для неё ещё не сделан — ровно как у ячеек XLSX
@@ -29,7 +32,7 @@ use doc_converter_docx::layout::{LayoutItem, Page, PageChrome, PageLayout, Rect}
 use doc_converter_docx::{Document, HalfPoint, LayoutOptions};
 use doc_converter_render::display_list::Color;
 use doc_converter_render::font::{
-    default_font_bytes, FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_ID,
+    default_font_bytes, FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_FAMILY,
 };
 use lopdf::Dictionary;
 use skrifa::raw::TableProvider;
@@ -46,24 +49,40 @@ use crate::PdfError;
 
 /// Собрать PDF из всех страниц документа.
 ///
+/// `extra_fonts` — гарнитуры, загруженные вызывающим: `(имя семейства, байты
+/// TTF/OTF)`. Они регистрируются до раскладки, поэтому строки меряются и
+/// рисуются одним шрифтом; имя — то, что документ называет в `w:rFonts`.
+///
 /// # Errors
 /// [`PdfError::DocxLayout`], если раскладка не собралась; [`PdfError::NoPages`],
 /// если она не дала ни одной страницы; [`PdfError::Font`], если байты шрифта не
 /// разобрались; [`PdfError::Image`], если сессия не приняла картинку;
 /// [`PdfError::Io`], если приёмник вернул ошибку записи.
-pub(crate) fn export(doc: &Document, options: &PdfOptions) -> Result<Vec<u8>, PdfError> {
+pub(crate) fn export(
+    doc: &Document,
+    options: &PdfOptions,
+    extra_fonts: &[(String, Vec<u8>)],
+) -> Result<Vec<u8>, PdfError> {
     let mut registry = FontRegistry::new(DEFAULT_FONT_CACHE);
+    for (family, bytes) in extra_fonts {
+        // Битый файл — ошибка, а не пропуск: молчаливая подмена умолчанием
+        // оставила бы документ с чужими переносами, и вызывающий не узнал бы,
+        // что его шрифт не применился.
+        registry
+            .register_family(family, bytes.clone())
+            .map_err(|err| PdfError::Font(format!("{family}: {err}")))?;
+    }
     let layout =
         doc_converter_docx::layout::layout_document(doc, &LayoutOptions::default(), &mut registry)
             .map_err(PdfError::DocxLayout)?;
     // PDF без страниц невалиден: у него нет каталога страниц.
     layout.pages.first().ok_or(PdfError::NoPages)?;
 
-    let faces = collect_faces(&layout);
+    let families = collect_faces(&layout, &registry);
     // Имена шрифтов («F0», «F1», …) строятся до сессии, но тем же порядком
-    // начертаний, каким их зарегистрирует [`Session::add_font`]: зондовый
-    // проход обязан ссылаться на шрифты, которых ещё нет.
-    let embedded = EmbeddedFonts::from_faces(faces);
+    // семейств и начертаний, каким их зарегистрирует [`Session::add_font`]:
+    // зондовый проход обязан ссылаться на шрифты, которых ещё нет.
+    let embedded = EmbeddedFonts::from_families(&families);
     let mut images = images::Images::collect(doc);
 
     // Шрифты подрезаются до записи первой страницы (`Session::add_font`), а
@@ -78,17 +97,20 @@ pub(crate) fn export(doc: &Document, options: &PdfOptions) -> Result<Vec<u8>, Pd
     session.set_title(&title(doc, options));
     apply_metadata(&mut session, doc, options);
 
-    // Шрифты — в фиксированном порядке начертаний, регуляр всегда: без него
-    // текст с начертанием вне набора вывелся бы нулевым глифом.
-    for face in [Face::Regular, Face::Bold, Face::Italic, Face::BoldItalic] {
-        if face != Face::Regular && !faces.contains(face) {
-            continue;
-        }
-        let used = glyphs.get(&face).cloned().unwrap_or_default();
-        let name = session.add_font(face.bytes(), &used)?;
+    // Шрифты — в порядке [`EmbeddedFonts::ordered_faces`]: семейства по имени
+    // (умолчание первым), внутри них Regular → Bold → Italic → BoldItalic.
+    // Умолчание всегда несёт regular: без него текст с начертанием вне набора
+    // вывелся бы нулевым глифом.
+    for (family, face) in embedded.ordered_faces() {
+        let bytes = font_bytes(&registry, family, face);
+        let used = glyphs
+            .get(&(family.to_owned(), face))
+            .cloned()
+            .unwrap_or_default();
+        let name = session.add_font(bytes, &used)?;
         debug_assert_eq!(
             name,
-            embedded.id(face).0,
+            embedded.id_for(Some(family), face).0,
             "сессия раздала имя шрифта не в том порядке, что EmbeddedFonts"
         );
     }
@@ -203,19 +225,26 @@ fn geometry(page: &Page) -> PageGeometry {
     PageGeometry::new(&cfg)
 }
 
-/// Начертания, встретившиеся на страницах: ими подрезаются встроенные шрифты.
+/// Начертания каждого семейства, встретившиеся на страницах: ими подрезаются
+/// встроенные шрифты.
 ///
-/// Обход рекурсивный: содержимое ячеек таблицы — такие же элементы раскладки, и
-/// начертание из ячейки обязано попасть в набор, даже пока таблицы не рисуются.
-fn collect_faces(layout: &PageLayout) -> FaceSet {
+/// Обход рекурсивный: содержимое ячеек таблицы — такие же элементы раскладки,
+/// и начертание из ячейки обязано попасть в набор, даже пока таблицы не
+/// рисуются. Семейство берётся из [`LayoutItem::Paragraph::font_family`] —
+/// имени, которым строка мерилась; незарегистрированные гарнитуры в набор не
+/// попадают: их строки измерены умолчанием и рисуются им же.
+fn collect_faces(layout: &PageLayout, registry: &FontRegistry) -> Vec<(String, FaceSet)> {
     // Рекурсивный обход раскладки остаётся здесь: ячейки таблиц — вложенные
-    // срезы элементов, цепочкой итераторов они не выражаются. Собираются пары
-    // (полужирный, курсив); вставку начертаний делает общий
-    // [`export::collect_faces`], как и у PPTX.
-    fn walk(items: &[LayoutItem], pairs: &mut Vec<(bool, bool)>) {
+    // срезы элементов, цепочкой итераторов они не выражаются.
+    fn walk(items: &[LayoutItem], pairs: &mut Vec<(Option<String>, bool, bool)>) {
         for item in items {
             match item {
-                LayoutItem::Paragraph { bold, italic, .. } => pairs.push((*bold, *italic)),
+                LayoutItem::Paragraph {
+                    font_family,
+                    bold,
+                    italic,
+                    ..
+                } => pairs.push((font_family.clone(), *bold, *italic)),
                 LayoutItem::Table { cells, .. } => {
                     for cell in cells {
                         walk(&cell.content, pairs);
@@ -239,23 +268,44 @@ fn collect_faces(layout: &PageLayout) -> FaceSet {
         walk(&chrome.header, &mut pairs);
         walk(&chrome.footer, &mut pairs);
     }
-    export::collect_faces(pairs)
+
+    let mut by_family: BTreeMap<String, FaceSet> = BTreeMap::new();
+    for (family, bold, italic) in pairs {
+        let family = family.unwrap_or_else(|| DEFAULT_FONT_FAMILY.to_owned());
+        if !registry.has_family(&family) {
+            continue;
+        }
+        by_family
+            .entry(family)
+            .or_default()
+            .insert(Face::of(bold, italic));
+    }
+    // Умолчание есть всегда, даже если весь документ набран чужой гарнитурой:
+    // [`EmbeddedFonts::id_for`] отдаёт его для неназванных и неизвестных
+    // семейств, а запись текста без шрифта невозможна.
+    by_family
+        .entry(DEFAULT_FONT_FAMILY.to_owned())
+        .or_default()
+        .insert(Face::Regular);
+    by_family.into_iter().collect()
 }
 
-/// Символы каждой страницы по начертаниям: то, что реально попадёт в PDF.
+/// Символы каждой страницы по паре (семейство, начертание): то, что реально
+/// попадёт в PDF.
 ///
 /// Источник — те же операции, что уйдут в запись ([`draw_page`]): пре-скан
 /// текста по элементам раскладки разошёлся бы с отрисовкой при первой же правке
 /// (например, когда таблицы начнут рисовать своё содержимое). Ключ накопления —
-/// [`Face`], а не [`crate::pdf::ops::FontId`]: зонды идут до сессии, и id шрифтов ещё не
-/// существует; обратное сопоставление делает [`EmbeddedFonts::face`].
+/// не [`crate::pdf::ops::FontId`]: зонды идут до сессии, и id шрифтов ещё не
+/// существует; обратное сопоставление делают [`EmbeddedFonts::face`] и
+/// [`EmbeddedFonts::family`].
 fn collect_glyphs(
     layout: &PageLayout,
     embedded: &EmbeddedFonts,
     registry: &mut FontRegistry,
     images: &images::Images,
-) -> BTreeMap<Face, BTreeSet<char>> {
-    let mut glyphs: BTreeMap<Face, BTreeSet<char>> = BTreeMap::new();
+) -> BTreeMap<(String, Face), BTreeSet<char>> {
+    let mut glyphs: BTreeMap<(String, Face), BTreeSet<char>> = BTreeMap::new();
     for (index, page) in layout.pages.iter().enumerate() {
         let geometry = geometry(page);
         let ops = draw_page(
@@ -267,9 +317,11 @@ fn collect_glyphs(
             images,
         );
         // Обход команд общий с XLSX/PPTX: одна правка `WriteText` — все пути.
-        let page_glyphs = export::collect_text_glyphs(&ops, |font| embedded.face(font));
-        for (face, chars) in page_glyphs {
-            glyphs.entry(face).or_default().extend(chars);
+        let page_glyphs = export::collect_text_glyphs(&ops, |font| {
+            (embedded.family(font).to_owned(), embedded.face(font))
+        });
+        for (key, chars) in page_glyphs {
+            glyphs.entry(key).or_default().extend(chars);
         }
     }
     glyphs
@@ -341,6 +393,7 @@ fn draw_items(
                 bold,
                 italic,
                 fragments,
+                font_family,
                 ..
             } => {
                 // Подсветка — фон под текстом: прямоугольник на всю высоту
@@ -361,6 +414,7 @@ fn draw_items(
                         color: *color,
                         bold: *bold,
                         italic: *italic,
+                        family: font_family.as_deref(),
                     },
                 );
             }
@@ -413,7 +467,7 @@ fn highlight_color(rgb: u32) -> Color {
 }
 
 /// Строка абзаца для отрисовки: поля [`LayoutItem::Paragraph`] без
-/// идентификатора узла и гарнитуры (шрифт у экспорта один).
+/// идентификатора узла.
 #[derive(Clone, Copy)]
 struct LineRun<'a> {
     /// Прямоугольник строки: `y` — её верх.
@@ -428,13 +482,15 @@ struct LineRun<'a> {
     bold: bool,
     /// Курсив.
     italic: bool,
+    /// Гарнитура, которой строка мерилась; `None` — шрифт по умолчанию.
+    family: Option<&'a str>,
 }
 
 /// Нарисовать строку абзаца.
 ///
 /// PDF ставит текст по базовой линии, а раскладка знает верх строки: подъём
-/// берётся из typo-асцента (`sTypoAscender`) шрифта, каким мерила раскладка
-/// (`DEFAULT_FONT_ID`), с usWin-фолбэком — так «чернила» ставит `LibreOffice`.
+/// берётся из typo-асцента (`sTypoAscender`) шрифта семейства, каким мерила
+/// раскладка, с usWin-фолбэком — так «чернила» ставит `LibreOffice`.
 /// Выравнивание повторно не применяется: оно уже учтено в `rect.x` при
 /// раскладке.
 fn draw_line(
@@ -448,7 +504,8 @@ fn draw_line(
         return;
     }
     let size_px = doc_converter_docx::layout::half_points_to_px(run.size.value());
-    let metrics = registry.measure(DEFAULT_FONT_ID, size_px, "");
+    let font_id = registry.resolve_family(run.family);
+    let metrics = registry.measure(font_id, size_px, "");
     let cursor_x_pt = page.px_to_pt(run.rect.x);
     // Базовая линия — по typo-асценту (`sTypoAscender`), как ставит текст
     // LibreOffice, эталон оракула: usWin/hhea-асцент у Carlito 0,952 em против
@@ -456,9 +513,11 @@ fn draw_line(
     // разрыва SSIM (4,6 px @150 dpi на long_table). Шрифту без typo-метрик
     // (нет OS/2 или нулевое поле) — фолбэк на usWin, как рекомендуют
     // спецификации.
-    let ascent_px = typo_ascent_px(size_px).unwrap_or(metrics.ascent);
+    let ascent_px = typo_ascent_px(size_px, run.family, registry).unwrap_or(metrics.ascent);
     let baseline_pt = page.px_to_pt(run.rect.y + ascent_px);
-    let font = embedded.id(Face::of(run.bold, run.italic)).clone();
+    let font = embedded
+        .id_for(run.family, Face::of(run.bold, run.italic))
+        .clone();
 
     ops.push(Op::SetFillColor {
         col: to_pdf_color(text_color(run.color)),
@@ -483,18 +542,37 @@ fn draw_line(
     ops.push(Op::EndTextSection);
 }
 
-/// Подъём базовой линии по typo-асценту (`sTypoAscender`) шрифта по умолчанию,
+/// Подъём базовой линии по typo-асценту (`sTypoAscender`) шрифта семейства,
 /// в пикселях; `None` — typo-метрик нет (нет OS/2 или нулевое поле: старые
 /// версии таблицы).
 ///
 /// [`FontRegistry::measure`] отдаёт usWin/hhea-асцент (стратегия `FreeType`),
 /// а не typo, — за `sTypoAscender` приходится идти напрямую; значение в
-/// em-долях умножается на `size_px`.
-fn typo_ascent_px(size_px: f32) -> Option<f32> {
-    let font = skrifa::FontRef::new(default_font_bytes()).ok()?;
+/// em-долях умножается на `size_px`. Неизвестное семейство мерилось
+/// умолчанием, поэтому и метрики берутся у него.
+fn typo_ascent_px(size_px: f32, family: Option<&str>, registry: &FontRegistry) -> Option<f32> {
+    let bytes = match family.and_then(|name| registry.family_bytes(name)) {
+        Some(bytes) => bytes,
+        None => default_font_bytes(),
+    };
+    let font = skrifa::FontRef::new(bytes).ok()?;
     let upem = f32::from(font.head().ok()?.units_per_em());
     let typo_ascender = font.os2().ok()?.s_typo_ascender();
     (upem > 0.0 && typo_ascender != 0).then(|| f32::from(typo_ascender) / upem * size_px)
+}
+
+/// Байты начертания семейства для подрезки: у умолчания — четыре лица
+/// Carlito, у зарегистрированных гарнитур — один файл на все начертания.
+///
+/// У дополнительного семейства один TTF: полужирный и курсив он несёт сам
+/// (или не несёт), отдельных файлов начертаний у вызывающего нет.
+fn font_bytes<'a>(registry: &'a FontRegistry, family: &str, face: Face) -> &'a [u8] {
+    if family.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY) {
+        return face.bytes();
+    }
+    registry
+        .family_bytes(family)
+        .unwrap_or_else(|| face.bytes())
 }
 
 /// Цвет знака: раскладка хранит `w:color` как `RRGGBB`, а [`Color`] ждёт

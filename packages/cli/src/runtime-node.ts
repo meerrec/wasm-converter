@@ -30,6 +30,11 @@ export function createRuntime(): CliRuntime {
       return readFile(jsPath.replace(/\.js$/, '_bg.wasm'));
     },
 
+    async loadAssetBytes(specifier) {
+      const require = createRequire(import.meta.url);
+      return readFile(require.resolve(specifier));
+    },
+
     availableParallelism: () => availableParallelism(),
   };
 }

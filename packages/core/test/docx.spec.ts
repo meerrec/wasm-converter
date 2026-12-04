@@ -131,7 +131,12 @@ describe('открытие DOCX', () => {
 
     expect(stubCalls('docx_open_bytes')).toHaveLength(1);
     expect(wasm.xlsx_open).not.toHaveBeenCalled();
-    expect(posted).toContainEqual({ type: 'docx-opened', id: 1, pages: docxStub()?.pages });
+    expect(posted).toContainEqual({
+      type: 'docx-opened',
+      id: 1,
+      pages: docxStub()?.pages,
+      missingFonts: [],
+    });
   });
 });
 
@@ -195,6 +200,11 @@ describe('чужой формат', () => {
     await handler({ data: openMsg('docx') });
 
     expect(stubCalls('docx_open_bytes')).toHaveLength(1);
-    expect(posted).toContainEqual({ type: 'docx-opened', id: 1, pages: docxStub()?.pages });
+    expect(posted).toContainEqual({
+      type: 'docx-opened',
+      id: 1,
+      pages: docxStub()?.pages,
+      missingFonts: [],
+    });
   });
 });

@@ -12,6 +12,7 @@ import type {
   TextRun,
   Viewport,
 } from '../protocol.js';
+import { registerFamilyFace } from '../worker/fonts.js';
 import { createTextLayer } from './text_layer.js';
 import {
   createViewerBase,
@@ -85,6 +86,27 @@ export interface DocxViewerHandle {
    * после ответа вьюер перестраивает стопку, кадр и доступный слой.
    */
   editRun(paragraph: number, run: number, text: string): Promise<void>;
+  /**
+   * Семейства, которые документ называет, а движок не знает: их можно
+   * загрузить и отдать {@link registerFont}. Список обновляется после
+   * открытия и после каждой перераскладки.
+   */
+  readonly missingFonts: string[];
+  /**
+   * Зарегистрировать шрифт под именем семейства из `w:rFonts` и
+   * перераскладывать документ. Байты — TTF/OTF; неверные байты отклоняют
+   * промис, документ остаётся на прежней раскладке.
+   *
+   * Возвращает новые размеры страниц: после смены шрифта переносы и число
+   * страниц меняются, и стопка перестраивается.
+   */
+  registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<PageInfo[]>;
+  /**
+   * Перераскладывать документ текущим набором шрифтов, не регистрируя новых.
+   * Нужно, когда шрифты пришли другим путём (например, `register_virtual_font`
+   * напрямую через wasm-модуль).
+   */
+  relayout(): Promise<PageInfo[]>;
   /** Подписка на метрики кадров. */
   onTick(handler: (stats: PaintStats) => void): () => void;
   /** Остановить воркер и убрать за собой разметку. */
@@ -172,6 +194,18 @@ interface DocxState {
     number,
     { resolve: (pages: PageInfo[]) => void; reject: (e: Error) => void }
   >;
+  /** Ожидающие ответы `font-registered` на `register-font`: id → промис регистрации. */
+  pendingFont: Map<number, { resolve: () => void; reject: (e: Error) => void }>;
+  /** Ожидающие ответы `docx-relayouted` на `relayout`: id → промис перераскладки. */
+  pendingRelayout: Map<
+    number,
+    {
+      resolve: (result: { pages: PageInfo[]; missingFonts: string[] }) => void;
+      reject: (e: Error) => void;
+    }
+  >;
+  /** Семейства, которых документ требует, а движок не знает. */
+  missingFonts: string[];
 }
 
 /**
@@ -289,6 +323,8 @@ export async function createDocxViewer(
     openedResponse: 'docx-opened',
     onOpened(st, msg) {
       if (msg.type !== 'docx-opened') return;
+      // Старый воркер поля не шлёт — пустой список, а не `undefined`.
+      st.data.missingFonts = msg.missingFonts ?? [];
       applyPages(st, msg.pages);
     },
     applyLayout(st) {
@@ -335,12 +371,44 @@ export async function createDocxViewer(
         if (pending) pending.resolve(msg.pages);
         return true;
       }
+      // Ответ на перераскладку после регистрации шрифтов: страницы и новый
+      // список недостающих семейств.
+      if (msg.type === 'docx-relayouted') {
+        const pending = st.data.pendingRelayout.get(msg.id);
+        if (pending) {
+          st.data.pendingRelayout.delete(msg.id);
+          pending.resolve({ pages: msg.pages, missingFonts: msg.missingFonts });
+        }
+        return true;
+      }
+      // Шрифт принят: раскладка ещё старая, ответ на `register-font` нужен
+      // только чтобы вызывающий знал, что байты дошли.
+      if (msg.type === 'font-registered') {
+        const pending = st.data.pendingFont.get(msg.id);
+        if (pending) {
+          st.data.pendingFont.delete(msg.id);
+          pending.resolve();
+        }
+        return true;
+      }
       // Адресная ошибка правки отклоняет свой промис; общая пусть идёт в ядро.
       if (msg.type === 'error' && msg.id !== undefined) {
         const pending = st.data.pendingEdit.get(msg.id);
         if (pending) {
           st.data.pendingEdit.delete(msg.id);
           pending.reject(new Error(msg.message));
+          return true;
+        }
+        const relayout = st.data.pendingRelayout.get(msg.id);
+        if (relayout) {
+          st.data.pendingRelayout.delete(msg.id);
+          relayout.reject(new Error(msg.message));
+          return true;
+        }
+        const font = st.data.pendingFont.get(msg.id);
+        if (font) {
+          st.data.pendingFont.delete(msg.id);
+          font.reject(new Error(msg.message));
           return true;
         }
       }
@@ -363,6 +431,9 @@ export async function createDocxViewer(
         pageIndex: 0,
         pageGap: opts.pageGap ?? DEFAULT_PAGE_GAP,
         pendingEdit: new Map(),
+        pendingRelayout: new Map(),
+        pendingFont: new Map(),
+        missingFonts: [],
       };
     },
     initOptions: (opts) => ({ docx: opts.docxWasm, pdf: opts.pdfWasm }),
@@ -381,6 +452,28 @@ export async function createDocxViewer(
 
   const base = await createViewerBase<DocxState, DocxViewerOptions>(host, spec, options);
   const st = base.state;
+
+  /**
+   * Перераскладывать документ текущим набором шрифтов.
+   *
+   * Отдельной функцией, а не методом объекта: `registerFont` зовёт её до
+   * возврата ручки, и `this` внутри литерала был бы `DocxViewerHandle |
+   * PromiseLike<DocxViewerHandle>` — у промиса метода нет.
+   */
+  const relayout = async (): Promise<PageInfo[]> => {
+    if (st.destroyed) throw new Error('viewer is destroyed');
+    const id = st.nextRequestId++;
+    const relayouted = new Promise<{ pages: PageInfo[]; missingFonts: string[] }>(
+      (resolve, reject) => {
+        st.data.pendingRelayout.set(id, { resolve, reject });
+      },
+    );
+    st.worker.postMessage({ type: 'relayout', id } satisfies InMsg);
+    const result = await relayouted;
+    st.data.missingFonts = result.missingFonts;
+    applyPages(st, result.pages);
+    return result.pages;
+  };
 
   return {
     transport: base.transport,
@@ -450,6 +543,40 @@ export async function createDocxViewer(
         st.data.pendingEdit.delete(id);
       }
     },
+
+    get missingFonts() {
+      return st.data.missingFonts;
+    },
+
+    async registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<PageInfo[]> {
+      if (st.destroyed) throw new Error('viewer is destroyed');
+      // Копия в обычный `ArrayBuffer`: `Uint8Array` может смотреть в
+      // `SharedArrayBuffer`, а `postMessage` с transfer его не примет.
+      const buffer =
+        bytes instanceof Uint8Array
+          ? (bytes.slice().buffer as ArrayBuffer)
+          : bytes.slice(0);
+      // В main-режиме кадр рисует страница: воркер заведёт лицо у себя, а
+      // `ctx.font` ищет его в `document.fonts` — без этого браузер подставил
+      // бы системный шрифт, и картинка разошлась бы с переносами. Копия нужна
+      // до `postMessage`: буфер уходит переводом владения и здесь отсоединится.
+      const pageBytes =
+        base.renderMode === 'main' && !family.startsWith('/')
+          ? new Uint8Array(buffer.slice(0))
+          : null;
+      const id = st.nextRequestId++;
+      const registered = new Promise<void>((resolve, reject) => {
+        st.data.pendingFont.set(id, { resolve, reject });
+      });
+      st.worker.postMessage({ type: 'register-font', id, family, bytes: buffer } satisfies InMsg, [
+        buffer,
+      ]);
+      await registered;
+      if (pageBytes !== null) await registerFamilyFace(family, pageBytes);
+      return relayout();
+    },
+
+    relayout,
 
     onTick: base.onTick,
     destroy: base.destroy,

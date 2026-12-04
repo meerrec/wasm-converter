@@ -76,6 +76,36 @@ export const rtlFixtures: FixtureSpec[] = [
         },
     },
     {
+        name: 'rtl/arabic_noto',
+        description: 'Арабский абзац: RTL-прогон с явным семейством Noto Naskh Arabic',
+        expectedParagraphs: 1,
+        expectedTables: 0,
+        expectedImages: 0,
+        parts: packageParts({
+            body: body(
+                p('مرحبا بالعالم', {
+                    style: 'RtlParagraph',
+                    bidi: true,
+                    rtl: true,
+                    font: 'Noto Naskh Arabic',
+                }),
+            ),
+            stylesExtra: rtlStyles(),
+        }),
+        content: {
+            direction: 'rtl',
+            paragraphs: [
+                {
+                    text: 'مرحبا بالعالم',
+                    style: 'RtlParagraph',
+                    bidi: true,
+                    rtl: true,
+                    font: 'Noto Naskh Arabic',
+                },
+            ],
+        },
+    },
+    {
         name: 'rtl/hebrew_basic',
         description: 'Иврит: bidi и RTL-прогон',
         expectedParagraphs: 1,

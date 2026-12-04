@@ -42,6 +42,7 @@
   },
   "dependencies": {
     "@meerrec/core": "workspace:*",
+    "@meerrec/fonts": "workspace:*",
     "@meerrec/wasm-docx": "workspace:*",
     "@meerrec/wasm-odp": "workspace:*",
     "@meerrec/wasm-odt": "workspace:*",

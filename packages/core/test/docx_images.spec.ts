@@ -159,6 +159,7 @@ describe('картинки документа DOCX', () => {
       type: 'docx-opened',
       id: 1,
       pages: docxGlobals().__docxStub?.pages,
+      missingFonts: [],
     });
   });
 
@@ -175,6 +176,7 @@ describe('картинки документа DOCX', () => {
       type: 'docx-opened',
       id: 1,
       pages: docxGlobals().__docxStub?.pages,
+      missingFonts: [],
     });
     expect(posted.some((msg) => msg.type === 'error')).toBe(false);
     expect(warn).toHaveBeenCalled();
