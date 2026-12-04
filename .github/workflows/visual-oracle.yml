@@ -83,6 +83,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:wasm
 
+      # Пакеты собираются по одному и вручную, как в pages.yml: пример
+      # импортирует `@meerrec/core` и `@meerrec/fonts` из `dist/`, которого в
+      # репозитории нет, — Vite резолвит их оттуда. Без этих шагов dev-сервер
+      # отдаёт 500 «Failed to resolve entry for package "@meerrec/core"»,
+      # страница не поднимается, и каждая фикстура получает harness-error
+      # «window.docConverter is absent» — красный оракул без единой регрессии.
+      # Turborepo здесь не используется намеренно: в strict-режиме он не
+      # пробрасывает незадекларированные env-переменные.
+      - run: pnpm -F @meerrec/core build
+      - run: pnpm -F @meerrec/fonts build
+
       # pdftoppm — растеризация PDF-режимов (144 dpi, как в матрице §2.2).
       # Без него `rasterize-failed`/`missing-tool` даёт harness-error, и
       # прогон честно краснеет кодом 3, но проверять нечего.
