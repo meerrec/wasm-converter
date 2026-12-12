@@ -53,10 +53,6 @@ use crate::styles::{self, CellStyle};
 /// печати — сотые доли миллиметра: незаметны, зато не дают лишней страницы.
 const BAND_EPS_PX: f32 = 0.05;
 
-/// Excel показывает и печатает в ячейке не больше 1024 символов; остаток
-/// доступен в строке формул, но не продолжает overflow на соседние столбцы.
-const MAX_DISPLAYED_CELL_CHARS: usize = 1024;
-
 fn text_overflow_end(
     book: &Workbook,
     sheet_index: usize,
@@ -76,12 +72,11 @@ fn text_overflow_end(
     if text.is_empty() {
         return at.col;
     }
-    let displayed: String = text.chars().take(MAX_DISPLAYED_CELL_CHARS).collect();
     let text_width = measure_text(
         fonts,
         DEFAULT_FONT_ID,
         style.font_size_pt * doc_converter_xlsx::layout::PX_PER_POINT,
-        &displayed,
+        crate::text::displayed_text(&text),
     ) + 8.0 / 3.0;
     let cell_width = layout.column_x(at.col + 1) - layout.column_x(at.col);
     if text_width <= cell_width {
@@ -215,7 +210,13 @@ pub struct PaintedCell<'a> {
     /// Адрес ячейки: по нему painter сверяет правки интерфейса.
     pub at: CellRef,
     pub rect: RectPx,
+    /// Прямоугольник текста; при overflow шире исходной ячейки до последнего
+    /// доступного столбца. Заливка и границы используют только `rect`.
+    pub text_rect: RectPx,
     pub style: CellStyle,
+    /// Непереносимый текст продолжается на соседние столбцы: painter ограничит
+    /// его пересечением `text_rect` и текущей полосы страницы.
+    pub text_overflow: bool,
 }
 
 /// Страница: срез листа и ячейки, в него попавшие.
@@ -460,17 +461,17 @@ pub fn paginate<'a>(
             // вышедшая за край листа, отсечётся краем страницы, а не пропадёт
             // вместе со всей ячейкой.
             let (mut col_span, row_span) = cell_span(sheet, at);
-            col_span.end = col_span.end.max(
-                text_overflow_end(
-                    book,
-                    sheet_index,
-                    sheet,
-                    layout,
-                    &mut measure_fonts,
-                    at,
-                    cell,
-                ) + 1,
+            let overflow_end = text_overflow_end(
+                book,
+                sheet_index,
+                sheet,
+                layout,
+                &mut measure_fonts,
+                at,
+                cell,
             );
+            let text_overflow = overflow_end > at.col;
+            col_span.end = col_span.end.max(overflow_end + 1);
             let in_repeat = repeat_cols.contains(&at.col);
             let rows = if in_header {
                 0..bands_y.len()
@@ -496,11 +497,17 @@ pub fn paginate<'a>(
                     if in_header {
                         pinned.y += shift_y[by];
                     }
+                    let mut text_rect = pinned;
+                    if text_overflow {
+                        text_rect.w = layout.column_x(overflow_end + 1) - layout.column_x(at.col);
+                    }
                     buckets[bx * bands_y.len() + by].push(PaintedCell {
                         cell,
                         at,
                         rect: pinned,
+                        text_rect,
                         style: style.clone(),
+                        text_overflow,
                     });
                 }
             }

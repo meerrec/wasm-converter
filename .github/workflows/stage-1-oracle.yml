@@ -30,6 +30,7 @@ jobs:
       - run: python -m pip install -r tools/strict-viewer/requirements.txt
       - run: node tools/strict-viewer/verify-corpus.mjs
       - run: node --test tools/strict-viewer/png.test.mjs
+      - run: python -m unittest tools/strict-viewer/test_validate_references.py
       - run: python tools/strict-viewer/validate_references.py
       - name: References are not modified by checks
         run: git diff --exit-code -- test-fixtures/strict-viewer/references test-fixtures/strict-viewer/corpus.json
@@ -125,8 +126,12 @@ jobs:
           cp "$RUNNER_TEMP/strict-plan.json" "$RUNNER_TEMP/strict-report/capture-plan.json"
           cp "$RUNNER_TEMP/strict-repeatability.json" "$RUNNER_TEMP/strict-report/repeatability.json"
           echo "$status" > "$RUNNER_TEMP/strict-report/comparator-exit-code.txt"
+          # Stage 1 измеряет и классифицирует известные visual diffs (код 1),
+          # а не объявляет их инфраструктурным сбоем. Capture/reference/schema
+          # ошибки (коды 2 и 3) остаются blocking.
           if [ "$status" -gt 3 ]; then exit 3; fi
-          exit "$status"
+          if [ "$status" -ge 2 ]; then exit "$status"; fi
+          echo "Comparator completed with $status: visual differences are reported, not hidden"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

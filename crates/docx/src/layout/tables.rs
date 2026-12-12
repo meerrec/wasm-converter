@@ -571,8 +571,26 @@ pub fn layout_table_fragments(
                     } else {
                         avail
                     };
-                    if done && dropped && (body > 0 || remainder <= next.height + EPS) {
-                        break;
+                    // На продолжении шапка занимает часть полосы. Сравнение с
+                    // полной `next.height` могло бесконечно откладывать строку,
+                    // оставляя на каждой странице только повторённую шапку.
+                    let next_avail = if header_rows > 0 && row > 0 {
+                        next.height
+                            - measured
+                                .iter()
+                                .take(header_rows.min(row))
+                                .map(|header| header.height)
+                                .sum::<f32>()
+                    } else {
+                        next.height
+                    }
+                    .max(0.0);
+                    if done && dropped && (body > 0 || remainder <= next_avail + EPS) {
+                        // Пустой continuation с одной шапкой прогресса не даёт:
+                        // сжатая строка обязана остаться на текущей полосе.
+                        if body > 0 || !starts_new_page {
+                            break;
+                        }
                     }
                     pieces.push(RowPiece {
                         row,
@@ -2837,6 +2855,44 @@ mod tests {
         assert_eq!(fragments[1].rows.len(), 1);
         assert!((fragments[1].rows[0].height - quantize_row_height(row)).abs() < EPS);
         assert!(!fragments[1].rows[0].continued_above);
+    }
+
+    /// Повторяемая шапка уменьшает полосу продолжения. Если последняя строка
+    /// помещается только после отбрасывания `after` и надбавки `line`, страница
+    /// не должна бесконечно повторять шапку без продвижения по строкам.
+    #[test]
+    fn repeated_header_leaves_room_for_a_compressed_continuation_row() {
+        let mut table = table(3, 1, None, TableLook::default());
+        table.borders = all_single(4);
+        table.rows[0].header = true;
+        for (index, id) in [10, 20, 30].into_iter().enumerate() {
+            table.rows[index].cells[0].items = vec![fixture_paragraph(id)];
+        }
+
+        let base = 11.0 * PX_PER_POINT * 2500.0 / 2048.0;
+        let line = base * 259.0 / 240.0;
+        let after = twips_to_px(Twips::new(160));
+        let border = twips_to_px(Twips::new(10));
+        let row = quantize_row_height(line + after + border);
+        let first = PageBand {
+            top: 0.0,
+            height: row * 2.0,
+        };
+        let next = PageBand {
+            top: 0.0,
+            height: row + base + border,
+        };
+
+        let mut fonts = FontRegistry::new(64);
+        let frame = compute_table_frame(&table, 0.0, 600.0);
+        let fragments =
+            layout_table_fragments(&table, &frame, first, next, &mut fonts, &styles(Vec::new()));
+
+        assert_eq!(fragments.len(), 2, "continuation обязан завершить таблицу");
+        assert_eq!(fragments[1].rows.len(), 2, "шапка и последняя строка");
+        assert!(fragments[1].rows[0].header_repeat);
+        assert_eq!(fragments[1].rows[1].cells[0].row, 2);
+        assert!(!fragments[1].rows[1].continues_below);
     }
 
     /// Полосу ряда задают поля `w:tcMar` по максимуму от ячеек, а не поля самой
