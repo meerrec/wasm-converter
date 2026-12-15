@@ -280,7 +280,7 @@ fn filled_polygon(points: Vec<LinePoint>) -> Polygon {
 /// библиотеки `Rect::gen_points` отсчитывал высоту вниз от `y`
 /// (`bottom = y - height`), то есть кладёт прямоугольник на высоту ниже якоря.
 /// `image.rs` по той же причине строит клип по вершинам.
-fn rect_polygon(page: &PageGeometry, rect: RectPx, mode: PaintMode) -> Polygon {
+pub(crate) fn rect_polygon(page: &PageGeometry, rect: RectPx, mode: PaintMode) -> Polygon {
     let pdf = page.rect_to_pt(rect).to_pdf(page.height_pt());
     let (left, bottom) = (pdf.x.0, pdf.y.0);
     let (right, top) = (left + pdf.width.0, bottom + pdf.height.0);

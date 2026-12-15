@@ -294,7 +294,8 @@ const DRAWING: &[(&str, u64)] = &[
     ("edge-many-rows.xlsx", 0x27fb_c0c3_edfd_973f),
     ("content-dense.xlsx", 0x5e68_4dbd_7839_cd18),
     ("size-20x100x1.xlsx", 0x717e_bae6_ee5d_09c0),
-    ("values-strings.xlsx", 0xaff1_7aae_6dad_3a4e),
+    // Overflow теперь клиппуется текущей полосой страницы (регрессия #76).
+    ("values-strings.xlsx", 0x8796_02a5_c480_4434),
     ("layout-column-widths.xlsx", 0x436a_cb59_0045_91fb),
     ("edge-merged-styled.xlsx", 0x9e48_ea52_a89f_c5df),
     ("content-empty-sheet.xlsx", 0x0a06_e1e5_c37a_af6d),
@@ -446,6 +447,39 @@ fn page_text(doc: &lopdf::Document, page_id: ObjectId) -> String {
         }
     }
     text
+}
+
+/// Excel ограничивает отображаемое значение 1024 символами. Пагинация и painter
+/// обязаны использовать один срез: последняя overflow-страница не получает хвост.
+#[test]
+fn long_cell_export_stops_at_1024_characters() {
+    let book = open("values-long-text.xlsx");
+    let sheet = &book.sheets()[0];
+    let expected: String = sheet
+        .cells
+        .rows()
+        .flat_map(|(row, cells)| cells.iter().map(move |cell| (row, cell)))
+        .map(|(row, cell)| {
+            let at = cell.at(row);
+            doc_converter_xlsx::paint::display_text(&book, 0, at, cell, 0)
+                .expect("строка доступна для отображения")
+                .chars()
+                .take(1024)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    assert_eq!(expected.chars().count(), 2048);
+
+    let bytes = export("values-long-text.xlsx");
+    let doc = lopdf::Document::load_mem(&bytes).expect("PDF разбирается lopdf");
+    for (number, page) in doc.get_pages() {
+        let actual = page_text(&doc, page);
+        assert_eq!(
+            actual, expected,
+            "страница {number}: экспортирован лишний хвост ячейки"
+        );
+    }
 }
 
 /// DoD A3: текст шапки присутствует на каждой странице ровно один раз.

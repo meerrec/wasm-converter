@@ -505,14 +505,32 @@ fn draw_page(
             let size_px = painted.style.font_size_pt * PX_PER_POINT;
             value = text::clip_number(value, size_px, text::inner_width_px(rect), registry);
         }
+        let value = text::displayed_text(&value);
+        let text_rect = page_rect(painted.text_rect, &sheet_page.slice);
+        let clip = if painted.text_overflow {
+            let (content_w, content_h) = page.content_px();
+            let left = text_rect.x.max(sheet_page.slice.center_x_px);
+            let top = text_rect.y.max(sheet_page.slice.center_y_px);
+            let right = (text_rect.x + text_rect.w).min(sheet_page.slice.center_x_px + content_w);
+            let bottom = (text_rect.y + text_rect.h).min(sheet_page.slice.center_y_px + content_h);
+            (right > left && bottom > top).then_some(RectPx::new(
+                left,
+                top,
+                right - left,
+                bottom - top,
+            ))
+        } else {
+            None
+        };
         text::draw_cell_text(
             ops,
             registry,
             fonts.id(Face::of(painted.style.bold, painted.style.italic)),
             page,
-            &value,
+            value,
             &painted.style,
-            rect,
+            text_rect,
+            clip,
         );
     }
     // Картинки лежат поверх текста и под диаграммами — порядок canvas-пути
