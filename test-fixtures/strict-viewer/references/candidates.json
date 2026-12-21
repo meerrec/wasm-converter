@@ -1,0 +1,490 @@
+{
+  "corpusVersion": "1.0.0",
+  "status": "candidates",
+  "baselineId": null,
+  "baselineDigest": null,
+  "sourceRevision": "0ab64fcfaa1a61c7a8f39aafd224e14873b4d85c",
+  "referenceSource": "Office Online",
+  "documents": [
+    {
+      "id": "docx-01",
+      "kind": "docx",
+      "path": "test-fixtures/docx/simple/one_paragraph.docx",
+      "sha256": "d638d2276b7d62096be5aabc2c6a434eb7e588f26489b5c559e57059a88d63f2",
+      "coverage": "Базовый текст",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-02",
+      "kind": "docx",
+      "path": "test-fixtures/docx/basic/multiple_runs.docx",
+      "sha256": "58ebaa5393ca9be1e17bd4ed13fa81c78b115000e0d65aa758c147c7a4bc5a0d",
+      "coverage": "Runs и форматирование",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-03",
+      "kind": "docx",
+      "path": "test-fixtures/docx/basic/breaks_and_tabs.docx",
+      "sha256": "d8e641699fd2b75827f66f377beb43ff0ae596e855f1659ce2f0a8bc093fb57c",
+      "coverage": "Разрывы и табуляция",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-04",
+      "kind": "docx",
+      "path": "test-fixtures/docx/styles/based_on_chain.docx",
+      "sha256": "3385b71e627f363ec29fc1b2c4701a6ad4ef4d0bee76fcd2813e1beb9e7dcfef",
+      "coverage": "Каскад стилей",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-05",
+      "kind": "docx",
+      "path": "test-fixtures/docx/numbering/multilevel.docx",
+      "sha256": "ecf2bc9c4b9bc76b75f97f7d2ac1cc9621f4b30d86f6559a935d75ed83ce5faf",
+      "coverage": "Многоуровневая нумерация",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-06",
+      "kind": "docx",
+      "path": "test-fixtures/docx/basic/sections.docx",
+      "sha256": "35ef41731d3cb7efd45aed58ad84ded863ccf891a4fcc30c47b89d5d3d579da6",
+      "coverage": "Секции",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-07",
+      "kind": "docx",
+      "path": "test-fixtures/docx/headers_footers/default_header_footer.docx",
+      "sha256": "bc1b1769dc9cde149425f939ad831c064fac5b5fcb5e1b93808899d777b0a9d0",
+      "coverage": "Колонтитулы",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-08",
+      "kind": "docx",
+      "path": "test-fixtures/docx/headers_footers/even_odd.docx",
+      "sha256": "99df05a7482833786988690919a15f19a6f955267de35d6179fc2b2919f0319c",
+      "coverage": "Even/odd колонтитулы",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-09",
+      "kind": "docx",
+      "path": "test-fixtures/docx/tables/simple_2x2.docx",
+      "sha256": "0a14da8b1647e4fe2740e52bb13a8bd04f31edfafdd5ee5786eee8eaa0592c2f",
+      "coverage": "Базовая таблица",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-10",
+      "kind": "docx",
+      "path": "test-fixtures/docx/tables/borders_shading.docx",
+      "sha256": "2a5d81481b1617ac640926307b0bb8a5a0e170591bdc3c171f98292f636ecaa5",
+      "coverage": "Границы и заливка",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-11",
+      "kind": "docx",
+      "path": "test-fixtures/docx/tables/grid_span.docx",
+      "sha256": "36d18d2870e8a08d79d7a37139ff6904b4f8accd8e0bd8937b941c4bb10c0d9a",
+      "coverage": "Horizontal merge/gridSpan",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-12",
+      "kind": "docx",
+      "path": "test-fixtures/docx/tables/v_merge.docx",
+      "sha256": "12a26e779e6dcfd8cac4c84d547d87bb1441867087156075b4f9c82ae8086efc",
+      "coverage": "Vertical merge",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-13",
+      "kind": "docx",
+      "path": "test-fixtures/docx/tables/nested.docx",
+      "sha256": "33d37a4b1f51004f6e0f2dc41cec9e6e43e1a0ee1e088e3dce9da6d88d43e847",
+      "coverage": "Вложенные таблицы",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-14",
+      "kind": "docx",
+      "path": "test-fixtures/docx/tables/long_table.docx",
+      "sha256": "d76c8486c8136c10be3aecd511307fd1e80392efca217c96cc2eb139f7b18c2b",
+      "coverage": "ОБЯЗАТЕЛЬНАЯ: длинная таблица",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-15",
+      "kind": "docx",
+      "path": "test-fixtures/docx/tables/long_table_header_repeat.docx",
+      "sha256": "f09a41d91752cbab46f9f5ea15d04c82b0bd6fd90c0586fd6f4bf7c9e005dbd8",
+      "coverage": "ОБЯЗАТЕЛЬНАЯ: повтор заголовка",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-16",
+      "kind": "docx",
+      "path": "test-fixtures/docx/images/anchor_wrap_tight.docx",
+      "sha256": "5af9a6c89483bcccd0bfeae12bcb3de6a4b08b0ef202edb9dd4afa9134ebc3b0",
+      "coverage": "Floating anchor/tight wrap",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-17",
+      "kind": "docx",
+      "path": "test-fixtures/docx/images/multiple_sizes.docx",
+      "sha256": "57356a6b5f8666f73da9981b488832d05a0222ebce9376c7418da105d0a018f7",
+      "coverage": "Размеры изображений",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-18",
+      "kind": "docx",
+      "path": "test-fixtures/docx/images/anchor_wrap_square.docx",
+      "sha256": "cd400082c2fc41e7a920bccfbd0f45108cc1f13950107c50371b1a867aaf11c3",
+      "coverage": "Floating anchor/wrap",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-19",
+      "kind": "docx",
+      "path": "test-fixtures/docx/fields/fld_simple.docx",
+      "sha256": "0324e4890f55dc48aaccda6399409ecb917d3ef7b9eb4827958ea061a761ba69",
+      "coverage": "Простое поле",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "docx-20",
+      "kind": "docx",
+      "path": "test-fixtures/docx/edge_cases/multilingual.docx",
+      "sha256": "e2461c0f8ad99e966930221ef6ebed4ef9c52c522c05606bedd9cae66a2b241c",
+      "coverage": "Многоязычный текст",
+      "modes": [
+        "docx.print-layout",
+        "docx.pdf"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-01",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/content-mixed-types.xlsx",
+      "sha256": "46f23f9362a65fcd454a3e24f6edb0daa23342a7ed90c7fea25f2e539516f724",
+      "coverage": "Типы значений",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-02",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/content-rich-text.xlsx",
+      "sha256": "4ce2e88e227c157ba755a003a2f029ebf3e7127f8004a669d014a8b826ce2fac",
+      "coverage": "Rich text",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-03",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/formats-thousands-decimals.xlsx",
+      "sha256": "952992737a71b97e462f814447658759694ca8e85cc1f3fe835c6711d83a3f16",
+      "coverage": "Числовой формат",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-04",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/formats-date-ru.xlsx",
+      "sha256": "6b5ede5698c8b72d5b77518c5d2fd4f2b9cdf7ccf2f5011bdee43e1f31b0cca0",
+      "coverage": "Дата и локаль",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-05",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/values-formulas.xlsx",
+      "sha256": "7e160894693f571ee909c5714ff3a5e938a92fddd96a57b636847263a194ada7",
+      "coverage": "Cached formula values",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-06",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/values-errors.xlsx",
+      "sha256": "45d7b6dd7cb38e23e5c853aa94e829e99b8d8d25acd6929860c58e4c557616a9",
+      "coverage": "Ошибки Excel",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-07",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/styles-bold-italic.xlsx",
+      "sha256": "5573158a7bb64c6f8b24b562b0f74c7a9a0f3be15c7bd773df61e81ccfff18fc",
+      "coverage": "Базовые стили",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-08",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/styles-border-styles.xlsx",
+      "sha256": "0baa9e0c6f87b5970306254f1f418364cbb34426bba0a880d1f7b90f89bcf457",
+      "coverage": "Границы",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-09",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/styles-pattern-fills.xlsx",
+      "sha256": "72f5d353d1429b8bab7376fa1eca428eb7d7d65b25e1022b31282918e5612ac4",
+      "coverage": "Заливки",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-10",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/styles-alignment.xlsx",
+      "sha256": "5b384431a58422f2a85ea6bd366357ea38a22b387b7cc0107488c93326ec2149",
+      "coverage": "Alignment",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-11",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/text-cyrillic-wrap.xlsx",
+      "sha256": "a2c8b802c2e4ea5705a51b4beb624d7344fd7b6bfd8cad127c6c42235064d185",
+      "coverage": "Кириллица и wrap",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-12",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/layout-merged.xlsx",
+      "sha256": "31c6d5edd25fba6a14399164ea83fafde55552e96ea658bc982fe5bb3fcf7021",
+      "coverage": "Merged cells",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-13",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/layout-hidden-columns.xlsx",
+      "sha256": "cce384b4678cc234acb5f617ccb55fbe4639726a69eef5c0859985e2a73c971a",
+      "coverage": "Hidden columns",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-14",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/layout-hidden-rows.xlsx",
+      "sha256": "020a8e36a0821d90e561e7bafcabaf351bbda17d8c1010b92d96bdee32ec4464",
+      "coverage": "Hidden rows",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-15",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/layout-frozen-columns.xlsx",
+      "sha256": "adc135dc4921ed079701099c7120f695479837bf7d5394071f972648ed771a67",
+      "coverage": "ОБЯЗАТЕЛЬНАЯ: frozen columns/overflow",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-16",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/charts-five-kinds.xlsx",
+      "sha256": "36c1d601817098a0f6f18471f8be25ba2960334c6f7d356ffd0875143a76043a",
+      "coverage": "ОБЯЗАТЕЛЬНАЯ: диаграммы",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-17",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/images-over-data.xlsx",
+      "sha256": "c41cb59bb6e7db85bf9276b9b1659881bc8e8655615b811ec9f0da96907ec192",
+      "coverage": "ОБЯЗАТЕЛЬНАЯ: images/anchors",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-18",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/values-long-text.xlsx",
+      "sha256": "1ed0c45ab25fee3d80af5b2c78e93d4c918c39ebbc443732b4d9dfa790505f73",
+      "coverage": "ОБЯЗАТЕЛЬНАЯ: overflow текста",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-19",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/scale-ten-pages.xlsx",
+      "sha256": "e2d6fdd0703ba115d01368599b7dcef124178b9202fdd610a537a628bd82e3b1",
+      "coverage": "Печатная пагинация",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    },
+    {
+      "id": "xlsx-20",
+      "kind": "xlsx",
+      "path": "test-fixtures/xlsx/sheets-three.xlsx",
+      "sha256": "3d27dcd5a2417d22861061581ea8206a78794c6fe54cbe3df70bd124749d3a54",
+      "coverage": "Несколько листов",
+      "modes": [
+        "xlsx.normal",
+        "xlsx.print-preview"
+      ],
+      "referenceStatus": "pending"
+    }
+  ]
+}

@@ -143,6 +143,12 @@ export default defineConfig({
   // workflow; локально и в тестах база остаётся корнем.
   base: process.env.VITE_BASE ?? '/',
   plugins: [react(), fixtures()],
+  optimizeDeps: {
+    // Редактор подтягивает jszip и xmldom из ленивых чанков страниц и воркера:
+    // без явного списка Vite обнаруживает их при первом открытии документа,
+    // пересобирает бандл зависимостей и перезагружает страницу посреди open().
+    include: ['jszip', '@xmldom/xmldom'],
+  },
   server: {
     // SharedArrayBuffer доступен только в cross-origin isolated окружении.
     headers: {

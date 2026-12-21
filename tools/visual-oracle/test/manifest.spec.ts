@@ -417,16 +417,25 @@ describe('validateManifestValue', () => {
     expect(result.errors.some((error) => /exceeds image/.test(error.message))).toBe(true);
   });
 
-  it('требует rasterizer и запрещает viewport в docx.pdf', async () => {
+  it('требует rasterizer в docx.pdf', async () => {
     const fixture = await docxFixture((manifest) => {
       delete manifest.environment.rasterizer;
-      manifest.environment.viewportCss = { width: 1440, height: 900 };
     }, { mode: 'pdf' });
     const result = await validate(fixture);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     const paths = result.errors.map((error) => error.path);
     expect(paths).toContain('environment.rasterizer');
+  });
+
+  it('запрещает viewport в docx.pdf', async () => {
+    const fixture = await docxFixture((manifest) => {
+      manifest.environment.viewportCss = { width: 1440, height: 900 };
+    }, { mode: 'pdf' });
+    const result = await validate(fixture);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const paths = result.errors.map((error) => error.path);
     expect(paths).toContain('environment.viewportCss');
   });
 
