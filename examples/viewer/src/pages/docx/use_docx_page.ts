@@ -80,15 +80,15 @@ export interface DocxPageController {
   /** Документ не открыт — править нечего. */
   editDisabled: boolean;
   /**
-   * Семейства, которых документ требует, а движок не знает: их можно
-   * догрузить кнопкой «шрифты».
+   * Семейства, которых документ требует, а движок не знает: доступные в пакете
+   * догружаются автоматически сразу после открытия документа.
    */
   missingFonts: string[];
   /** Из них те, для которых в демо есть файл: только их и можно догрузить. */
   loadableFonts: string[];
   /** Идёт загрузка шрифтов — кнопка занята. */
   fontsBusy: boolean;
-  /** Догрузить недостающие шрифты и перераскладывать документ. */
+  /** Повторить догрузку вручную, если автоматическая попытка не удалась. */
   onLoadFonts: () => void;
   zoom: number;
   setZoom: (zoom: number) => void;
@@ -162,6 +162,9 @@ export function useDocxPage(): DocxPageController {
   /** Run под курсором: его адрес правка несёт воркеру; живёт ref'ом, а не
       состоянием — клик не обязан перерисовывать страницу. */
   const editAnchorRef = useRef<{ paragraph: number; run: number } | null>(null);
+  /** Поколение открытого документа: ответ догрузки шрифтов для прошлого файла
+      не должен перезаписывать статус уже открытого следующего. */
+  const openSeqRef = useRef(0);
   /** Недостающие семейства и занятость их загрузки — для кнопки «шрифты». */
   const [missingFonts, setMissingFonts] = useState<string[]>([]);
   const [fontsBusy, setFontsBusy] = useState(false);
@@ -216,10 +219,38 @@ export function useDocxPage(): DocxPageController {
   // никто, кроме набора в модуле URL-ов, на них не ссылается.
   useEffect(() => releaseAllWasmUrls, []);
 
+  /**
+   * Догрузить недостающие шрифты: имя семейства превращается в URL манифестом
+   * `@meerrec/fonts`, загрузчик скачивает, регистрирует и перераскладывает
+   * документ. Неудача одного шрифта не мешает остальным. Запускается
+   * автоматически после открытия; кнопка «догрузить» остаётся для повтора.
+   */
+  const loadMissingFonts = useCallback(async (active: DocxViewerHandle, seq: number): Promise<void> => {
+    const wanted = loadable(active.missingFonts);
+    if (wanted.length === 0) return;
+    setFontsBusy(true);
+    setStatus(`загружаю шрифты: ${wanted.join(', ')}…`);
+    try {
+      const result = await loadFontsForDocument(active, fontUrl);
+      if (seq !== openSeqRef.current) return;
+      setMissingFonts([...active.missingFonts]);
+      setPager({ index: active.pageIndex, count: active.pageCount });
+      const parts = [`загружено: ${result.loaded.length}`];
+      if (result.failed.length > 0) parts.push(`не удалось: ${result.failed.join(', ')}`);
+      if (result.missing.length > 0) parts.push(`всё ещё нет: ${result.missing.join(', ')}`);
+      setStatus(`шрифты — ${parts.join('; ')}`);
+    } catch (e: unknown) {
+      if (seq === openSeqRef.current) setStatus(`шрифты не загрузились: ${errorText(e)}`);
+    } finally {
+      if (seq === openSeqRef.current) setFontsBusy(false);
+    }
+  }, []);
+
   /** Открыть документ и отчитаться в строке состояния; отказ — тоже отчёт. */
   const openDocument = useCallback(
     async (bytes: ArrayBuffer, name: string, fromEditor = false) => {
       if (viewer === null) return;
+      const seq = ++openSeqRef.current;
       setStatus(`разбираю ${name}…`);
       const started = performance.now();
       let pages: PageInfo[];
@@ -235,8 +266,8 @@ export function useDocxPage(): DocxPageController {
       }
       setLabel(name);
       setPager({ index: viewer.pageIndex, count: viewer.pageCount });
-      // Список недостающих семейств пришёл с ответом открытия: интерфейс
-      // показывает кнопку догрузки до первого кадра.
+      // Список недостающих семейств пришёл с ответом открытия: до конца
+      // автодогрузки первый кадр идёт на фолбэке.
       setMissingFonts([...viewer.missingFonts]);
       // Новый документ — новая нумерация абзацев: адрес старой правки гасится.
       editAnchorRef.current = null;
@@ -253,8 +284,9 @@ export function useDocxPage(): DocxPageController {
       // `fetchFixture`), а файл пользователя — вызывающий: индикатору остаётся
       // их посчитать.
       void refreshCache();
+      void loadMissingFonts(viewer, seq);
     },
-    [viewer, refreshCache, editor.open],
+    [viewer, refreshCache, editor.open, loadMissingFonts],
   );
 
   /** Открыть выбранный файл: байты читает main, разбирает воркер. */
@@ -722,34 +754,11 @@ export function useDocxPage(): DocxPageController {
     });
   }, [viewer, editText, editTarget, runEditor]);
 
-  /**
-   * Догрузить недостающие шрифты: имя семейства превращается в URL манифестом
-   * `@meerrec/fonts`, загрузчик скачивает, регистрирует и перераскладывает
-   * документ. Неудача одного шрифта не мешает остальным.
-   */
+  /** Повторить догрузку вручную, если автоматическая попытка не удалась. */
   const onLoadFonts = useCallback(() => {
-    const active = viewer;
-    if (active === null) return;
-    const wanted = loadable(active.missingFonts);
-    if (wanted.length === 0) return;
-    setFontsBusy(true);
-    setStatus(`загружаю шрифты: ${wanted.join(', ')}…`);
-    void loadFontsForDocument(active, fontUrl)
-      .then((result) => {
-        setMissingFonts([...active.missingFonts]);
-        setPager({ index: active.pageIndex, count: active.pageCount });
-        const parts = [`загружено: ${result.loaded.length}`];
-        if (result.failed.length > 0) parts.push(`не удалось: ${result.failed.join(', ')}`);
-        if (result.missing.length > 0) parts.push(`всё ещё нет: ${result.missing.join(', ')}`);
-        setStatus(`шрифты — ${parts.join('; ')}`);
-      })
-      .catch((e: unknown) => {
-        setStatus(`шрифты не загрузились: ${errorText(e)}`);
-      })
-      .finally(() => {
-        setFontsBusy(false);
-      });
-  }, [viewer]);
+    if (viewer === null) return;
+    void loadMissingFonts(viewer, openSeqRef.current);
+  }, [viewer, loadMissingFonts]);
 
   const ready = viewer !== null;
   const opened = ready && label !== null;
