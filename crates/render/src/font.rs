@@ -67,6 +67,16 @@ const ITALIC_FONT: &[u8] = include_bytes!("fonts/carlito-italic-subset.ttf");
 /// Carlito Bold Italic: тот же набор кодпоинтов, что у regular.
 const BOLD_ITALIC_FONT: &[u8] = include_bytes!("fonts/carlito-bolditalic-subset.ttf");
 
+/// Разбираются ли байты как TTF/OTF.
+///
+/// Тот же разбор, что у [`FontRegistry::register_family`], но без реестра:
+/// вызывающему (загрузчику шрифтов в JS-слое) нужно отличить «файл не шрифт»
+/// до того, как он попадёт в документ, и получить `false`, а не ошибку.
+#[must_use]
+pub fn is_valid_font(bytes: &[u8]) -> bool {
+    FontRef::new(bytes).is_ok()
+}
+
 /// Байты шрифта по умолчанию (regular).
 ///
 /// Нужен потребителям, которые встраивают тот же шрифт в свой формат вывода
@@ -245,6 +255,43 @@ impl FontRegistry {
     #[must_use]
     pub fn has_family(&self, family: &str) -> bool {
         self.families.contains_key(&name_key(family))
+    }
+
+    /// Байты лица, зарегистрированного под именем семейства (без учёта
+    /// регистра); `None` — такого имени нет.
+    ///
+    /// Нужен PDF-экспорту: встроить гарнитуру и прочитать её typo-метрики
+    /// (`sTypoAscender`) можно только по байтам, а второй копии TTF у
+    /// вызывающего быть не должно — иначе шрифты экрана и PDF разъедутся.
+    /// Синонимы (`Calibri` → Carlito) разрешаются тем же поиском, что
+    /// [`Self::has_family`].
+    #[must_use]
+    pub fn family_bytes(&self, family: &str) -> Option<&[u8]> {
+        let id = self.families.get(&name_key(family))?;
+        self.faces.get(id).map(Vec::as_slice)
+    }
+
+    /// Имена и байты шрифтов, зарегистрированных вызывающим, кроме умолчания.
+    ///
+    /// Нужен экспорту PDF: он разбирает документ заново в своём модуле и
+    /// реестра просмотрщика не видит, поэтому шрифты передаются ему списком.
+    /// Умолчание (Carlito) в списке нет — у экспортёра оно своё, и передача
+    /// его байтов только удвоила бы память. Порядок — по имени, чтобы список
+    /// не зависел от порядка регистрации.
+    #[must_use]
+    pub fn extra_families(&self) -> Vec<(&str, &[u8])> {
+        let mut families: Vec<(&str, &[u8])> = self
+            .canonical
+            .iter()
+            .filter(|(id, _)| **id != DEFAULT_FONT_ID)
+            .filter_map(|(id, name)| {
+                self.faces
+                    .get(id)
+                    .map(|bytes| (name.as_str(), bytes.as_slice()))
+            })
+            .collect();
+        families.sort_by(|a, b| a.0.cmp(b.0));
+        families
     }
 
     /// Шрифт по имени семейства; `None` и неизвестное имя — шрифт по умолчанию.

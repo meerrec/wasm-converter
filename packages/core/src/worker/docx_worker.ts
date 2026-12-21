@@ -9,8 +9,13 @@ import {
   buildDocxInto,
   buildDocxSab,
   docxEdits,
+  docxFonts,
   docxFullTextLayer,
+  docxMissingFonts,
   docxPages,
+  docxRegisterFont,
+  docxRegisterVirtualFont,
+  docxRelayout,
   docxSetRunText,
   docxTextLayer,
   exportDocxPdf,
@@ -19,6 +24,7 @@ import {
   openDocxStream,
   type DocxWasm,
 } from './wasm_typed.js';
+import { registerFamilyFace } from './fonts.js';
 import { post, postError, WorkerCore, type OpenStreamEntry } from './worker_core.js';
 
 /** Откуда грузить DOCX-модуль: заполняется на `init`, до него открытия нет. */
@@ -100,7 +106,9 @@ const core = new WorkerCore({
     // Первое открытие платит за загрузку модуля; дальше он уже в памяти.
     const mod = await loadDocxWasm(docxUrls!);
     const pages = openDocx(mod, new Uint8Array(msg.bytes));
-    return { type: 'docx-opened', id: msg.id, pages };
+    // Список недостающих семейств — часть ответа открытия: интерфейс решает,
+    // что догружать, до первого кадра, а не после.
+    return { type: 'docx-opened', id: msg.id, pages, missingFonts: docxMissingFonts(mod) };
   },
   beginStream,
   appendStream: (streamId, bytes) => {
@@ -109,11 +117,11 @@ const core = new WorkerCore({
   freeStream: (streamId) => {
     docxWasm?.stream_free(streamId);
   },
-  finishStream: (streamId, id) => ({
-    type: 'docx-opened',
-    id,
-    pages: openDocxStream(docxWasm!, streamId),
-  }),
+  finishStream: (streamId, id) => {
+    const mod = docxWasm!;
+    const pages = openDocxStream(mod, streamId);
+    return { type: 'docx-opened', id, pages, missingFonts: docxMissingFonts(mod) };
+  },
   images: () => ({
     tag: 'docx',
     list: () => images(docxWasm!.docx_images()),
@@ -148,6 +156,45 @@ self.onmessage = async (ev: MessageEvent<InMsg>) => {
       }
       break;
     }
+    case 'register-font': {
+      const mod = docxWasm;
+      if (!mod) {
+        postError('no docx document is open', { id: msg.id, code: 'internal' });
+        break;
+      }
+      try {
+        // Байты пришли переводом владения: копия в wasm-память неизбежна, но
+        // второй копии на стороне JS не остаётся.
+        const bytes = new Uint8Array(msg.bytes);
+        if (msg.family.startsWith('/')) docxRegisterVirtualFont(mod, msg.family, bytes);
+        else docxRegisterFont(mod, msg.family, bytes);
+        // Canvas рисует по имени семейства из кадра: без `FontFace` браузер
+        // подставил бы системный шрифт, и картинка разошлась бы с переносами.
+        // Виртуальный шрифт (путь вместо имени) в `ctx.font` не попадает —
+        // раскладка отдаёт кадру имя умолчания, и лицо ему уже заведено.
+        if (!msg.family.startsWith('/')) await registerFamilyFace(msg.family, bytes);
+        post({ type: 'font-registered', id: msg.id });
+      } catch (e) {
+        postError(String(e), { id: msg.id, code: 'internal' });
+      }
+      break;
+    }
+    case 'relayout': {
+      const mod = docxWasm;
+      if (!mod) {
+        postError('no docx document is open', { id: msg.id, code: 'internal' });
+        break;
+      }
+      try {
+        // Перераскладка — тот же путь, что у правки текста: страницы могли
+        // измениться, поэтому ответ несёт их целиком.
+        const pages = docxRelayout(mod);
+        post({ type: 'docx-relayouted', id: msg.id, pages, missingFonts: docxMissingFonts(mod) });
+      } catch (e) {
+        postError(String(e), { id: msg.id, code: 'internal' });
+      }
+      break;
+    }
     case 'export-docx-pdf': {
       const urls = core.pdfModuleUrls;
       // Снимок: за время загрузки модуля документ могли закрыть или сменить.
@@ -169,7 +216,10 @@ self.onmessage = async (ev: MessageEvent<InMsg>) => {
         // Правки интерфейса: экспортёр разбирает байты заново и получает их
         // снимком из документа.
         const edits = docxWasm === null ? [] : docxEdits(docxWasm);
-        const bytes = exportDocxPdf(mod, new Uint8Array(source), msg.options, edits);
+        // Шрифты, загруженные в рантайме: экспортёр разбирает документ заново
+        // в своём модуле и реестра просмотрщика не видит.
+        const fonts = docxWasm === null ? [] : docxFonts(docxWasm);
+        const bytes = exportDocxPdf(mod, new Uint8Array(source), msg.options, edits, fonts);
         post({ type: 'pdf', id: msg.id, bytes }, [bytes.buffer]);
       } catch (e) {
         // Ошибка экспорта — ответ, а не падение воркера: документ остаётся открытым.

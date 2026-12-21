@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/headers_footers/default_header_footer.docx",
     "format": "docx",
-    "sha256": "ac988420da873f6e989993fe50791dd72ff33118394688677a3f8e62bebdc27b",
-    "bytes": 3932
+    "sha256": "bc1b1769dc9cde149425f939ad831c064fac5b5fcb5e1b93808899d777b0a9d0",
+    "bytes": 3949
   },
   "reference": {
     "provider": "office-online",

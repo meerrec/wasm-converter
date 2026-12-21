@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/tables/grid_span.docx",
     "format": "docx",
-    "sha256": "aa0a5f9ba2c422a63125964476cd3830353cc6c02e0d511ddacefe122b2e9942",
-    "bytes": 3444
+    "sha256": "36d18d2870e8a08d79d7a37139ff6904b4f8accd8e0bd8937b941c4bb10c0d9a",
+    "bytes": 3465
   },
   "reference": {
     "provider": "office-online",

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/headers_footers/even_odd.docx",
     "format": "docx",
-    "sha256": "281ca5f2f7502c8a9fa8b81fc1587345b4ac8ecf801c52036ef9702e0b35526b",
-    "bytes": 4799
+    "sha256": "99df05a7482833786988690919a15f19a6f955267de35d6179fc2b2919f0319c",
+    "bytes": 4822
   },
   "reference": {
     "provider": "office-online",

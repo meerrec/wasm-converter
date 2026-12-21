@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/basic/breaks_and_tabs.docx",
     "format": "docx",
-    "sha256": "979e1c1e19e19f2dcfc5f2aaa535d21ac9a2c2bb144ea1a45b4169e627f62b8e",
-    "bytes": 3274
+    "sha256": "d8e641699fd2b75827f66f377beb43ff0ae596e855f1659ce2f0a8bc093fb57c",
+    "bytes": 3290
   },
   "reference": {
     "provider": "office-online",

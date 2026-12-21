@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, '../..');
 const output = path.resolve(process.argv[2] ?? '/tmp/office-word');
 const only = new Set((process.argv[3] ?? '').split(',').filter(Boolean));
 const requiredVersion = process.env.OFFICE_VERSION || null;
-const corpus = JSON.parse(require('node:fs').readFileSync(path.join(root, 'test-fixtures/strict-viewer/corpus.json'), 'utf8'));
+const corpus = JSON.parse(require('node:fs').readFileSync(path.join(root, 'test-fixtures/strict-viewer/references/candidates.json'), 'utf8'));
 const docs = corpus.documents.filter(d => d.kind === 'docx' && (!only.size || only.has(d.id)));
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const viewerUrl = p => `https://view.officeapps.live.com/op/view.aspx?src=${encodeURIComponent(`https://raw.githubusercontent.com/meerrec/wasm-converter/main/${p}`)}`;

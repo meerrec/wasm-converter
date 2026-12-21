@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/fields/fld_simple.docx",
     "format": "docx",
-    "sha256": "36c1aa0e0ed1944c9c0dd3ff6e8832292f50fb66d3ce28ee9ac57bb1125c1506",
-    "bytes": 3313
+    "sha256": "0324e4890f55dc48aaccda6399409ecb917d3ef7b9eb4827958ea061a761ba69",
+    "bytes": 3326
   },
   "reference": {
     "provider": "office-online",

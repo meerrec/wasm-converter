@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/styles/based_on_chain.docx",
     "format": "docx",
-    "sha256": "86e2306f60f1d0171e31775f87e3ca12fde61cf677b31fe5a9fb48ea033a21de",
-    "bytes": 3207
+    "sha256": "3385b71e627f363ec29fc1b2c4701a6ad4ef4d0bee76fcd2813e1beb9e7dcfef",
+    "bytes": 3225
   },
   "reference": {
     "provider": "office-online",

@@ -410,6 +410,44 @@ describe('текстовая выгрузка DOCX', () => {
   });
 });
 
+describe('шрифты, загруженные в рантайме', () => {
+  it('экспорт PDF получает их списком, а не только байты документа', async () => {
+    await startWorker({ pdf: true, docx: true });
+    await handler({ data: openMsg(fileBytes(0x11)) });
+
+    const font = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0xaa]);
+    await handler({
+      data: {
+        type: 'register-font',
+        id: 2,
+        family: 'Noto Naskh Arabic',
+        bytes: font.buffer as ArrayBuffer,
+      },
+    });
+    await handler({ data: exportPdfMsg(3, {}) });
+
+    // Экспортёр разбирает документ заново в своём модуле и реестра
+    // просмотрщика не видит: без списка он встроил бы один Carlito.
+    const calls = pdfCalls('export_docx_pdf_with');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[2]).toEqual([]);
+    const fonts = calls[0]?.[3] as { family: string; bytes: Uint8Array }[];
+    expect(fonts.map((entry) => entry.family)).toEqual(['Noto Naskh Arabic']);
+    expect(Array.from(fonts[0]!.bytes)).toEqual(Array.from(font));
+    // Путь без шрифтов остаётся прежним: старый экспорт не тронут.
+    expect(pdfCalls('export_docx_pdf')).toHaveLength(0);
+  });
+
+  it('без зарегистрированных шрифтов экспорт идёт прежним путём', async () => {
+    await startWorker({ pdf: true, docx: true });
+    await handler({ data: openMsg(fileBytes(0x21)) });
+    await handler({ data: exportPdfMsg(4, {}) });
+
+    expect(pdfCalls('export_docx_pdf')).toHaveLength(1);
+    expect(pdfCalls('export_docx_pdf_with')).toHaveLength(0);
+  });
+});
+
 describe('байты открытого документа', () => {
   it('повторное открытие заменяет байты, которыми экспортируют', async () => {
     await startWorker({ pdf: true, docx: true });

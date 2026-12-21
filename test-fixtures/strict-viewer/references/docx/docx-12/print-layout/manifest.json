@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/tables/v_merge.docx",
     "format": "docx",
-    "sha256": "a0629c27e26dcdac3fd3abbccbc1b51de9eac5635d850978917a9e146be8ecd0",
-    "bytes": 3442
+    "sha256": "12a26e779e6dcfd8cac4c84d547d87bb1441867087156075b4f9c82ae8086efc",
+    "bytes": 3460
   },
   "reference": {
     "provider": "office-online",

@@ -1,6 +1,6 @@
 {
   "name": "@meerrec/cli",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "Command-line converter: DOCX to PDF/Markdown/HTML/text, XLSX to PDF, with a worker pool for batch runs.",
   "license": "Apache-2.0",
   "repository": {
@@ -42,6 +42,7 @@
   },
   "dependencies": {
     "@meerrec/core": "workspace:*",
+    "@meerrec/fonts": "workspace:*",
     "@meerrec/wasm-docx": "workspace:*",
     "@meerrec/wasm-odp": "workspace:*",
     "@meerrec/wasm-odt": "workspace:*",

@@ -16,6 +16,7 @@
 
 pub mod error;
 pub mod export;
+pub mod fonts;
 pub mod layout;
 pub mod model;
 pub mod plugin;
@@ -36,6 +37,7 @@ mod styles;
 mod xml;
 
 pub use error::{Error, Result};
+pub use fonts::{font_families, missing_fonts};
 // Поимённо, а не `pub use model::*`: `model` реэкспортирует свои модули, и
 // глоб затенял бы `model::numbering`/`model::settings` приватными модулями
 // парсеров с теми же именами (`hidden_glob_reexports`). Типы наружу при этом

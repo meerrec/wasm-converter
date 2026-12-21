@@ -4,7 +4,7 @@ import path from 'node:path';
 import { sha256 } from './png.mjs';
 
 try {
-  const file = process.argv[2] ?? 'test-fixtures/strict-viewer/corpus.json';
+  const file = process.argv[2] ?? 'test-fixtures/strict-viewer/references/candidates.json';
   const corpus = JSON.parse(await readFile(file, 'utf8'));
   if (corpus.status !== 'candidates' || corpus.baselineId !== null) throw new Error('Corpus must not claim an accepted baseline');
   if (corpus.documents.length !== 40) throw new Error('Exactly 40 candidate documents are required');

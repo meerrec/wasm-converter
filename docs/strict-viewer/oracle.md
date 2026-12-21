@@ -2,7 +2,7 @@
 
 ## Текущая граница
 
-`test-fixtures/strict-viewer/corpus.json` фиксирует 20 DOCX и 20 XLSX как **кандидатов**. Их SHA-256 проверены; Office Online PNG/PDF и 84 manifest получены отдельной подготовкой references. `referenceStatus` остаётся `pending`: это не accepted baseline и не доказательство визуального соответствия. Для принятия всё ещё нужны повторный capture, independent QA и два approvals.
+`test-fixtures/strict-viewer/references/candidates.json` фиксирует 20 DOCX и 20 XLSX как **кандидатов**. Их SHA-256 проверены; Office Online PNG/PDF и 84 manifest получены отдельной подготовкой references. `referenceStatus` остаётся `pending`: это не accepted baseline и не доказательство визуального соответствия. Для принятия всё ещё нужны повторный capture, independent QA и два approvals.
 
 Синтетические PNG в `tools/strict-viewer/png.test.mjs` проверяют только decoder/diff/exit codes. Они не входят в документный корпус.
 
@@ -105,7 +105,7 @@ node tools/strict-viewer/cli.mjs --reference reference.png --actual actual.png -
 
 Workflow `.github/workflows/stage-1-oracle.yml` запускает на `stage-1/**`, pull requests и вручную три группы проверок: integrity/schema corpus, полный native Rust suite и browser oracle. Browser job собирает WASM и viewer, выполняет два независимых полных capture, проверяет PNG/PDF repeatability, создаёт pixel-diff/JSON/HTML и classification, затем сохраняет оба actual run и отчёты как artifacts. На этапе triage код comparator `1` (visual/page mismatch) остаётся в сохранённом report и `comparator-exit-code.txt`, но не маскируется под инфраструктурный сбой job. Коды `2` (missing reference/capture) и `3` (harness/schema/artifact failure) блокируют CI; неизвестные коды также завершаются ошибкой.
 
-Workflow использует только сохранённые references, Chromium из Playwright и системный poppler. Пакет `chromium` из apt не используется: в актуальном образе Ubuntu 22.04 для него нет installation candidate. Office Online, LibreOffice и внешние renderer в workflow не вызываются. После всех проверок отдельный `git diff --exit-code` подтверждает, что capture/diff не изменили `references` или `corpus.json`.
+Workflow использует только сохранённые references, Chromium из Playwright и системный poppler. Пакет `chromium` из apt не используется: в актуальном образе Ubuntu 22.04 для него нет installation candidate. Office Online, LibreOffice и внешние renderer в workflow не вызываются. После всех проверок отдельный `git diff --exit-code` подтверждает, что capture/diff не изменили `references` (включая `references/candidates.json`).
 
 ## Явное принятие baseline
 

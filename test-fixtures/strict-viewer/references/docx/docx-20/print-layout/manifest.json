@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/edge_cases/multilingual.docx",
     "format": "docx",
-    "sha256": "2cdd4e55daf157d042f9b7813926c266c3ac685b49e1aa45a8c98e6466845a85",
-    "bytes": 3193
+    "sha256": "e2461c0f8ad99e966930221ef6ebed4ef9c52c522c05606bedd9cae66a2b241c",
+    "bytes": 3207
   },
   "reference": {
     "provider": "office-online",

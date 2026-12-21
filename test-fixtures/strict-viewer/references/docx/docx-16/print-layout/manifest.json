@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/images/anchor_wrap_tight.docx",
     "format": "docx",
-    "sha256": "5b29bc6b4fdba0a9daa12f68ef93b8d64de09fa12c299c02e3db065876733c59",
-    "bytes": 3985
+    "sha256": "5af9a6c89483bcccd0bfeae12bcb3de6a4b08b0ef202edb9dd4afa9134ebc3b0",
+    "bytes": 4003
   },
   "reference": {
     "provider": "office-online",

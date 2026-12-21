@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@meerrec/core": "workspace:*",
+    "@meerrec/fonts": "workspace:*",
     "@meerrec/wasm-docx": "workspace:*",
     "@meerrec/wasm-pdf": "workspace:*",
     "@meerrec/wasm-pptx": "workspace:*",

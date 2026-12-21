@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/images/multiple_sizes.docx",
     "format": "docx",
-    "sha256": "3082eed9c050fd3342ea975091121c5f65b8241c2cad80c0cfb5fab1dbc701bd",
-    "bytes": 6818
+    "sha256": "57356a6b5f8666f73da9981b488832d05a0222ebce9376c7418da105d0a018f7",
+    "bytes": 6841
   },
   "reference": {
     "provider": "office-online",

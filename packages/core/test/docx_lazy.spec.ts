@@ -150,7 +150,12 @@ describe('ленивая загрузка DOCX-модуля', () => {
     expect(docxStub()?.loads).toBe(1);
     expect(docxStub()?.initCalls).toBe(1);
     expect(stubCalls('docx_open_bytes')).toHaveLength(1);
-    expect(posted).toContainEqual({ type: 'docx-opened', id: 1, pages: docxStub()?.pages });
+    expect(posted).toContainEqual({
+      type: 'docx-opened',
+      id: 1,
+      pages: docxStub()?.pages,
+      missingFonts: [],
+    });
   });
 
   it('повторное открытие DOCX не грузит заглушку второй раз', async () => {
@@ -255,7 +260,12 @@ describe('поток в ленивый DOCX-модуль (ADR-0049)', () => {
 
     // Буфер разобран тем же streamId, ответ открытия — обычный.
     expect(stubCalls('stream_open_docx')).toHaveLength(1);
-    expect(posted).toContainEqual({ type: 'docx-opened', id: 1, pages: docxStub()?.pages });
+    expect(posted).toContainEqual({
+      type: 'docx-opened',
+      id: 1,
+      pages: docxStub()?.pages,
+      missingFonts: [],
+    });
     // Поток одноразовый: free в конце не зовётся, буфер изъят разбором.
     expect(stubCalls('stream_free')).toHaveLength(0);
   });

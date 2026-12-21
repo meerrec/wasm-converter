@@ -89,7 +89,26 @@ impl PdfExporter {
     /// [`doc_converter_core::Error::Export`], если раскладка не собралась, не
     /// дала ни одной страницы или PDF не собрался.
     pub fn export_docx(&mut self, doc: &doc_converter_docx::Document) -> Result<Vec<u8>> {
-        docx::export(doc, &self.opts)
+        self.export_docx_with_fonts(doc, &[])
+    }
+
+    /// [`PdfExporter::export_docx`] с дополнительными гарнитурами: каждая пара
+    /// — `(имя семейства, байты TTF/OTF)`.
+    ///
+    /// Шрифты регистрируются до раскладки, поэтому строки меряются и
+    /// рисуются одним и тем же лицом, а в PDF встраивается подмножество именно
+    /// этой гарнитуры. Имя семейства — то, что документ называет в `w:rFonts`;
+    /// незарегистрированные гарнитуры по-прежнему выводятся умолчанием.
+    ///
+    /// # Errors
+    /// [`doc_converter_core::Error::Export`], если байты шрифта не TTF/OTF,
+    /// раскладка не собралась, не дала ни одной страницы или PDF не собрался.
+    pub fn export_docx_with_fonts(
+        &mut self,
+        doc: &doc_converter_docx::Document,
+        extra_fonts: &[(String, Vec<u8>)],
+    ) -> Result<Vec<u8>> {
+        docx::export(doc, &self.opts, extra_fonts)
             .map_err(|err| doc_converter_core::Error::Export(format!("pdf: {err}")))
     }
 

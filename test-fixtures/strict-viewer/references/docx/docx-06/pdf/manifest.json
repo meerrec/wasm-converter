@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/basic/sections.docx",
     "format": "docx",
-    "sha256": "a07ddfb385a57fe6769e4bd5390dee0d9b31643d4b6c05edd462475801722cd2",
-    "bytes": 3228
+    "sha256": "35ef41731d3cb7efd45aed58ad84ded863ccf891a4fcc30c47b89d5d3d579da6",
+    "bytes": 3239
   },
   "reference": {
     "provider": "office-online",

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/numbering/multilevel.docx",
     "format": "docx",
-    "sha256": "d9d483e15e7c60f3fd1451bddeb3b96d603ec827f9c78e767860e62cba29f302",
-    "bytes": 3865
+    "sha256": "ecf2bc9c4b9bc76b75f97f7d2ac1cc9621f4b30d86f6559a935d75ed83ce5faf",
+    "bytes": 3888
   },
   "reference": {
     "provider": "office-online",

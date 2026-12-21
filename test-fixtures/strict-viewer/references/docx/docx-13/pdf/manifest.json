@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/tables/nested.docx",
     "format": "docx",
-    "sha256": "d9ded005a5005833b00b6036e4b9b28254a2d2d21fc8ad04dbf8d4fa4993a835",
-    "bytes": 3497
+    "sha256": "33d37a4b1f51004f6e0f2dc41cec9e6e43e1a0ee1e088e3dce9da6d88d43e847",
+    "bytes": 3511
   },
   "reference": {
     "provider": "office-online",

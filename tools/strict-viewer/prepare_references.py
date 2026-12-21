@@ -204,7 +204,7 @@ def main():
     parser.add_argument("--word", type=Path, required=True)
     parser.add_argument("--excel", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--corpus", type=Path, default=Path("test-fixtures/strict-viewer/corpus.json"))
+    parser.add_argument("--corpus", type=Path, default=Path("test-fixtures/strict-viewer/references/candidates.json"))
     parser.add_argument("--baseline-id", default="office-online-2026-11-22-candidate")
     parser.add_argument("--browser", help="Chromium version; detected from CHROMIUM_PATH or /usr/bin/chromium by default")
     args = parser.parse_args()

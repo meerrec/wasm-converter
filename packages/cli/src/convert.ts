@@ -9,6 +9,7 @@ import { dirname } from 'node:path';
 import { toDiagnostic, type ConversionStats, type PdfOptions } from '@meerrec/core';
 
 import { CliError } from './errors.js';
+import { loadExtraFonts } from './fonts.js';
 import { assertSupported, INPUT_EXTENSIONS, inputKind, type InputKind, type OutputFormat } from './formats.js';
 import { loadDocxWasm, loadOdpWasm, loadOdtWasm, loadPdfWasm, loadPptxPdfWasm, loadPptxWasm } from './wasm.js';
 
@@ -90,9 +91,26 @@ async function toPdf(kind: InputKind, bytes: Uint8Array, pdf: PdfOptions): Promi
   if (kind === 'odp') return (await loadPptxPdfWasm()).export_odp_pdf(bytes, options);
 
   // Остальные PDF — через wasm-pdf. У ODT/ODS/XLSB `sheetIndex` не
-  // поддерживается: документ/книга экспортируются целиком, лист не выбирается.
+  // поддерживается: документ/книга экспортируется целиком, лист не выбирается.
   const wasm = await loadPdfWasm();
-  if (kind === 'docx') return wasm.export_docx_pdf(bytes, options);
+  if (kind === 'docx') {
+    // Экспортёр разбирает документ заново и реестра просмотрщика не видит:
+    // без списка он встроил бы один Carlito, и PDF разошёлся бы с кадром.
+    // Правок текста у CLI нет — третий аргумент пуст.
+    //
+    // Семейства берёт сам документ, а не полный манифест: файл читается только
+    // для названной в `w:rFonts` гарнитуры. `docx_font_families` не открывает
+    // документ — тот же пакет разбирается второй раз (экспортёр всё равно
+    // разбирает его заново), зато модуль просмотра CLI не нужен.
+    const docx = await loadDocxWasm();
+    const fonts = await loadExtraFonts(docx.docx_font_families(bytes) as string[]);
+    return wasm.export_docx_pdf_with(
+      bytes,
+      options,
+      undefined,
+      fonts.map((font) => ({ family: font.family, bytes: font.bytes })),
+    );
+  }
   if (kind === 'odt') return wasm.export_odt_pdf(bytes, options);
   if (kind === 'ods') return wasm.export_ods_pdf(bytes, options);
   if (kind === 'xlsb') return wasm.export_xlsb_pdf(bytes, options);

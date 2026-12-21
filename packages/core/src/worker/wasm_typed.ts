@@ -128,6 +128,54 @@ export const docxEdits = (mod: DocxWasm): DocxRunEdit[] => {
   return (edits ?? []) as unknown as DocxRunEdit[];
 };
 
+/**
+ * DOCX-модуль с динамическими шрифтами. Каст живёт здесь же, в граничном
+ * файле: срез появится в сгенерированных биндингах после сборки wasm
+ * (`scripts/build-wasm.sh`).
+ */
+type DocxFontWasm = DocxWasm & {
+  register_font_family(family: string, bytes: Uint8Array): void;
+  register_virtual_font(path: string, bytes: Uint8Array): void;
+  docx_missing_fonts(): unknown;
+  docx_relayout(): unknown;
+  docx_fonts(): unknown;
+};
+
+/** Привести ленивый DOCX-модуль к срезу динамических шрифтов. */
+function withFonts(mod: DocxWasm): DocxFontWasm {
+  return mod as DocxFontWasm;
+}
+
+/**
+ * Зарегистрировать шрифт под именем семейства из `w:rFonts`. Ошибка разбора
+ * байтов — исключение JS; раскладку пересчитывает {@link docxRelayout}.
+ */
+export const docxRegisterFont = (mod: DocxWasm, family: string, bytes: Uint8Array): void => {
+  withFonts(mod).register_font_family(family, bytes);
+};
+
+/** Зарегистрировать шрифт под путём-именем — для вызывающих без имени семейства. */
+export const docxRegisterVirtualFont = (mod: DocxWasm, path: string, bytes: Uint8Array): void => {
+  withFonts(mod).register_virtual_font(path, bytes);
+};
+
+/** Семейства, которых документ требует, а движок не знает. */
+export const docxMissingFonts = (mod: DocxWasm): string[] =>
+  (withFonts(mod).docx_missing_fonts() ?? []) as unknown as string[];
+
+/** Перераскладывать документ после регистрации шрифтов; ответ — размеры страниц. */
+export const docxRelayout = (mod: DocxWasm): PageInfoWire[] =>
+  withFonts(mod).docx_relayout() as unknown as PageInfoWire[];
+
+/**
+ * Шрифты, зарегистрированные в рантайме, — для экспорта PDF.
+ *
+ * Экспортёр разбирает документ заново в своём модуле, поэтому шрифты
+ * передаются ему списком; умолчание в списке нет — у экспортёра оно своё.
+ */
+export const docxFonts = (mod: DocxWasm): DocxFont[] =>
+  (withFonts(mod).docx_fonts?.() ?? []) as unknown as DocxFont[];
+
 /** Открыть презентацию PPTX: слайды с именами и размерами раскладки. */
 export const openPptx = (mod: PptxWasm, bytes: Uint8Array): SlideInfoWire[] =>
   mod.pptx_open_bytes(bytes) as unknown as SlideInfoWire[];
@@ -458,31 +506,51 @@ function withEditsPdf(mod: PdfWasm): PdfWasm & {
   };
 }
 
-/** Экспортировать документ DOCX в PDF; `edits` — правки интерфейса, если есть. */
+/** Гарнитура, загруженная интерфейсом: имя семейства и байты TTF/OTF. */
+export interface DocxFont {
+  family: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * Экспортировать документ DOCX в PDF; `edits` — правки интерфейса, `fonts` —
+ * шрифты, загруженные в рантайме (ADR-0060).
+ *
+ * Экспортёр разбирает документ заново в своём модуле и реестра просмотрщика не
+ * видит, поэтому шрифты передаются ему списком: без них PDF встроил бы один
+ * Carlito и разошёлся бы с кадром.
+ */
 export const exportDocxPdf = (
   mod: PdfWasm,
   bytes: Uint8Array,
   options: PdfOptionsWire,
   edits: DocxRunEdit[] = [],
+  fonts: DocxFont[] = [],
 ): Uint8Array => {
-  // Без правок путь прежний — байт-в-байт, как до фичи.
-  if (edits.length === 0) return mod.export_docx_pdf(bytes, options);
-  return withDocxEditsPdf(mod).export_docx_pdf_edits(bytes, options, edits);
+  // Без правок и шрифтов путь прежний — байт-в-байт, как до фичи.
+  if (edits.length === 0 && fonts.length === 0) return mod.export_docx_pdf(bytes, options);
+  return withDocxEditsPdf(mod).export_docx_pdf_with(bytes, options, edits, fonts);
 };
 
 /**
- * PDF-модуль с правками run'ов DOCX. Каст живёт в граничном файле: срез
- * появится в сгенерированных биндингах после сборки wasm
+ * PDF-модуль с правками run'ов DOCX и динамическими шрифтами. Каст живёт в
+ * граничном файле: срез появится в сгенерированных биндингах после сборки wasm
  * (`scripts/build-wasm.sh`).
  */
 function withDocxEditsPdf(mod: PdfWasm): PdfWasm & {
-  export_docx_pdf_edits(bytes: Uint8Array, options: PdfOptionsWire, edits: DocxRunEdit[]): Uint8Array;
+  export_docx_pdf_with(
+    bytes: Uint8Array,
+    options: PdfOptionsWire,
+    edits: DocxRunEdit[],
+    fonts: DocxFont[],
+  ): Uint8Array;
 } {
   return mod as PdfWasm & {
-    export_docx_pdf_edits(
+    export_docx_pdf_with(
       bytes: Uint8Array,
       options: PdfOptionsWire,
       edits: DocxRunEdit[],
+      fonts: DocxFont[],
     ): Uint8Array;
   };
 }

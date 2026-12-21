@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/tables/long_table.docx",
     "format": "docx",
-    "sha256": "9842e659e6a5a075ebd22ce4aac3d3a355cc04d7a4c4a4ddbed0dd9c198a9308",
-    "bytes": 4034
+    "sha256": "d76c8486c8136c10be3aecd511307fd1e80392efca217c96cc2eb139f7b18c2b",
+    "bytes": 4061
   },
   "reference": {
     "provider": "office-online",

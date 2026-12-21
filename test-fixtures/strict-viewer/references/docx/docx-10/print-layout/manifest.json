@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "corpus": {
     "id": "strict-viewer-stage1",
     "version": "1.0.0",
@@ -13,8 +13,8 @@
   "source": {
     "path": "test-fixtures/docx/tables/borders_shading.docx",
     "format": "docx",
-    "sha256": "ac556b53f02c1f79d4d778632455a6a189d0bd19aae42269f0b1fba0cc694858",
-    "bytes": 3471
+    "sha256": "2a5d81481b1617ac640926307b0bb8a5a0e170591bdc3c171f98292f636ecaa5",
+    "bytes": 3487
   },
   "reference": {
     "provider": "office-online",

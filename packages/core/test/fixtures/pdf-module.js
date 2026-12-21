@@ -35,3 +35,8 @@ export function export_docx_pdf(...args) {
   // после первого экспорта осталась бы пустой.
   return new Uint8Array(PDF_BYTES);
 }
+
+export function export_docx_pdf_with(...args) {
+  record('export_docx_pdf_with', args);
+  return new Uint8Array(PDF_BYTES);
+}

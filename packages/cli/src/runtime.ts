@@ -30,6 +30,15 @@ export interface CliRuntime {
   /** Байты `.wasm`, лежащего рядом с клеем `jsSpecifier`. */
   loadWasmBytes(jsSpecifier: string): Promise<Uint8Array>;
 
+  /**
+   * Байты файла-ассета по спеке пакета (`@meerrec/fonts/fonts/<файл>`).
+   *
+   * Отдельно от [`CliRuntime.loadWasmBytes`]: у wasm-клея `.wasm` лежит рядом
+   * с заменой расширения, а ассет разрешается как есть — подпуть объявлен в
+   * `exports` пакета.
+   */
+  loadAssetBytes(specifier: string): Promise<Uint8Array>;
+
   /** Доступные ядра: умолчание `--workers`. */
   availableParallelism(): number;
 }
