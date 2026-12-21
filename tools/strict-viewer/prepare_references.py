@@ -95,7 +95,7 @@ def common(source, capture, baseline_id, browser, fonts):
     if digest(data) != source["sha256"]:
         raise ValueError(f"Source digest differs from corpus: {source_path}")
     return {
-        "schemaVersion": "1.0.0",
+        "schemaVersion": "1.1.0",
         "corpus": {"id": "strict-viewer-stage1", "version": "1.0.0", "matrixVersion": "1.0.0",
                    "baselineId": baseline_id,
                    "storage": {"kind": "git-lfs", "rootUri": "test-fixtures/strict-viewer/references"}},

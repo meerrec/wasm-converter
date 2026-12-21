@@ -7,7 +7,7 @@ if (!output || manifestPaths.length === 0) throw new Error('Usage: build-capture
 const documents = [];
 for (const manifestPath of manifestPaths) {
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  if (manifest.schemaVersion !== '1.0.0' || manifest.reference?.provider !== 'office-online') throw new Error(`${manifestPath}: not an Office Online schema 1.0.0 manifest`);
+  if (manifest.schemaVersion !== '1.1.0' || manifest.reference?.provider !== 'office-online') throw new Error(`${manifestPath}: not an Office Online schema 1.1.0 manifest`);
   documents.push({ manifestPath: path.resolve(manifestPath), manifest });
 }
 const first = documents[0].manifest;
