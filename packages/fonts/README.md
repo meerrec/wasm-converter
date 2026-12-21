@@ -34,6 +34,11 @@ npm install @meerrec/fonts
 | Cambria | Caladea | `fonts/caladea-regular.ttf` | расходятся |
 | Verdana | DejaVu Sans | `fonts/dejavusans-regular.ttf` | расходятся |
 | Garamond | EB Garamond | `fonts/ebgaramond-regular.ttf` | расходятся |
+| Courier New | Cousine | `fonts/cousine-regular.ttf` | совпадают |
+| Consolas | Cascadia Mono | `fonts/cascadiamono-regular.ttf` | расходятся |
+| Comic Sans MS | Comic Neue | `fonts/comicneue-regular.ttf` | расходятся |
+| Impact | Anton | `fonts/anton-regular.ttf` | расходятся |
+| Arial Black | Archivo Black | `fonts/archivoblack-regular.ttf` | расходятся |
 
 Гарнитуры Microsoft несвободны, поэтому в пакете их открытые заменители.
 Заменитель регистрируется под именем семейства из документа
@@ -59,8 +64,10 @@ Naskh Arabic — полный файл: арабский набор кодпои
 Лицензии лежат рядом с файлами: `fonts/OFL.txt` (Carlito),
 `fonts/OFL-NotoNaskhArabic.txt`, `fonts/OFL-Arimo.txt`, `fonts/OFL-Tinos.txt`,
 `fonts/OFL-Gelasio.txt`, `fonts/OFL-Caladea.txt`, `fonts/OFL-Selawik.txt`,
-`fonts/OFL-EBGaramond.txt`, `fonts/LICENSE-DejaVu.txt`. OFL требует
-распространять текст лицензии вместе со шрифтом — он в тарболе.
+`fonts/OFL-EBGaramond.txt`, `fonts/LICENSE-DejaVu.txt`, `fonts/OFL-Cousine.txt`,
+`fonts/OFL-CascadiaMono.txt`, `fonts/OFL-ComicNeue.txt`, `fonts/OFL-Anton.txt`,
+`fonts/OFL-ArchivoBlack.txt`. OFL требует распространять текст лицензии вместе
+со шрифтом — он в тарболе.
 
 ## Использование
 

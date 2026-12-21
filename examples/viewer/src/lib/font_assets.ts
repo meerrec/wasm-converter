@@ -10,8 +10,13 @@
 // байты в JS. Список явный: имя файла в манифесте и здесь обязаны совпадать, и
 // расхождение ловит тест пакета, а не пользователь.
 
+import antonUrl from '@meerrec/fonts/fonts/anton-regular.ttf?url';
+import archivoblackUrl from '@meerrec/fonts/fonts/archivoblack-regular.ttf?url';
 import arimoUrl from '@meerrec/fonts/fonts/arimo-regular.ttf?url';
 import caladeaUrl from '@meerrec/fonts/fonts/caladea-regular.ttf?url';
+import cascadiamonoUrl from '@meerrec/fonts/fonts/cascadiamono-regular.ttf?url';
+import comicneueUrl from '@meerrec/fonts/fonts/comicneue-regular.ttf?url';
+import cousineUrl from '@meerrec/fonts/fonts/cousine-regular.ttf?url';
 import dejavuUrl from '@meerrec/fonts/fonts/dejavusans-regular.ttf?url';
 import ebgaramondUrl from '@meerrec/fonts/fonts/ebgaramond-regular.ttf?url';
 import gelasioUrl from '@meerrec/fonts/fonts/gelasio-regular.ttf?url';
@@ -23,13 +28,18 @@ import { extraFontAsset } from '@meerrec/fonts';
 /** Имя файла в `@meerrec/fonts/fonts/` → URL собранного ассета. */
 const FILE_URLS: Readonly<Record<string, string>> = {
   'NotoNaskhArabic-Regular.ttf': notoUrl,
+  'anton-regular.ttf': antonUrl,
+  'archivoblack-regular.ttf': archivoblackUrl,
   'arimo-regular.ttf': arimoUrl,
-  'tinos-regular.ttf': tinosUrl,
-  'gelasio-regular.ttf': gelasioUrl,
   'caladea-regular.ttf': caladeaUrl,
-  'selawik-regular.ttf': selawikUrl,
+  'cascadiamono-regular.ttf': cascadiamonoUrl,
+  'comicneue-regular.ttf': comicneueUrl,
+  'cousine-regular.ttf': cousineUrl,
   'dejavusans-regular.ttf': dejavuUrl,
   'ebgaramond-regular.ttf': ebgaramondUrl,
+  'gelasio-regular.ttf': gelasioUrl,
+  'selawik-regular.ttf': selawikUrl,
+  'tinos-regular.ttf': tinosUrl,
 };
 
 /**

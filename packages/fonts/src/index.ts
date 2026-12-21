@@ -154,6 +154,46 @@ export const FONTS: readonly FontAsset[] = [
     substitute: 'EB Garamond',
     metricCompatible: false,
   },
+  {
+    family: 'Courier New',
+    face: 'regular',
+    file: 'cousine-regular.ttf',
+    license: 'OFL-Cousine.txt',
+    substitute: 'Cousine',
+    metricCompatible: true,
+  },
+  {
+    family: 'Consolas',
+    face: 'regular',
+    file: 'cascadiamono-regular.ttf',
+    license: 'OFL-CascadiaMono.txt',
+    substitute: 'Cascadia Mono',
+    metricCompatible: false,
+  },
+  {
+    family: 'Comic Sans MS',
+    face: 'regular',
+    file: 'comicneue-regular.ttf',
+    license: 'OFL-ComicNeue.txt',
+    substitute: 'Comic Neue',
+    metricCompatible: false,
+  },
+  {
+    family: 'Impact',
+    face: 'regular',
+    file: 'anton-regular.ttf',
+    license: 'OFL-Anton.txt',
+    substitute: 'Anton',
+    metricCompatible: false,
+  },
+  {
+    family: 'Arial Black',
+    face: 'regular',
+    file: 'archivoblack-regular.ttf',
+    license: 'OFL-ArchivoBlack.txt',
+    substitute: 'Archivo Black',
+    metricCompatible: false,
+  },
 ];
 
 /**
