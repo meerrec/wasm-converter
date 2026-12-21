@@ -27,11 +27,10 @@ pub fn collect_faces(faces: impl IntoIterator<Item = (bool, bool)>) -> FaceSet {
 
 /// Символы текста команд страницы по ключу начертания.
 ///
-/// Ключ — [`Face`] у XLSX/PPTX и пара `(семейство, Face)` у DOCX, а не
+/// Ключ — [`Face`] у PPTX и пара `(семейство, Face)` у XLSX/DOCX, а не
 /// [`FontId`]: зонды идут до сессии, и id шрифтов ещё не существует. Обратное
-/// сопоставление делает `face_of`: у DOCX и PPTX это
-/// [`EmbeddedFonts::face`](crate::fonts::EmbeddedFonts::face), у XLSX — тот же
-/// метод на его `fonts`; семейство DOCX добавляет через
+/// сопоставление делает `face_of`: [`EmbeddedFonts::face`](crate::fonts::EmbeddedFonts::face);
+/// семейство XLSX/DOCX добавляет через
 /// [`EmbeddedFonts::family`](crate::fonts::EmbeddedFonts::family).
 ///
 /// Источник — те же операции, что уйдут в запись: пре-скан текста по элементам

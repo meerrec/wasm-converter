@@ -41,6 +41,7 @@ npm install @meerrec/fonts
 | Lucida Sans | DejaVu Sans | `fonts/dejavusans-regular.ttf` | расходятся |
 | Microsoft YaHei | Noto Sans SC | `fonts/notosanssc-regular.ttf` | расходятся |
 | NSimSun | Noto Serif SC | `fonts/notoserifsc-regular.ttf` | расходятся |
+| SimSun | Noto Serif SC | `fonts/notoserifsc-regular.ttf` | расходятся |
 | OpenSymbol | OpenSymbol | `fonts/opensymbol-regular.ttf` | — |
 
 Гарнитуры Microsoft несвободны, поэтому в пакете их открытые заменители.
@@ -51,7 +52,8 @@ npm install @meerrec/fonts
 глифа. У Cambria, Verdana, Garamond, Lucida Sans и CJK-заменителей совпадения
 нет — это осознанный выбор: похожий шрифт с другими переносами лучше, чем
 Calibri с чужим рисунком. Lucida Sans и Verdana намеренно используют один
-файл DejaVu Sans, но регистрируются под разными исходными family.
+файл DejaVu Sans, но регистрируются под разными исходными family. SimSun и
+NSimSun так же делят один Noto Serif SC без слияния исходных имён.
 
 Совместимость не декларация, а проверка: `test/fonts.spec.ts` читает `cmap` и
 `hmtx` каждого файла и сверяет advance 40 символов с эталонными таблицами

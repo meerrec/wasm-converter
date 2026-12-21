@@ -3,6 +3,7 @@
 '@meerrec/fonts': minor
 '@meerrec/cli': minor
 '@meerrec/wasm-docx': minor
+'@meerrec/wasm': minor
 '@meerrec/wasm-pdf': minor
 ---
 
@@ -27,3 +28,11 @@ YaHei и NSimSun — полные Noto Sans SC и Noto Serif SC. Полные CJ
 через parse-only `docx_font_families`, а байты кэширует по файлу. Демо
 использует маленькие CJK previews и доступный custom listbox, который рисует
 каждую подпись её реальной гарнитурой, не смешивая preview с шрифтом документа.
+
+DOCX и XLSX догружают названные документом шрифты автоматически после каждого
+open/reopen, сохраняя ручной retry после ошибки (ADR-0063). Общий глобальный
+byte cache по URL делит in-flight и готовые байты между вьюерами; отмена одного
+open не отменяет общий fetch, а `clearFontByteCache()` освобождает память.
+SimSun использует тот же Noto Serif SC, что NSimSun. XLSX получает per-open
+реестр семейств, font-aware раскладку/canvas и PDF/CLI-экспорт с настоящими
+байтами; relayout сохраняет текущий лист, выделение и прокрутку.

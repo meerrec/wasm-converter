@@ -5,12 +5,14 @@
 import {
   paint_display_list_bytes,
   paint_display_list_sab,
+  register_font_family,
   stream_open_xlsx,
   xlsx_build_display_list_into,
   xlsx_build_display_list_sab,
   xlsx_cell_rect,
   xlsx_current_region,
   xlsx_edits,
+  xlsx_fonts,
   xlsx_hit_test,
   xlsx_navigate_selection,
   xlsx_normalize_selection,
@@ -18,7 +20,9 @@ import {
   xlsx_sheet_hit_test,
   xlsx_hyperlink_at,
   xlsx_images,
+  xlsx_missing_fonts,
   xlsx_open,
+  xlsx_relayout,
   xlsx_set_cell_text,
 } from '@meerrec/wasm';
 import type {
@@ -75,6 +79,21 @@ export const openDocx = (mod: DocxWasm, bytes: Uint8Array): PageInfoWire[] =>
 /** Завершить поток XLSX: разобрать накопленный буфер, ответ — список листов. */
 export const openXlsxStream = (streamId: number): SheetInfoWire[] =>
   stream_open_xlsx(streamId) as unknown as SheetInfoWire[];
+
+/** Зарегистрировать семейство в per-open реестре книги. */
+export const xlsxRegisterFont = (family: string, bytes: Uint8Array): void => {
+  register_font_family(family, bytes);
+};
+
+/** Семейства книги, которых реестр ещё не знает. */
+export const xlsxMissingFonts = (): string[] =>
+  (xlsx_missing_fonts?.() ?? []) as unknown as string[];
+
+/** Пересчитать sheet info после регистрации без повторного open. */
+export const xlsxRelayout = (): SheetInfoWire[] => xlsx_relayout() as unknown as SheetInfoWire[];
+
+/** Снимок runtime-шрифтов книги для независимого PDF-модуля. */
+export const xlsxFonts = (): DocxFont[] => (xlsx_fonts?.() ?? []) as unknown as DocxFont[];
 
 /** Завершить поток DOCX: разобрать накопленный буфер, ответ — страницы. */
 export const openDocxStream = (mod: DocxWasm, streamId: number): PageInfoWire[] =>
@@ -459,8 +478,12 @@ export const exportPdf = (
   sheet: number,
   options: PdfOptionsWire,
   edits: CellEdit[] = [],
+  fonts: DocxFont[] = [],
 ): Uint8Array => {
-  // Без правок путь прежний — байт-в-байт, как до фичи.
+  if (fonts.length > 0) {
+    return withFontsPdf(mod).export_pdf_with_fonts(bytes, sheet, options, edits, fonts);
+  }
+  // Без правок и runtime-шрифтов путь прежний — байт-в-байт, как до фичи.
   if (edits.length === 0) return mod.export_pdf(bytes, sheet, options);
   return withEditsPdf(mod).export_pdf_edits(bytes, sheet, options, edits);
 };
@@ -471,8 +494,12 @@ export const exportPdfBook = (
   bytes: Uint8Array,
   options: PdfOptionsWire,
   edits: CellEdit[] = [],
+  fonts: DocxFont[] = [],
 ): Uint8Array => {
-  // Без правок путь прежний — байт-в-байт, как до фичи.
+  if (fonts.length > 0) {
+    return withFontsPdf(mod).export_pdf_book_with_fonts(bytes, options, edits, fonts);
+  }
+  // Без правок и runtime-шрифтов путь прежний — байт-в-байт, как до фичи.
   if (edits.length === 0) return mod.export_pdf_book(bytes, options);
   return withEditsPdf(mod).export_pdf_book_edits(bytes, options, edits);
 };
@@ -502,6 +529,39 @@ function withEditsPdf(mod: PdfWasm): PdfWasm & {
       bytes: Uint8Array,
       options: PdfOptionsWire,
       edits: CellEdit[],
+    ): Uint8Array;
+  };
+}
+
+/** PDF-модуль с семействами XLSX; сгенерированные декларации появляются после build:wasm. */
+function withFontsPdf(mod: PdfWasm): PdfWasm & {
+  export_pdf_with_fonts(
+    bytes: Uint8Array,
+    sheet: number,
+    options: PdfOptionsWire,
+    edits: CellEdit[],
+    fonts: DocxFont[],
+  ): Uint8Array;
+  export_pdf_book_with_fonts(
+    bytes: Uint8Array,
+    options: PdfOptionsWire,
+    edits: CellEdit[],
+    fonts: DocxFont[],
+  ): Uint8Array;
+} {
+  return mod as PdfWasm & {
+    export_pdf_with_fonts(
+      bytes: Uint8Array,
+      sheet: number,
+      options: PdfOptionsWire,
+      edits: CellEdit[],
+      fonts: DocxFont[],
+    ): Uint8Array;
+    export_pdf_book_with_fonts(
+      bytes: Uint8Array,
+      options: PdfOptionsWire,
+      edits: CellEdit[],
+      fonts: DocxFont[],
     ): Uint8Array;
   };
 }

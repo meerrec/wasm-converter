@@ -20,7 +20,8 @@
     ".": {
       "types": "./pkg/doc_converter_wasm.d.ts",
       "import": "./pkg/doc_converter_wasm.js"
-    }
+    },
+    "./pkg/*": "./pkg/*"
   },
   "files": [
     "pkg",

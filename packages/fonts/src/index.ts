@@ -210,6 +210,15 @@ export const FONTS: readonly FontAsset[] = [
     metricCompatible: false,
   },
   {
+    family: 'SimSun',
+    face: 'regular',
+    file: 'notoserifsc-regular.ttf',
+    preview: 'notoserifsc-preview.ttf',
+    license: 'OFL-NotoSerifSC.txt',
+    substitute: 'Noto Serif SC',
+    metricCompatible: false,
+  },
+  {
     family: 'OpenSymbol',
     face: 'regular',
     file: 'opensymbol-regular.ttf',

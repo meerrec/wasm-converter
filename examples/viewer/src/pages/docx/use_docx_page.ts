@@ -80,8 +80,8 @@ export interface DocxPageController {
   /** Документ не открыт — править нечего. */
   editDisabled: boolean;
   /**
-   * Семейства, которых документ требует, а движок не знает: их можно
-   * догрузить кнопкой «шрифты».
+   * Семейства, которых документ требует, а движок не знает. Поддерживаемые
+   * загружаются после открытия автоматически; остальные остаются диагностикой.
    */
   missingFonts: string[];
   /** Из них те, для которых в демо есть файл: только их и можно догрузить. */
@@ -162,9 +162,14 @@ export function useDocxPage(): DocxPageController {
   /** Run под курсором: его адрес правка несёт воркеру; живёт ref'ом, а не
       состоянием — клик не обязан перерисовывать страницу. */
   const editAnchorRef = useRef<{ paragraph: number; run: number } | null>(null);
-  /** Недостающие семейства и занятость их загрузки — для кнопки «шрифты». */
+  /** Недостающие семейства и занятость их автоматической/ручной загрузки. */
   const [missingFonts, setMissingFonts] = useState<string[]>([]);
   const [fontsBusy, setFontsBusy] = useState(false);
+  /** Каждое открытие и ручной retry получают новое поколение; старое молча гасится. */
+  const fontGenerationRef = useRef(0);
+  const fontAbortRef = useRef<AbortController | null>(null);
+  /** Общий in-flight: повторный вызов не заводит параллельную перераскладку. */
+  const fontRunRef = useRef<Promise<void> | null>(null);
 
   // Вьюер создаётся один раз за жизнь страницы и публикуется для сквозных
   // тестов: их мост к странице — `window.docConverter`.
@@ -216,6 +221,80 @@ export function useDocxPage(): DocxPageController {
   // никто, кроме набора в модуле URL-ов, на них не ссылается.
   useEffect(() => releaseAllWasmUrls, []);
 
+  // Отменяем только ожидание этой страницы: общий fetch в загрузчике продолжает
+  // жить для других вьюеров. Поколение не даёт поздним callbacks тронуть React.
+  useEffect(() => () => {
+    fontGenerationRef.current += 1;
+    fontAbortRef.current?.abort();
+    fontAbortRef.current = null;
+    fontRunRef.current = null;
+  }, []);
+
+  /**
+   * Запустить загрузку после открытия (`restart`) или повторить её вручную.
+   * Автозапуск всегда отменяет прежнее поколение; ручной вызов во время загрузки
+   * разделяет её промис. Эффектов и таймеров здесь нет: единственный триггер
+   * автозагрузки — успешный `viewer.open`, а неудача ждёт явного retry.
+   */
+  const startFontLoad = useCallback((active: DocxViewerHandle, restart: boolean): void => {
+    if (!restart && fontRunRef.current !== null) return;
+    const wanted = loadable(active.missingFonts);
+    if (!restart && wanted.length === 0) return;
+
+    const generation = fontGenerationRef.current + 1;
+    fontGenerationRef.current = generation;
+    fontAbortRef.current?.abort();
+    fontAbortRef.current = null;
+    fontRunRef.current = null;
+    if (wanted.length === 0) {
+      // Старое поколение уже недействительно; кнопка нового документа свободна.
+      setFontsBusy(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    fontAbortRef.current = controller;
+    setFontsBusy(true);
+    // Автозагрузка не затирает итог открытия и сообщения других команд: её
+    // прогресс виден по кнопке, а в статус идут только реальные ошибки.
+    if (!restart) setStatus(`загружаю шрифты: ${wanted.join(', ')}…`);
+    let run: Promise<void>;
+    const isCurrent = (): boolean =>
+      fontGenerationRef.current === generation && fontRunRef.current === run;
+
+    run = loadFontsForDocument(active, fontUrl, { signal: controller.signal })
+      .then((result) => {
+        if (!isCurrent()) return;
+        setMissingFonts([...active.missingFonts]);
+        setPager({ index: active.pageIndex, count: active.pageCount });
+        const parts = [`загружено: ${result.loaded.length}`];
+        if (result.failed.length > 0) parts.push(`не удалось: ${result.failed.join(', ')}`);
+        if (result.missing.length > 0) parts.push(`всё ещё нет: ${result.missing.join(', ')}`);
+        // Aptos и другие неподдерживаемые имена остаются диагностикой панели,
+        // но не считаются сетевой ошибкой. Сбой loadable-семейства виден и при auto.
+        if (!restart || loadable(result.failed).length > 0) {
+          setStatus(`шрифты — ${parts.join('; ')}`);
+        }
+      })
+      .catch((e: unknown) => {
+        const aborted = controller.signal.aborted ||
+          (e instanceof Error && e.name === 'AbortError');
+        if (!isCurrent() || aborted) return;
+        // Даже при исключении часть семейств могла зарегистрироваться: панель
+        // показывает фактический список, а текст ошибки не маскируется.
+        setMissingFonts([...active.missingFonts]);
+        setPager({ index: active.pageIndex, count: active.pageCount });
+        setStatus(`шрифты не загрузились: ${errorText(e)}`);
+      })
+      .finally(() => {
+        if (!isCurrent()) return;
+        fontRunRef.current = null;
+        if (fontAbortRef.current === controller) fontAbortRef.current = null;
+        setFontsBusy(false);
+      });
+    fontRunRef.current = run;
+  }, []);
+
   /** Открыть документ и отчитаться в строке состояния; отказ — тоже отчёт. */
   const openDocument = useCallback(
     async (bytes: ArrayBuffer, name: string, fromEditor = false) => {
@@ -235,8 +314,8 @@ export function useDocxPage(): DocxPageController {
       }
       setLabel(name);
       setPager({ index: viewer.pageIndex, count: viewer.pageCount });
-      // Список недостающих семейств пришёл с ответом открытия: интерфейс
-      // показывает кнопку догрузки до первого кадра.
+      // Список недостающих семейств пришёл с ответом открытия: диагностика и
+      // автозагрузка стартуют до первого кадра, не дожидаясь отрисовки.
       setMissingFonts([...viewer.missingFonts]);
       // Новый документ — новая нумерация абзацев: адрес старой правки гасится.
       editAnchorRef.current = null;
@@ -244,6 +323,9 @@ export function useDocxPage(): DocxPageController {
       setEditText('');
       const elapsed = Math.round(performance.now() - started);
       setStatus(`${name}: ${pages.length} стр. за ${elapsed} мс`);
+      // Каждое открытие сбрасывает реестр семейств в воркере. Даже при попадании
+      // байтов в глобальный кэш их надо зарегистрировать для нового документа.
+      startFontLoad(viewer, true);
       // Документ открылся — значит, воркер уже загрузил DOCX-модуль: его байты
       // можно положить в кэш (URL-ы к этому моменту в HTTP-кэше браузера), а
       // выданные воркеру blob-URL-ы отозвать: `import` больше не случится.
@@ -254,7 +336,7 @@ export function useDocxPage(): DocxPageController {
       // их посчитать.
       void refreshCache();
     },
-    [viewer, refreshCache, editor.open],
+    [viewer, refreshCache, editor.open, startFontLoad],
   );
 
   /** Открыть выбранный файл: байты читает main, разбирает воркер. */
@@ -722,34 +804,10 @@ export function useDocxPage(): DocxPageController {
     });
   }, [viewer, editText, editTarget, runEditor]);
 
-  /**
-   * Догрузить недостающие шрифты: имя семейства превращается в URL манифестом
-   * `@meerrec/fonts`, загрузчик скачивает, регистрирует и перераскладывает
-   * документ. Неудача одного шрифта не мешает остальным.
-   */
+  /** Ручной retry после неудачи; во время активного запуска делит его промис. */
   const onLoadFonts = useCallback(() => {
-    const active = viewer;
-    if (active === null) return;
-    const wanted = loadable(active.missingFonts);
-    if (wanted.length === 0) return;
-    setFontsBusy(true);
-    setStatus(`загружаю шрифты: ${wanted.join(', ')}…`);
-    void loadFontsForDocument(active, fontUrl)
-      .then((result) => {
-        setMissingFonts([...active.missingFonts]);
-        setPager({ index: active.pageIndex, count: active.pageCount });
-        const parts = [`загружено: ${result.loaded.length}`];
-        if (result.failed.length > 0) parts.push(`не удалось: ${result.failed.join(', ')}`);
-        if (result.missing.length > 0) parts.push(`всё ещё нет: ${result.missing.join(', ')}`);
-        setStatus(`шрифты — ${parts.join('; ')}`);
-      })
-      .catch((e: unknown) => {
-        setStatus(`шрифты не загрузились: ${errorText(e)}`);
-      })
-      .finally(() => {
-        setFontsBusy(false);
-      });
-  }, [viewer]);
+    if (viewer !== null) startFontLoad(viewer, false);
+  }, [viewer, startFontLoad]);
 
   const ready = viewer !== null;
   const opened = ready && label !== null;

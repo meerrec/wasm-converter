@@ -198,7 +198,10 @@ viewer.destroy();
 байты загружает вызывающий. `viewer.missingFonts` перечисляет недостающие
 семейства, `loadFontsForDocument` скачивает их, регистрирует и пересчитывает
 раскладку ([ADR-0060](docs/adr/0060-runtime-font-loading.md)). Шрифт — сетевой
-ассет, размер бандла не растёт; неудачная загрузка оставляет Carlito.
+ассет, размер бандла не растёт; неудачная загрузка оставляет Carlito. Демо DOCX
+и XLSX вызывает загрузчик автоматически после open/reopen, а глобальный cache по
+URL делит in-flight и готовые байты между вьюерами; `clearFontByteCache()`
+освобождает их на teardown ([ADR-0063](docs/adr/0063-auto-font-loading-and-xlsx.md)).
 
 ```ts
 import { extraFontAsset } from '@meerrec/fonts';
@@ -348,21 +351,23 @@ round-trip < 1 мс на SAB против < 3 мс на буферах (RPC-сл
 
 | Ассет | Факт (gzip) | Бюджет |
 |---|---|---|
-| `@meerrec/core` xlsx-worker.js / docx-worker.js | 11,14 / 10,81 КБ | 550 / 550 КБ |
-| `@meerrec/core` pptx-worker.js / index.js | 10,41 / 25,97 КБ | 550 / 200 КБ |
-| `wasm (viewer)` — основной модуль (XLSX) | 495,99 КБ | 500 КБ |
+| `@meerrec/core` xlsx-worker.js / docx-worker.js | 11,46 / 10,81 КБ | 550 / 550 КБ |
+| `@meerrec/core` pptx-worker.js / index.js | 10,40 / 26,50 КБ | 550 / 200 КБ |
+| `wasm (viewer)` — основной модуль (XLSX) | 500,70 КБ | 510 КБ |
 | `wasm (docx)` — ленивый модуль DOCX | 433,60 КБ | 435 КБ |
 | `wasm (pptx)` — ленивый просмотр PPTX | 225,51 КБ | 480 КБ |
-| `wasm (pptx-pdf)` — экспорт PPTX в PDF | 815,14 КБ | 830 КБ |
+| `wasm (pptx-pdf)` — экспорт PPTX в PDF | 815,10 КБ | 830 КБ |
 | `wasm (pdf)` — ленивый модуль PDF | 1,11 МБ | 1120 КБ |
 | `@meerrec/react` / `@meerrec/vue` | 558 / 486 Б | 25 КБ каждый |
-| `@meerrec/fonts` — манифест ассетов | 685 Б | 5 КБ |
+| `@meerrec/fonts` — манифест ассетов | 690 Б | 5 КБ |
 
-Замеры — `pnpm size-limit` от 02.12.2026. Модули DOCX, PPTX и PDF грузятся по
+Замеры — `pnpm size-limit` от 21.12.2026. Модули DOCX, PPTX и PDF грузятся по
 требованию; PDF после ухода с printpdf на собственный бэкенд похудел на 31 %
 gzip. Бюджет основного модуля поднят в Спринте 12 из-за вшитых поднаборов
-Carlito (превью рисует той же гарнитурой, что и PDF), а в 2.0.2 — до 490 КБ
-под правку ячеек ([ADR-0043](docs/adr/0043-runtime-text-edits.md)). Модуль DOCX
+Carlito (превью рисует той же гарнитурой, что и PDF), в 2.0.2 — до 490 КБ
+под правку ячеек ([ADR-0043](docs/adr/0043-runtime-text-edits.md)), а до 510 КБ —
+под per-open реестр и runtime API шрифтов XLSX
+([ADR-0063](docs/adr/0063-auto-font-loading-and-xlsx.md)). Модуль DOCX
 занимает 433,60 из 435 КБ: шрифты в рантайме
 ([ADR-0060](docs/adr/0060-runtime-font-loading.md)) бюджета не двигали — они
 приходят по сети, а не вшиваются в бинарник; parse-only `docx_font_families`

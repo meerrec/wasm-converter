@@ -32,6 +32,8 @@ const wasm = vi.hoisted(() => {
     xlsx_hit_test: vi.fn(() => null),
     xlsx_hyperlink_at: vi.fn(() => null),
     xlsx_open: vi.fn(() => []),
+    xlsx_missing_fonts: vi.fn(() => []),
+    xlsx_fonts: vi.fn(() => []),
     xlsx_images: vi.fn(() => []),
     xlsx_image_bytes: vi.fn(() => new Uint8Array()),
   };

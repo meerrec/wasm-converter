@@ -15,6 +15,7 @@ import type {
   Viewport,
   XlsxSelection,
 } from '../protocol.js';
+import { registerFamilyFace } from '../worker/fonts.js';
 import { createLogicalScroll, type LogicalScroll } from './logical_scroll.js';
 import { createSelectionController, type SelectionController } from './selection_controller.js';
 import {
@@ -41,6 +42,8 @@ export interface XlsxViewerHandle {
   readonly renderMode: 'worker' | 'main';
   /** Имена и размеры листов, как их видит рендер. */
   readonly sheets: SheetInfo[];
+  /** Семейства книги, которых текущий реестр ещё не знает. */
+  readonly missingFonts: string[];
   /** Номер показанного листа. */
   readonly sheetIndex: number;
   /** Зум: 1 — сто процентов. */
@@ -86,6 +89,8 @@ export interface XlsxViewerHandle {
    * видна в кадре и попадает в PDF-экспорт; кадр перерисовывается сразу.
    */
   setCellText(sheet: number, row: number, col: number, text: string): void;
+  /** Зарегистрировать семейство, обновить кадр и вернуть sheets без повторного open. */
+  registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<SheetInfo[]>;
   /** Текущее выделение активного листа либо `null` после `clearSelection`. */
   getSelection(): XlsxSelection | null;
   /** Выбрать адрес/диапазон A1, полные строки или столбцы и показать его. */
@@ -181,6 +186,7 @@ interface XlsxRequest {
 
 interface XlsxState {
   sheets: SheetInfo[];
+  missingFonts: string[];
   sheetIndex: number;
   scroll: LogicalScroll;
   showGrid: boolean;
@@ -234,6 +240,7 @@ export async function createXlsxViewer(
     responseType: OutMsg['type'],
     message: (id: number) => InMsg,
     unwrap: (msg: OutMsg) => T,
+    transfer: Transferable[] = [],
   ): Promise<T> {
     if (st.destroyed) return Promise.reject(new Error('viewer destroyed'));
     const id = st.nextRequestId++;
@@ -243,8 +250,26 @@ export async function createXlsxViewer(
         resolve: (msg) => resolve(unwrap(msg)),
         reject,
       });
-      st.worker.postMessage(message(id));
+      st.worker.postMessage(message(id), transfer);
     });
+  }
+
+  async function relayout(st: ViewerState<XlsxState>): Promise<SheetInfo[]> {
+    const result = await request(
+      st,
+      'xlsx-relayouted',
+      (id) => ({ type: 'relayout', id }),
+      (msg) => {
+        if (msg.type !== 'xlsx-relayouted') throw new Error('unexpected xlsx-relayouted response');
+        return { sheets: msg.sheets, missingFonts: msg.missingFonts };
+      },
+    );
+    // Это не open: selection, активный лист и scroll остаются на месте.
+    st.data.sheets = result.sheets;
+    st.data.missingFonts = result.missingFonts;
+    st.applyLayout();
+    st.schedule();
+    return result.sheets;
   }
 
   function rejectRequests(st: ViewerState<XlsxState>, error: Error, id?: number): void {
@@ -408,6 +433,7 @@ export async function createXlsxViewer(
       rejectRequests(st, new Error('workbook reopened'));
       st.data.selections.clear();
       st.data.sheets = msg.sheets;
+      st.data.missingFonts = msg.missingFonts ?? [];
       setSelectionState(st, createSelection(st.data.sheetIndex));
       st.data.scroll.scrollTo(0, 0);
       st.applyLayout();
@@ -440,6 +466,7 @@ export async function createXlsxViewer(
     createState(opts) {
       return {
         sheets: [],
+        missingFonts: [],
         sheetIndex: 0,
         scroll: createLogicalScroll(),
         showGrid: opts.showGrid ?? true,
@@ -579,6 +606,9 @@ export async function createXlsxViewer(
     get sheets() {
       return st.data.sheets;
     },
+    get missingFonts() {
+      return st.data.missingFonts;
+    },
     get sheetIndex() {
       return st.data.sheetIndex;
     },
@@ -635,6 +665,25 @@ export async function createXlsxViewer(
       // Кадр перерисовывается сразу: сообщения воркер читает по порядку, и
       // правка ляжет в книгу раньше следующего `render`.
       st.schedule();
+    },
+
+    async registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<SheetInfo[]> {
+      if (st.destroyed) throw new Error('viewer destroyed');
+      const buffer = bytes instanceof Uint8Array
+        ? (bytes.slice().buffer as ArrayBuffer)
+        : bytes.slice(0);
+      const pageBytes = base.renderMode === 'main' && !family.startsWith('/')
+        ? new Uint8Array(buffer.slice(0))
+        : null;
+      await request<void>(
+        st,
+        'font-registered',
+        (id) => ({ type: 'register-font', id, family, bytes: buffer }),
+        () => undefined,
+        [buffer],
+      );
+      if (pageBytes !== null) await registerFamilyFace(family, pageBytes);
+      return relayout(st);
     },
 
     getSelection(): XlsxSelection | null {

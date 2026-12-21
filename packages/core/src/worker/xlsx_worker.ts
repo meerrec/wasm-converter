@@ -31,7 +31,12 @@ import {
   openXlsxStream,
   setCellText,
   sheetHitTest,
+  xlsxFonts,
+  xlsxMissingFonts,
+  xlsxRegisterFont,
+  xlsxRelayout,
 } from './wasm_typed.js';
+import { registerFamilyFace } from './fonts.js';
 import { post, postError, WorkerCore } from './worker_core.js';
 
 /** Сборка кадра книги: рамка запроса разбирается в аргументы wasm-былл-функции. */
@@ -57,7 +62,13 @@ const core = new WorkerCore({
   openBlockedReason: () => null,
   open: async (msg) => {
     const sheets = openXlsx(new Uint8Array(msg.bytes));
-    return { type: 'opened', id: msg.id, sheets };
+    const missingFonts = xlsxMissingFonts();
+    return {
+      type: 'opened',
+      id: msg.id,
+      sheets,
+      ...(missingFonts.length > 0 ? { missingFonts } : {}),
+    };
   },
   beginStream: (_msg, entry) => {
     // Основной wasm-модуль уже в памяти: буфер потока выделяется сразу.
@@ -65,11 +76,16 @@ const core = new WorkerCore({
   },
   appendStream: (streamId, bytes) => stream_append(streamId, bytes),
   freeStream: (streamId) => stream_free(streamId),
-  finishStream: (streamId, id) => ({
-    type: 'opened',
-    id,
-    sheets: openXlsxStream(streamId),
-  }),
+  finishStream: (streamId, id) => {
+    const sheets = openXlsxStream(streamId);
+    const missingFonts = xlsxMissingFonts();
+    return {
+      type: 'opened',
+      id,
+      sheets,
+      ...(missingFonts.length > 0 ? { missingFonts } : {}),
+    };
+  },
   images: () => ({
     tag: 'xlsx',
     list: () => images(xlsx_images()),
@@ -182,6 +198,30 @@ self.onmessage = async (ev: MessageEvent<InMsg>) => {
       }
       break;
     }
+    case 'register-font': {
+      try {
+        const bytes = new Uint8Array(msg.bytes);
+        xlsxRegisterFont(msg.family, bytes);
+        await registerFamilyFace(msg.family, bytes);
+        post({ type: 'font-registered', id: msg.id });
+      } catch (e) {
+        postError(String(e), { id: msg.id, code: 'internal' });
+      }
+      break;
+    }
+    case 'relayout': {
+      try {
+        post({
+          type: 'xlsx-relayouted',
+          id: msg.id,
+          sheets: xlsxRelayout(),
+          missingFonts: xlsxMissingFonts(),
+        });
+      } catch (e) {
+        postError(String(e), { id: msg.id, code: 'internal' });
+      }
+      break;
+    }
     case 'export-pdf': {
       const urls = core.pdfModuleUrls;
       // Снимок: за время загрузки модуля книгу могли закрыть или сменить.
@@ -197,15 +237,16 @@ self.onmessage = async (ev: MessageEvent<InMsg>) => {
         postError('no workbook is open', { id: msg.id, code: 'export' });
         break;
       }
+      // Source, правки и шрифты — один снимок до асинхронной загрузки PDF-модуля.
+      const edits = cellEdits();
+      const fonts = xlsxFonts();
       try {
         // Первый клик платит за загрузку модуля; дальше он уже в памяти.
         const mod = await core.loadPdfWasm(urls);
-        // Правки интерфейса: экспортёр разбирает байты заново и получает их
-        // снимком из книги.
-        const edits = cellEdits();
+        // Экспортёр разбирает байты заново и получает снимок правок и семейств.
         const bytes = msg.options.allSheets
-          ? exportPdfBook(mod, new Uint8Array(source), msg.options, edits)
-          : exportPdf(mod, new Uint8Array(source), msg.sheet, msg.options, edits);
+          ? exportPdfBook(mod, new Uint8Array(source), msg.options, edits, fonts)
+          : exportPdf(mod, new Uint8Array(source), msg.sheet, msg.options, edits, fonts);
         post({ type: 'pdf', id: msg.id, bytes }, [bytes.buffer]);
       } catch (e) {
         // Ошибка экспорта — ответ, а не падение воркера: книга остаётся открытой.

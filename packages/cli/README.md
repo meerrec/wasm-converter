@@ -134,7 +134,7 @@ doc-converter batch './in/**/*.docx' --out ./out --format md
   Times New Roman → Tinos, Georgia → Gelasio, Segoe UI → Selawik,
   Cambria → Caladea, Verdana → DejaVu Sans, Garamond → EB Garamond. Добавлены
   настоящие Liberation Mono/Sans/Serif и OpenSymbol, Lucida Sans → DejaVu Sans,
-  Microsoft YaHei → Noto Sans SC, NSimSun → Noto Serif SC
+  Microsoft YaHei → Noto Sans SC, NSimSun и SimSun → Noto Serif SC
   ([ADR-0062](../../docs/adr/0062-on-demand-cjk-and-font-previews.md)). У Arial,
   Times New Roman, Georgia и Segoe UI advance совпадает с оригиналом, у
   остальных заменителей переносы разойдутся. Aptos не поддержан — текст
@@ -142,7 +142,9 @@ doc-converter batch './in/**/*.docx' --out ./out --format md
   несвободны. CLI сначала получает семейства конкретного DOCX через parse-only
   `docx_font_families` и читает только их файлы; полные CJK не загружаются для
   документов без Microsoft YaHei/NSimSun, а общий DejaVu кэшируется одним
-  файлом для Lucida Sans и Verdana.
+  файлом для Lucida Sans и Verdana. XLSX→PDF использует тот же lazy cache после
+  parse-only `xlsx_font_families` и передаёт настоящие family/bytes в sheet/book
+  export ([ADR-0063](../../docs/adr/0063-auto-font-loading-and-xlsx.md)).
 
 ## Разработка
 

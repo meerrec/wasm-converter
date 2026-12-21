@@ -11,7 +11,7 @@ import { toDiagnostic, type ConversionStats, type PdfOptions } from '@meerrec/co
 import { CliError } from './errors.js';
 import { loadExtraFonts } from './fonts.js';
 import { assertSupported, INPUT_EXTENSIONS, inputKind, type InputKind, type OutputFormat } from './formats.js';
-import { loadDocxWasm, loadOdpWasm, loadOdtWasm, loadPdfWasm, loadPptxPdfWasm, loadPptxWasm } from './wasm.js';
+import { loadDocxWasm, loadOdpWasm, loadOdtWasm, loadPdfWasm, loadPptxPdfWasm, loadPptxWasm, loadXlsxWasm } from './wasm.js';
 
 export interface ConvertJob {
   input: string;
@@ -107,16 +107,25 @@ async function toPdf(kind: InputKind, bytes: Uint8Array, pdf: PdfOptions): Promi
     );
   }
 
+  if (kind === 'xlsx') {
+    const xlsx = await loadXlsxWasm();
+    const families: string[] = xlsx.xlsx_font_families(bytes);
+    const fonts = await loadExtraFonts(families);
+    const wasm = await loadPdfWasm();
+    const extra = fonts.map((font) => ({ family: font.family, bytes: font.bytes }));
+    return pdf.sheetIndex === undefined
+      ? wasm.export_pdf_book_with_fonts(bytes, options, undefined, extra)
+      : wasm.export_pdf_with_fonts(bytes, pdf.sheetIndex, options, undefined, extra);
+  }
+
   // Остальные PDF — через wasm-pdf. У ODT/ODS/XLSB `sheetIndex` не
   // поддерживается: документ/книга экспортируются целиком, лист не выбирается.
   const wasm = await loadPdfWasm();
   if (kind === 'odt') return wasm.export_odt_pdf(bytes, options);
   if (kind === 'ods') return wasm.export_ods_pdf(bytes, options);
   if (kind === 'xlsb') return wasm.export_xlsb_pdf(bytes, options);
-  // XLSX — единственный путь с выбором листа: `sheetIndex` либо вся книга.
-  return pdf.sheetIndex === undefined
-    ? wasm.export_pdf_book(bytes, options)
-    : wasm.export_pdf(bytes, pdf.sheetIndex, options);
+  // XLSX возвращён выше; этот fallback недостижим для поддержанных форматов.
+  return wasm.export_pdf_book(bytes, options);
 }
 
 async function toText(kind: InputKind, bytes: Uint8Array, format: OutputFormat): Promise<Uint8Array> {

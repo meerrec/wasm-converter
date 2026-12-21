@@ -34,6 +34,7 @@ pub mod conditional;
 pub mod dims;
 pub mod drawing;
 pub mod error;
+pub mod fonts;
 pub mod layout;
 pub mod model;
 pub mod numfmt;
@@ -58,6 +59,7 @@ pub use dims::{ColWidth, ColWidths, RowHeight, RowHeights, SheetDims, SheetForma
 pub use doc_converter_render::viewport::Viewport;
 pub use drawing::{EditAs, ImageAnchor, ImageExtent, ImageMarker, SheetImage};
 pub use error::{Result, XlsxError};
+pub use fonts::{font_families, missing_fonts};
 pub use layout::SheetLayout;
 pub use model::{
     Border, BorderSide, BorderStyle, Cell, CellError, CellFormat, CellIsOperator, CellValue, Color,

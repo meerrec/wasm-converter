@@ -135,7 +135,25 @@ impl PdfExporter {
         wb: &doc_converter_xlsx::Workbook,
         sheet: usize,
     ) -> Result<Vec<u8>> {
-        painter::export(wb, sheet, &self.opts)
+        self.export_xlsx_sheet_with_fonts(wb, sheet, &[])
+    }
+
+    /// [`PdfExporter::export_xlsx_sheet`] с дополнительными гарнитурами:
+    /// каждая пара — `(имя семейства из styles.xml, байты TTF/OTF)`.
+    ///
+    /// Шрифты регистрируются до измерения чисел, переносов и метрик строк;
+    /// незарегистрированные семейства по-прежнему выводятся умолчанием.
+    ///
+    /// # Errors
+    /// [`doc_converter_core::Error::Export`], если листа с таким индексом нет,
+    /// байты шрифта не TTF/OTF или PDF не собрался.
+    pub fn export_xlsx_sheet_with_fonts(
+        &mut self,
+        wb: &doc_converter_xlsx::Workbook,
+        sheet: usize,
+        extra_fonts: &[(String, Vec<u8>)],
+    ) -> Result<Vec<u8>> {
+        painter::export_with_fonts(wb, sheet, &self.opts, extra_fonts)
             .map_err(|err| doc_converter_core::Error::Export(format!("pdf: {err}")))
     }
 
@@ -166,7 +184,22 @@ impl PdfExporter {
         sheet: usize,
         out: &mut W,
     ) -> Result<()> {
-        painter::export_to(wb, sheet, &self.opts, out)
+        self.export_xlsx_sheet_to_with_fonts(wb, sheet, &[], out)
+    }
+
+    /// [`PdfExporter::export_xlsx_sheet_to`] с дополнительными гарнитурами.
+    ///
+    /// # Errors
+    /// [`doc_converter_core::Error::Export`], если листа с таким индексом нет,
+    /// байты шрифта не TTF/OTF, PDF не собрался или приёмник вернул ошибку.
+    pub fn export_xlsx_sheet_to_with_fonts<W: Write>(
+        &mut self,
+        wb: &doc_converter_xlsx::Workbook,
+        sheet: usize,
+        extra_fonts: &[(String, Vec<u8>)],
+        out: &mut W,
+    ) -> Result<()> {
+        painter::export_to_with_fonts(wb, sheet, &self.opts, extra_fonts, out)
             .map_err(|err| doc_converter_core::Error::Export(format!("pdf: {err}")))
     }
 
@@ -189,8 +222,24 @@ impl PdfExporter {
     /// [`doc_converter_core::Error::Export`], если в книге нет листов или
     /// PDF не собрался.
     pub fn export_xlsx_book(&mut self, wb: &doc_converter_xlsx::Workbook) -> Result<Vec<u8>> {
+        self.export_xlsx_book_with_fonts(wb, &[])
+    }
+
+    /// [`PdfExporter::export_xlsx_book`] с дополнительными гарнитурами.
+    ///
+    /// Гарнитуры общие для всех листов; подмножества каждой использованной пары
+    /// `(семейство, начертание)` встраиваются в общий PDF один раз.
+    ///
+    /// # Errors
+    /// [`doc_converter_core::Error::Export`], если в книге нет листов, байты
+    /// шрифта не TTF/OTF или PDF не собрался.
+    pub fn export_xlsx_book_with_fonts(
+        &mut self,
+        wb: &doc_converter_xlsx::Workbook,
+        extra_fonts: &[(String, Vec<u8>)],
+    ) -> Result<Vec<u8>> {
         let mut pdf = Vec::new();
-        painter::export_book_to(wb, &[], &self.opts, &mut pdf)
+        painter::export_book_to(wb, &[], &self.opts, extra_fonts, &mut pdf)
             .map_err(|err| doc_converter_core::Error::Export(format!("pdf: {err}")))?;
         Ok(pdf)
     }
@@ -211,7 +260,21 @@ impl PdfExporter {
         wb: &doc_converter_xlsx::Workbook,
         out: &mut W,
     ) -> Result<()> {
-        painter::export_book_to(wb, &[], &self.opts, out)
+        self.export_xlsx_book_to_with_fonts(wb, &[], out)
+    }
+
+    /// [`PdfExporter::export_xlsx_book_to`] с дополнительными гарнитурами.
+    ///
+    /// # Errors
+    /// [`doc_converter_core::Error::Export`], если в книге нет листов, байты
+    /// шрифта не TTF/OTF, PDF не собрался или приёмник вернул ошибку.
+    pub fn export_xlsx_book_to_with_fonts<W: Write>(
+        &mut self,
+        wb: &doc_converter_xlsx::Workbook,
+        extra_fonts: &[(String, Vec<u8>)],
+        out: &mut W,
+    ) -> Result<()> {
+        painter::export_book_to(wb, &[], &self.opts, extra_fonts, out)
             .map_err(|err| doc_converter_core::Error::Export(format!("pdf: {err}")))
     }
 }

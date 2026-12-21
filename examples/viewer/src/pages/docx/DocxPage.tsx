@@ -19,10 +19,10 @@ import {
   SpellcheckDialog,
   TitleBar,
   type IconName,
-  type RibbonFontOption,
   type RibbonTab,
   type StatusZoomOption,
 } from '../../components/office/index.js';
+import { FONT_OPTIONS } from '../../lib/font_options.js';
 import { loadFontPreview } from '../../lib/font_previews.js';
 import { useDocxPage, type ExportKind } from './use_docx_page.js';
 
@@ -52,27 +52,6 @@ const TABS: RibbonTab[] = [
   { id: 'help', label: 'Справка' },
 ];
 
-/**
- * Видно реальное открытое лицо, а в `w:rFonts` уходит исходное семейство:
- * по нему `@meerrec/fonts` находит файл заменителя при догрузке.
- */
-const FONTS: readonly RibbonFontOption[] = [
-  { value: 'Calibri', label: 'Carlito' },
-  { value: 'Cambria', label: 'Caladea' },
-  { value: 'Times New Roman', label: 'Tinos' },
-  { value: 'Arial', label: 'Arimo' },
-  { value: 'Georgia', label: 'Gelasio' },
-  { value: 'Segoe UI', label: 'Selawik' },
-  { value: 'Verdana', label: 'DejaVu Sans' },
-  { value: 'Garamond', label: 'EB Garamond' },
-  { value: 'Liberation Mono', label: 'Liberation Mono' },
-  { value: 'Liberation Sans', label: 'Liberation Sans' },
-  { value: 'Liberation Serif', label: 'Liberation Serif' },
-  { value: 'Lucida Sans', label: 'DejaVu Sans' },
-  { value: 'Microsoft YaHei', label: 'Noto Sans SC' },
-  { value: 'NSimSun', label: 'Noto Serif SC' },
-  { value: 'OpenSymbol', label: 'OpenSymbol' },
-];
 const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '24'];
 
 /** Масштабы зума: те же, что у вьюера, и в том же виде, что в Office. */
@@ -281,7 +260,7 @@ function HomeRibbon(props: HomeRibbonProps): ReactElement {
           <div className="ofc-row">
             <RibbonFontSelect
               id="font-family"
-              options={FONTS}
+              options={FONT_OPTIONS}
               value={fontFamily}
               ariaLabel="Гарнитура"
               width={144}
@@ -362,11 +341,11 @@ function HomeRibbon(props: HomeRibbonProps): ReactElement {
           </label>
         </div>
       </RibbonGroup>
-      {/* Шрифты: документ назвал гарнитуру, которой нет в движке. Кнопка
-          догружает те семейства, для которых в `@meerrec/fonts` есть файл
-          (ADR-0061), и перераскладывает документ — до этого текст меряется
-          Carlito. Семейства без файла (Aptos, SimSun) остаются в списке:
-          молчать о них значило бы выдавать неверную вёрстку за верную. */}
+      {/* Поддерживаемые семейства загружаются автоматически после каждого
+          открытия: документ сразу перераскладывается настоящими гарнитурами.
+          Кнопка остаётся ручным retry после сетевой ошибки. Семейства без файла
+          (Aptos) остаются в списке: молчать о них значило бы выдавать неверную
+          вёрстку за верную. SimSun закрывается через Noto Serif SC (ADR-0062). */}
       <RibbonGroup label="Шрифты">
         <div className="ofc-stack">
           <div className="ofc-row">

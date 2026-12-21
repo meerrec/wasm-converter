@@ -73,6 +73,7 @@ export {
 } from './render/odt_viewer.js';
 
 export {
+  clearFontByteCache,
   loadFontsForDocument,
   type FontTarget,
   type LoadFontsOptions,

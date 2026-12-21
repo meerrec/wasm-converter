@@ -145,6 +145,10 @@ describe('манифест шрифтов', () => {
     expect(fontAsset('microsoft yahei')?.preview).toBe('notosanssc-preview.ttf');
     expect(fontAsset('NSimSun')?.file).toBe('notoserifsc-regular.ttf');
     expect(fontAsset('nsimsun')?.preview).toBe('notoserifsc-preview.ttf');
+    expect(fontAsset('SimSun')?.file).toBe('notoserifsc-regular.ttf');
+    expect(fontAsset('simsun')?.preview).toBe('notoserifsc-preview.ttf');
+    expect(fontAsset('SimSun')?.substitute).toBe('Noto Serif SC');
+    expect(fontAsset('SimSun')?.metricCompatible).toBe(false);
     expect(fontAsset('OpenSymbol')?.notice).toBe('NOTICE-OpenSymbol.txt');
     expect(fontAsset('Aptos')).toBeUndefined();
   });
@@ -166,6 +170,7 @@ describe('манифест шрифтов', () => {
       'Lucida Sans',
       'Microsoft YaHei',
       'NSimSun',
+      'SimSun',
       'OpenSymbol',
     ]);
   });
@@ -176,6 +181,7 @@ describe('манифест шрифтов', () => {
     expect(extraFontAsset('Carlito')).toBeUndefined();
     expect(extraFontAsset('Noto Naskh Arabic')?.file).toBe('NotoNaskhArabic-Regular.ttf');
     expect(extraFontAsset('Arial')?.file).toBe('arimo-regular.ttf');
+    expect(extraFontAsset('SimSun')?.file).toBe('notoserifsc-regular.ttf');
   });
 
   it('Aptos назван неподдержанным, а не подменён молча', () => {

@@ -245,7 +245,11 @@ impl EmbeddedFonts {
                     .iter()
                     .find(|(known, _)| known.eq_ignore_ascii_case(name))
             })
-            .or_else(|| self.families.iter().next());
+            .or_else(|| {
+                self.families
+                    .iter()
+                    .find(|(known, _)| known.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY))
+            });
         let Some((_, ids)) = ids else {
             // Конструкторы всегда создают regular семейства по умолчанию:
             // пустой карты быть не может.
@@ -284,7 +288,7 @@ impl EmbeddedFonts {
 
     /// Семейство по идентификатору; неизвестный — семейство по умолчанию.
     ///
-    /// Нужно зондовому проходу DOCX: символы копятся по паре (семейство,
+    /// Нужно зондовым проходам XLSX/DOCX: символы копятся по паре (семейство,
     /// начертание), а не по одному начертанию — иначе подрезка двух гарнитур
     /// смешала бы их знаки.
     #[must_use]
@@ -298,9 +302,60 @@ impl EmbeddedFonts {
                 return family;
             }
         }
-        self.families
-            .keys()
-            .next()
-            .map_or(DEFAULT_FONT_FAMILY, String::as_str)
+        DEFAULT_FONT_FAMILY
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use doc_converter_render::font::DEFAULT_FONT_FAMILY;
+
+    use super::{EmbeddedFonts, Face, FaceSet};
+
+    fn regular() -> FaceSet {
+        let mut faces = FaceSet::default();
+        faces.insert(Face::Regular);
+        faces
+    }
+
+    #[test]
+    fn unknown_family_falls_back_to_default_not_first_map_entry() {
+        let embedded = EmbeddedFonts::from_families(&[
+            (String::from("Aaaa"), regular()),
+            (DEFAULT_FONT_FAMILY.to_owned(), regular()),
+        ]);
+
+        assert_eq!(
+            embedded.id_for(Some("Unknown"), Face::Regular),
+            embedded.id_for(Some(DEFAULT_FONT_FAMILY), Face::Regular)
+        );
+        assert_eq!(
+            embedded.family(&embedded.id_for(Some("Unknown"), Face::Regular).clone()),
+            DEFAULT_FONT_FAMILY
+        );
+        let foreign = crate::pdf::ops::FontId(String::from("F999"));
+        assert_eq!(embedded.family(&foreign), DEFAULT_FONT_FAMILY);
+    }
+
+    #[test]
+    fn ordered_faces_match_preassigned_ids_when_family_precedes_default() {
+        let embedded = EmbeddedFonts::from_families(&[
+            (String::from("Aaaa"), regular()),
+            (DEFAULT_FONT_FAMILY.to_owned(), regular()),
+        ]);
+
+        let ordered = embedded.ordered_faces();
+        assert_eq!(ordered[0].0, DEFAULT_FONT_FAMILY);
+        assert_eq!(ordered[1].0, "Aaaa");
+        for (family, face) in ordered {
+            let index = embedded
+                .id_for(Some(family), face)
+                .0
+                .strip_prefix('F')
+                .and_then(|value| value.parse::<usize>().ok())
+                .expect("числовой идентификатор");
+            let expected = usize::from(family != DEFAULT_FONT_FAMILY);
+            assert_eq!(index, expected);
+        }
     }
 }
