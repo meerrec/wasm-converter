@@ -351,13 +351,13 @@ round-trip < 1 мс на SAB против < 3 мс на буферах (RPC-сл
 
 | Ассет | Факт (gzip) | Бюджет |
 |---|---|---|
-| `@meerrec/core` xlsx-worker.js / docx-worker.js | 11,46 / 10,81 КБ | 550 / 550 КБ |
-| `@meerrec/core` pptx-worker.js / index.js | 10,40 / 26,50 КБ | 550 / 200 КБ |
-| `wasm (viewer)` — основной модуль (XLSX) | 500,70 КБ | 510 КБ |
-| `wasm (docx)` — ленивый модуль DOCX | 433,60 КБ | 435 КБ |
+| `@meerrec/core` xlsx-worker.js / docx-worker.js | 12,03 / 11,38 КБ | 550 / 550 КБ |
+| `@meerrec/core` pptx-worker.js / index.js | 10,98 / 27,06 КБ | 550 / 200 КБ |
+| `wasm (viewer)` — основной модуль (XLSX) | 500,69 КБ | 510 КБ |
+| `wasm (docx)` — ленивый модуль DOCX | 433,71 КБ | 435 КБ |
 | `wasm (pptx)` — ленивый просмотр PPTX | 225,51 КБ | 480 КБ |
 | `wasm (pptx-pdf)` — экспорт PPTX в PDF | 815,10 КБ | 830 КБ |
-| `wasm (pdf)` — ленивый модуль PDF | 1,11 МБ | 1120 КБ |
+| `wasm (pdf)` — ленивый модуль PDF | 1,12 МБ | 1120 КБ |
 | `@meerrec/react` / `@meerrec/vue` | 558 / 486 Б | 25 КБ каждый |
 | `@meerrec/fonts` — манифест ассетов | 690 Б | 5 КБ |
 
@@ -368,7 +368,7 @@ Carlito (превью рисует той же гарнитурой, что и P
 под правку ячеек ([ADR-0043](docs/adr/0043-runtime-text-edits.md)), а до 510 КБ —
 под per-open реестр и runtime API шрифтов XLSX
 ([ADR-0063](docs/adr/0063-auto-font-loading-and-xlsx.md)). Модуль DOCX
-занимает 433,60 из 435 КБ: шрифты в рантайме
+занимает 433,71 из 435 КБ: шрифты в рантайме
 ([ADR-0060](docs/adr/0060-runtime-font-loading.md)) бюджета не двигали — они
 приходят по сети, а не вшиваются в бинарник; parse-only `docx_font_families`
 для ленивого CLI добавил небольшой экспорт ([ADR-0062](docs/adr/0062-on-demand-cjk-and-font-previews.md)).

@@ -725,6 +725,10 @@ async function findManifests(root: string): Promise<string[] | null> {
   const walk = async (dir: string): Promise<void> => {
     const entries = await readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
+      // Поддерево `references/` — кандидатный корпус Stage 1 Office Online
+      // (`tools/strict-viewer`): у него свой реестр и layout эталонов, а
+      // проверяет его `validate_references.py`, а не baseline-policy §4.
+      if (dir === root && entry.isDirectory() && entry.name === 'references') continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) await walk(path);
       else if (entry.isFile() && entry.name === 'manifest.json') found.push(path);

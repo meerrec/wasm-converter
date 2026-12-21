@@ -18,7 +18,7 @@ use doc_converter_xlsx::layout::PX_PER_POINT;
 use doc_converter_xlsx::model::VerticalAlign;
 
 use crate::layout::{PageGeometry, RectPx};
-use crate::pdf::ops::{FontId, Op, Point, Pt, TextItem};
+use crate::pdf::ops::{FontId, Op, PaintMode, Point, Pt, TextItem};
 use crate::styles::{to_pdf_color, CellStyle};
 
 /// Поля текста внутри ячейки, пиксели раскладки.
@@ -26,6 +26,19 @@ use crate::styles::{to_pdf_color, CellStyle};
 /// То же число, что `TEXT_PADDING` canvas-пути (`xlsx::paint`): текст в ячейке
 /// на экране и в PDF должен стоять одинаково.
 const TEXT_PADDING_PX: f32 = 4.0 / 3.0;
+
+/// Excel показывает и печатает в ячейке не больше 1024 символов; остаток
+/// доступен в строке формул, но не продолжает overflow на соседние столбцы.
+const MAX_DISPLAYED_CELL_CHARS: usize = 1024;
+
+/// Видимая часть значения ячейки, общая для измерения overflow и PDF-painter.
+/// Возврат среза не копирует длинную строку и не разрывает UTF-8 внутри символа.
+#[must_use]
+pub fn displayed_text(text: &str) -> &str {
+    text.char_indices()
+        .nth(MAX_DISPLAYED_CELL_CHARS)
+        .map_or(text, |(index, _)| &text[..index])
+}
 
 /// Ширина, в которую должен уместиться текст ячейки: без полей по краям.
 ///
@@ -64,7 +77,9 @@ pub fn clip_number(
 /// из стиля при 100 %: перенос не зависит от масштаба, как и в Excel, — а
 /// масштаб печати применяется к готовым координатам и к кеглю при записи
 /// операций. Пустой текст, нулевая ячейка и текст без единой строки после
-/// переноса не рисуют ничего.
+/// переноса не рисуют ничего. `clip` ограничивает overflow видимой частью
+/// текущей полосы и всегда закрывается восстановлением graphics state.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_cell_text(
     ops: &mut Vec<Op>,
     fonts: &mut FontRegistry,
@@ -73,6 +88,7 @@ pub fn draw_cell_text(
     text: &str,
     style: &CellStyle,
     rect: RectPx,
+    clip: Option<RectPx>,
 ) {
     let padding_px = TEXT_PADDING_PX;
     let inner_w_px = rect.w - padding_px * 2.0;
@@ -106,6 +122,12 @@ pub fn draw_cell_text(
         }
     };
 
+    if let Some(clip) = clip {
+        ops.push(Op::SaveGraphicsState);
+        ops.push(Op::DrawPolygon {
+            polygon: crate::chart::rect_polygon(page, clip, PaintMode::Clip),
+        });
+    }
     ops.push(Op::SetFillColor {
         col: to_pdf_color(style.text_color),
     });
@@ -145,6 +167,9 @@ pub fn draw_cell_text(
             font: pdf_font.clone(),
         });
         ops.push(Op::EndTextSection);
+    }
+    if clip.is_some() {
+        ops.push(Op::RestoreGraphicsState);
     }
 }
 
@@ -191,10 +216,20 @@ mod tests {
                 w: 90.0,
                 h: 40.0,
             },
+            None,
         );
         ops.iter()
             .filter(|op| matches!(op, Op::StartTextSection))
             .count()
+    }
+
+    #[test]
+    fn displayed_text_stops_at_the_excel_character_limit() {
+        let ascii = "x".repeat(1025);
+        assert_eq!(displayed_text(&ascii).len(), 1024);
+        let unicode = "я".repeat(1025);
+        assert_eq!(displayed_text(&unicode).chars().count(), 1024);
+        assert_eq!(displayed_text("короткий"), "короткий");
     }
 
     /// Регрессия: перенос не зависит от масштаба печати.
