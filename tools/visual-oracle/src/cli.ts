@@ -65,7 +65,9 @@ Commands:
   reference import    Turn an operator capture drop into a schema-valid manifest.
   run                 Capture the viewer, compare with references, write report.json/report.html.
   capture             Capture one document with the local viewer; no reference, no manifest.
-  gate                Judge a finished run for CI; --draft tolerates missing-reference only.
+  gate                Judge a finished run for CI; --draft tolerates missing-reference
+                      and visual-diff (pixel-exact references certify only after
+                      baselineId is set), but never a broken harness or page-mismatch.
 
 Exit codes:
   0  every capture matched
@@ -133,10 +135,13 @@ Causes: parse, model, layout, font, render, harness, reference.
 const GATE_USAGE = `Usage: visual-oracle gate --report <report.json> --run-exit-code <n> [--draft]
 
 Judges a finished \`run\` for CI. With --draft (corpus baselineId null) a
-missing reference is tolerated, but a capture-error, harness-error, visual-diff
-or page-mismatch still fails the gate: existing references are a regression
-gate even before the corpus is complete. Without --draft the run's own exit
-code decides.
+missing reference and a visual-diff are tolerated: draft references are
+captured outside the controlled environment (baseline-policy §3/§6) and the
+visual-v1 profile is pixel-exact, so glyph rendering cannot match on a
+different rasterizer. They stay fully counted in the report and become a hard
+release gate once baselineId is set. A capture-error, harness-error or
+page-mismatch still fails the draft gate: a broken harness certifies nothing.
+Without --draft the run's own exit code decides.
 
 Options:
   --report <path>      report.json of the run (required).
@@ -580,7 +585,8 @@ async function runGate(options: GateCommandOptions): Promise<number> {
   // Код выхода сводится к кодам `run`, чтобы значение --run-exit-code не
   // зависело от того, откуда его взял workflow.
   process.stdout.write(
-    `gate: draft run accepted (exitCode ${exitCodeFor(report)}), only missing-reference\n`,
+    `gate: draft run accepted (exitCode ${exitCodeFor(report)}), ` +
+      `visual-diff and missing-reference not gated until baselineId\n`,
   );
   return EXIT_OK;
 }
