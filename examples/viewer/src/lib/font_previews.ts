@@ -5,9 +5,14 @@
 // маленькие preview-файлы; полные CJK нужны только раскладке документа и
 // импортируются исключительно в `font_assets.ts`.
 
+import antonUrl from '@meerrec/fonts/fonts/anton-regular.ttf?url';
+import archivoblackUrl from '@meerrec/fonts/fonts/archivoblack-regular.ttf?url';
 import arimoUrl from '@meerrec/fonts/fonts/arimo-regular.ttf?url';
 import caladeaUrl from '@meerrec/fonts/fonts/caladea-regular.ttf?url';
 import carlitoUrl from '@meerrec/fonts/fonts/carlito-subset.ttf?url';
+import cascadiamonoUrl from '@meerrec/fonts/fonts/cascadiamono-regular.ttf?url';
+import comicneueUrl from '@meerrec/fonts/fonts/comicneue-regular.ttf?url';
+import cousineUrl from '@meerrec/fonts/fonts/cousine-regular.ttf?url';
 import dejavuUrl from '@meerrec/fonts/fonts/dejavusans-regular.ttf?url';
 import ebgaramondUrl from '@meerrec/fonts/fonts/ebgaramond-regular.ttf?url';
 import gelasioUrl from '@meerrec/fonts/fonts/gelasio-regular.ttf?url';
@@ -29,6 +34,11 @@ const PREVIEW_URLS: Readonly<Record<string, string>> = {
   Tinos: tinosUrl,
   Arimo: arimoUrl,
   Gelasio: gelasioUrl,
+  'Cascadia Mono': cascadiamonoUrl,
+  Cousine: cousineUrl,
+  'Comic Neue': comicneueUrl,
+  Anton: antonUrl,
+  'Archivo Black': archivoblackUrl,
   Selawik: selawikUrl,
   'DejaVu Sans': dejavuUrl,
   'EB Garamond': ebgaramondUrl,

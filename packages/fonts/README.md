@@ -43,6 +43,11 @@ npm install @meerrec/fonts
 | NSimSun | Noto Serif SC | `fonts/notoserifsc-regular.ttf` | расходятся |
 | SimSun | Noto Serif SC | `fonts/notoserifsc-regular.ttf` | расходятся |
 | OpenSymbol | OpenSymbol | `fonts/opensymbol-regular.ttf` | — |
+| Courier New | Cousine | `fonts/cousine-regular.ttf` | совпадают |
+| Consolas | Cascadia Mono | `fonts/cascadiamono-regular.ttf` | расходятся |
+| Comic Sans MS | Comic Neue | `fonts/comicneue-regular.ttf` | расходятся |
+| Impact | Anton | `fonts/anton-regular.ttf` | расходятся |
+| Arial Black | Archivo Black | `fonts/archivoblack-regular.ttf` | расходятся |
 
 Гарнитуры Microsoft несвободны, поэтому в пакете их открытые заменители.
 Заменитель регистрируется под именем семейства из документа
@@ -81,9 +86,12 @@ Liberation 2.1.5 и OpenSymbol сохранены байт в байт: у Liber
 `fonts/OFL-Gelasio.txt`, `fonts/OFL-Caladea.txt`, `fonts/OFL-Selawik.txt`,
 `fonts/OFL-EBGaramond.txt`, `fonts/LICENSE-DejaVu.txt`,
 `fonts/LICENSE-Liberation.txt`, `fonts/OFL-NotoSansSC.txt`,
-`fonts/OFL-NotoSerifSC.txt`, `fonts/LICENSE-OpenSymbol.txt` и
-`fonts/NOTICE-OpenSymbol.txt`. OFL требует распространять текст лицензии вместе
-со шрифтом; Apache-2.0 copyright/NOTICE OpenSymbol также сохранены в тарболе.
+`fonts/OFL-NotoSerifSC.txt`, `fonts/LICENSE-OpenSymbol.txt`,
+`fonts/NOTICE-OpenSymbol.txt`, `fonts/OFL-Cousine.txt`,
+`fonts/OFL-CascadiaMono.txt`, `fonts/OFL-ComicNeue.txt`, `fonts/OFL-Anton.txt`
+и `fonts/OFL-ArchivoBlack.txt`. OFL требует распространять текст лицензии
+вместе со шрифтом; Apache-2.0 copyright/NOTICE OpenSymbol также сохранены в
+тарболе.
 
 ## Использование
 

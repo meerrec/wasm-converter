@@ -168,6 +168,39 @@ fetch "$OPENOFFICE/NOTICE" \
   "$TMP/src/NOTICE-OpenSymbol.txt" 885f4669dd04b04aea3894d37fabe2c7cd6dc876744d0ca91d3b239bd1dac307
 cp "$TMP/src/opens___.ttf" "$TMP/full/opensymbol-regular.ttf"
 
+# Cousine — метрический заменитель Courier New (advance 1229/2048 ≈ 0,6 em).
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/cousine/Cousine-Regular.ttf" \
+  "$TMP/src/Cousine-Regular.ttf" 1da22250675fc4c42fcf3a9736c44bc0570516105331443b663fd5cfbd1412fe
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/cousine/OFL.txt" \
+  "$TMP/src/OFL-Cousine.txt" b81c4d4dc0a9f72c9155e78187316e016e2012a8102468804173dc61468b906d
+
+# Comic Neue — стилистический заменитель Comic Sans MS (метрически не совместим).
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/comicneue/ComicNeue-Regular.ttf" \
+  "$TMP/src/ComicNeue-Regular.ttf" a0ee5a37c8b27c4db0700137d928598b1e23b0089e1546a8961909176b779360
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/comicneue/OFL.txt" \
+  "$TMP/src/OFL-ComicNeue.txt" 7c38a22e5878e60fe423360553e63dd7be23d29f1f60336034935dbfc96e8320
+
+# Anton — стилистический заменитель Impact (плотный рубленый гротеск).
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/anton/Anton-Regular.ttf" \
+  "$TMP/src/Anton-Regular.ttf" a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/anton/OFL.txt" \
+  "$TMP/src/OFL-Anton.txt" ee67e6ee22790b7929f1a3769ca2801d565c64b5a9096942c1adf5596de9c9e4
+
+# Archivo Black — заменитель Arial Black (тяжёлый гротеск).
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/archivoblack/ArchivoBlack-Regular.ttf" \
+  "$TMP/src/ArchivoBlack-Regular.ttf" dd9a89a019b4849f66ab75455fe7bdf931311042cbb0f0f97acc061539703180
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/archivoblack/OFL.txt" \
+  "$TMP/src/OFL-ArchivoBlack.txt" 3173acd82f8c6159b5b1037b539fcbd4edff68e65c2ea8b9412b5a5ca97b08ff
+
+# --- Cascadia Mono: моноширинный заменитель Consolas, SIL OFL 1.1 ----------
+CASCADIA_VERSION=2407.24
+fetch "https://github.com/microsoft/cascadia-code/releases/download/v$CASCADIA_VERSION/CascadiaCode-$CASCADIA_VERSION.zip" \
+  "$TMP/src/cascadia.zip" e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474
+fetch "https://raw.githubusercontent.com/microsoft/cascadia-code/v$CASCADIA_VERSION/LICENSE" \
+  "$TMP/src/OFL-CascadiaMono.txt" 51882cd3cdba4e16f220f44ddb08a635c38c44ea6e0975db2574f4be6f958238
+unzip -oq "$TMP/src/cascadia.zip" ttf/static/CascadiaMono-Regular.ttf -d "$TMP/src"
+mv "$TMP/src/ttf/static/CascadiaMono-Regular.ttf" "$TMP/src/CascadiaMono-Regular.ttf"
+
 # --- Вариативные источники: зафиксировать wght=400 и подрезать --------------
 #
 # Arimo, Gelasio и EB Garamond приходят вариативными. `skrifa` читает
@@ -205,6 +238,11 @@ JOBS = [
     ("Caladea-Regular.ttf", "caladea-regular.ttf", None),
     ("selawk.ttf", "selawik-regular.ttf", None),
     ("DejaVuSans.ttf", "dejavusans-regular.ttf", None),
+    ("Cousine-Regular.ttf", "cousine-regular.ttf", None),
+    ("ComicNeue-Regular.ttf", "comicneue-regular.ttf", None),
+    ("Anton-Regular.ttf", "anton-regular.ttf", None),
+    ("ArchivoBlack-Regular.ttf", "archivoblack-regular.ttf", None),
+    ("CascadiaMono-Regular.ttf", "cascadiamono-regular.ttf", None),
 ]
 
 # Строка, на которой меряется совместимость: те же 40 символов, что в
