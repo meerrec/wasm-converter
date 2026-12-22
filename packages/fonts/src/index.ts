@@ -160,7 +160,6 @@ export const FONTS: readonly FontAsset[] = [
     metricCompatible: false,
   },
   {
-  {
     family: 'Liberation Mono',
     face: 'regular',
     file: 'liberationmono-regular.ttf',

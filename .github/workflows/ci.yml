@@ -237,13 +237,15 @@ jobs:
       # /bin и /opt/google/chrome — и только потом в PATH (chrome_finder.cc:
       # GetApplicationDirs + GetPathsFromEnvironment). То есть на раннере
       # выигрывает предустановленный Chrome образа, поэтому драйвер берём ровно
-      # под него: скачанный wasm-pack'ом «самый свежий» уже разъезжался с
+      # под его build: скачанный wasm-pack'ом «самый свежий» уже разъезжался с
       # браузером (локально — 155 при Chrome 154).
-      # Драйвер качаем из бакета Chrome for Testing напрямую: у setup-chrome свой
-      # список «known good versions», который отстаёт от stable-канала образа, —
-      # на 154.0.8037.97 он падал «Version ... not found». Точной версии в
-      # бакете нет — падаем громко: подстановка `stable` вернула бы ровно тот
-      # баг, от которого уходим.
+      # Версии Chrome и ChromeDriver не обязаны совпадать до патча: образ
+      # поставляет пару 159.0.8154.58 + .59, а в бакете CfT драйвера может не
+      # быть для точного патча Chrome (404 на …/159.0.8154.58/… ловили в CI) —
+      # поэтому URL из версии Chrome не строим, а драйвер ищем по major.minor.build.
+      # Источник по приоритету: готовый драйвер образа ($CHROMEWEBDRIVER),
+      # затем CfT latest-versions-per-milestone. Точной пары нет — падаем громко:
+      # подстановка `stable` вернула бы ровно тот баг, от которого уходим.
       - name: chromedriver for the runner's chrome
         run: |
           set -uo pipefail
@@ -252,13 +254,27 @@ jobs:
             echo "::error::google-chrome не найден на раннере — драйвер не подобрать"
             exit 1
           fi
-          url="https://storage.googleapis.com/chrome-for-testing-public/${version}/linux64/chromedriver-linux64.zip"
-          if ! curl --fail --silent --show-error --location --output "$RUNNER_TEMP/chromedriver.zip" "$url"; then
-            echo "::error::для Chrome ${version} нет chromedriver в бакете CfT: ${url}"
-            exit 1
+          build=$(echo "$version" | cut -d. -f1-3)
+          if [ -n "${CHROMEWEBDRIVER:-}" ] && [ -x "$CHROMEWEBDRIVER/chromedriver" ]; then
+            sudo install -m 0755 "$CHROMEWEBDRIVER/chromedriver" /usr/local/bin/chromedriver
+          else
+            driver=$(curl --fail --silent --show-error \
+              https://googlechromelabs.github.io/chrome-for-testing/latest-versions-per-milestone-with-downloads.json \
+              | jq -r --arg build "$build" '
+                  [.milestones | to_entries[] | .value.version]
+                  | map(select(startswith($build + ".")))[0] // ""')
+            if [ -z "$driver" ]; then
+              echo "::error::в CfT нет chromedriver для build ${build} (Chrome ${version})"
+              exit 1
+            fi
+            url="https://storage.googleapis.com/chrome-for-testing-public/${driver}/linux64/chromedriver-linux64.zip"
+            if ! curl --fail --silent --show-error --location --output "$RUNNER_TEMP/chromedriver.zip" "$url"; then
+              echo "::error::для Chrome ${version} нет chromedriver в бакете CfT: ${url}"
+              exit 1
+            fi
+            unzip -q -o "$RUNNER_TEMP/chromedriver.zip" -d "$RUNNER_TEMP/chromedriver"
+            sudo install -m 0755 "$RUNNER_TEMP/chromedriver/chromedriver-linux64/chromedriver" /usr/local/bin/chromedriver
           fi
-          unzip -q -o "$RUNNER_TEMP/chromedriver.zip" -d "$RUNNER_TEMP/chromedriver"
-          sudo install -m 0755 "$RUNNER_TEMP/chromedriver/chromedriver-linux64/chromedriver" /usr/local/bin/chromedriver
           chromedriver --version
 
       - run: cargo install wasm-pack --locked
