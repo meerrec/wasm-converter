@@ -55,6 +55,14 @@ jobs:
           name: cli-dist
           path: packages/cli/dist
 
+      # CLI дёргает основной модуль `@meerrec/wasm` напрямую (parse-only
+      # discovery семейств шрифтов): без его pkg runtime-нога падает
+      # ERR_MODULE_NOT_FOUND на doc_converter_wasm.js.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-wasm-pkg
+          path: packages/wasm/pkg
+
       - uses: actions/upload-artifact@v4
         with:
           name: cli-wasm-pdf-pkg
@@ -110,6 +118,11 @@ jobs:
         with:
           name: cli-dist
           path: packages/cli/dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-wasm-pkg
+          path: packages/wasm/pkg
 
       - uses: actions/download-artifact@v4
         with:
