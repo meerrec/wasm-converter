@@ -54,13 +54,7 @@ fn font_families_parse_bytes_without_opening_a_workbook() {
         doc_converter_wasm::font_api::xlsx_font_families(WORKBOOK.to_vec())
             .expect("фикстура разбирается без раскладки"),
     );
-    for expected in [
-        "Calibri",
-        "Arial",
-        "Aptos",
-        "Georgia",
-        "Times New Roman",
-    ] {
+    for expected in ["Calibri", "Arial", "Aptos", "Georgia", "Times New Roman"] {
         assert!(
             families.iter().any(|family| family == expected),
             "нет семейства {expected}: {families:?}"
