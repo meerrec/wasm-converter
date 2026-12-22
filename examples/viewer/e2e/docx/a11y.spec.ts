@@ -29,8 +29,8 @@ test.describe('DOCX a11y', () => {
     await expect(semantic.locator('[role="table"]')).toHaveCount(3);
     await expect(semantic.locator('[role="columnheader"]').first()).toBeAttached();
 
-    // Визуальный слой виртуализирован, но для видимой страницы spans есть.
-    expect(await page.locator('.dc-text-line').count()).toBeGreaterThan(0);
+    // Визуальный слой виртуализирован и обновляется после кадра асинхронно.
+    await expect(page.locator('.dc-text-line')).not.toHaveCount(0);
     expect(errors).toEqual([]);
   });
 

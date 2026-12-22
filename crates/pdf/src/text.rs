@@ -6,13 +6,13 @@
 //! (ADR-0007).
 //!
 //! Начертание (`pdf_font`) влияет только на то, каким встроенным шрифтом
-//! записан текст: измеряет и переносит его regular, как canvas, — иначе
-//! точки разрыва разъехались бы между экраном и PDF.
+//! записан текст: измеряет и переносит его regular выбранного семейства, как
+//! canvas, — иначе точки разрыва разъехались бы между экраном и PDF.
 
 use std::ops::Range;
 
 use doc_converter_render::display_list::TextAlign;
-use doc_converter_render::font::{FontRegistry, DEFAULT_FONT_ID};
+use doc_converter_render::font::FontRegistry;
 use doc_converter_render::text_measure::{break_lines, measure_text};
 use doc_converter_xlsx::layout::PX_PER_POINT;
 use doc_converter_xlsx::model::VerticalAlign;
@@ -61,9 +61,11 @@ pub fn clip_number(
     text: String,
     size_px: f32,
     inner_w_px: f32,
+    family: Option<&str>,
     fonts: &mut FontRegistry,
 ) -> String {
-    if measure_text(fonts, DEFAULT_FONT_ID, size_px, &text) > inner_w_px {
+    let font = fonts.resolve_family(family);
+    if measure_text(fonts, font, size_px, &text) > inner_w_px {
         return String::from("#####");
     }
     text
@@ -97,8 +99,9 @@ pub fn draw_cell_text(
     // Кегль для замера — при 100 %: перенос обязан совпадать с canvas-путём и
     // не зависеть от масштаба печати. Уменьшает текст только `SetFontSize`.
     let size_px = style.font_size_pt * PX_PER_POINT;
+    let font_id = fonts.resolve_family(style.family.as_deref());
     let lines: Vec<Range<usize>> = if style.wrap {
-        break_lines(fonts, DEFAULT_FONT_ID, size_px, text, inner_w_px)
+        break_lines(fonts, font_id, size_px, text, inner_w_px)
     } else {
         std::iter::once(0..text.len()).collect()
     };
@@ -106,7 +109,7 @@ pub fn draw_cell_text(
         return;
     }
 
-    let metrics = fonts.measure(DEFAULT_FONT_ID, size_px, "");
+    let metrics = fonts.measure(font_id, size_px, "");
     let line_height_px = metrics.line_height;
     // Число строк много меньше 2^24 — точность f32 достаточна (как в canvas-пути).
     #[allow(clippy::cast_precision_loss)]
@@ -131,7 +134,7 @@ pub fn draw_cell_text(
 
     for (index, range) in lines.iter().enumerate() {
         let line = &text[range.clone()];
-        let width_px = measure_text(fonts, DEFAULT_FONT_ID, size_px, line);
+        let width_px = measure_text(fonts, font_id, size_px, line);
         let line_x_px = match style.align {
             TextAlign::Center => rect.x + (rect.w - width_px) / 2.0,
             TextAlign::Right => rect.x + rect.w - padding_px - width_px,
@@ -177,6 +180,7 @@ mod tests {
 
     fn style() -> CellStyle {
         CellStyle {
+            family: None,
             font_size_pt: 11.0,
             text_color: crate::styles::Color(0x0000_00ff),
             fill: None,

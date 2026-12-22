@@ -601,10 +601,10 @@ export interface EditDocxMsg {
 }
 
 /**
- * Зарегистрировать шрифт под именем семейства из `w:rFonts`. Байты — TTF/OTF,
- * приходят переводом владения. Ответ — `font-registered`; раскладку
- * пересчитывает отдельный `relayout`, чтобы несколько шрифтов можно было
- * загрузить подряд и перераскладывать один раз.
+ * Зарегистрировать шрифт под именем семейства из `w:rFonts` или XLSX font name.
+ * Байты — TTF/OTF, приходят переводом владения. Ответ — `font-registered`;
+ * раскладку пересчитывает отдельный `relayout`, чтобы несколько шрифтов можно
+ * было загрузить подряд и перераскладывать один раз.
  */
 export interface RegisterFontMsg {
   type: 'register-font';
@@ -614,9 +614,9 @@ export interface RegisterFontMsg {
 }
 
 /**
- * Перераскладывать открытый документ текущим набором шрифтов. Ответ —
- * `docx-relayouted` с новыми размерами страниц и обновлённым списком
- * недостающих семейств.
+ * Перераскладывать открытый документ/книгу текущим набором шрифтов. Ответ —
+ * `docx-relayouted` или `xlsx-relayouted` с новыми размерами и обновлённым
+ * списком недостающих семейств.
  */
 export interface RelayoutMsg {
   type: 'relayout';
@@ -682,7 +682,13 @@ export interface TickMsg { type: 'tick'; stats: PaintStats }
  * Книга разобрана: листы и их размеры. `id` — id запроса `open`: по нему
  * просмотрщик разрешает именно свой промис, а не все ожидающие открытия.
  */
-export interface OpenedMsg { type: 'opened'; id: number; sheets: SheetInfo[] }
+export interface OpenedMsg {
+  type: 'opened';
+  id: number;
+  sheets: SheetInfo[];
+  /** Семейства книги, которых нет в per-open реестре; старый worker может не слать поле. */
+  missingFonts?: string[];
+}
 /**
  * Документ разложен: размеры страниц.
  *
@@ -723,6 +729,13 @@ export interface DocxRelayoutedMsg {
   type: 'docx-relayouted';
   id: number;
   pages: PageInfo[];
+  missingFonts: string[];
+}
+/** Книга обновлена после регистрации шрифта без повторного open и сброса selection. */
+export interface XlsxRelayoutedMsg {
+  type: 'xlsx-relayouted';
+  id: number;
+  sheets: SheetInfo[];
   missingFonts: string[];
 }
 /** Ответ на `hit-test`: строка и столбец либо ничего, если точка мимо. */
@@ -808,6 +821,7 @@ export type OutMsg =
   | DocxEditedMsg
   | FontRegisteredMsg
   | DocxRelayoutedMsg
+  | XlsxRelayoutedMsg
   | HitMsg
   | SheetHitResultMsg
   | SelectionNormalizedMsg

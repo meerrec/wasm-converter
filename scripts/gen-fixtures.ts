@@ -270,7 +270,9 @@ const fontSizes: Build = (wb) => {
 
 const fontNames: Build = (wb) => {
   const ws = wb.addWorksheet('Гарнитуры');
-  ['Calibri', 'Arial', 'Times New Roman', 'Courier New', 'Georgia'].forEach((name, i) => {
+  // 'Aptos' — намеренно без заменителя (UNSUPPORTED_FAMILIES): держит в фикстуре
+  // семейство, которое остаётся честной диагностикой missingFonts.
+  ['Calibri', 'Arial', 'Times New Roman', 'Aptos', 'Georgia'].forEach((name, i) => {
     const cell = ws.getCell(i + 1, 1);
     cell.value = name;
     cell.font = { name };

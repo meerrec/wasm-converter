@@ -29,6 +29,7 @@
 //! повторяемыми частями — к середине области содержимого. Считается оно здесь,
 //! а применяет сдвиг painter: срез остаётся в координатах листа.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use doc_converter_render::display_list::TextAlign;
@@ -225,9 +226,9 @@ pub struct SheetPage<'a> {
     pub cells: Vec<PaintedCell<'a>>,
 }
 
-/// Лист, разбитый на страницы, и начертания, которые на них встретились.
+/// Лист, разбитый на страницы, и начертания каждой названной моделью гарнитуры.
 pub struct SheetPagination<'a> {
-    pub faces: FaceSet,
+    pub families: BTreeMap<Option<String>, FaceSet>,
     pub pages: Vec<SheetPage<'a>>,
 }
 
@@ -391,7 +392,7 @@ pub fn paginate<'a>(
 ) -> SheetPagination<'a> {
     let Some(used) = print_extent(book, sheet, layout) else {
         return SheetPagination {
-            faces: FaceSet::default(),
+            families: BTreeMap::new(),
             pages: vec![empty_page()],
         };
     };
@@ -436,7 +437,7 @@ pub fn paginate<'a>(
         .map(|band| band.offset_y - header_h_px)
         .collect();
 
-    let mut faces = FaceSet::default();
+    let mut families: BTreeMap<Option<String>, FaceSet> = BTreeMap::new();
     let mut measure_fonts = FontRegistry::new(1024);
     // Корзины по числу полос: индекс — «полоса столбцов * полос строк + полоса
     // строк», поэтому обход корзин по порядку и есть порядок страниц.
@@ -487,7 +488,10 @@ pub fn paginate<'a>(
             if !has_visible_content(book, sheet_index, at, cell, &style) {
                 continue;
             }
-            faces.insert(Face::of(style.bold, style.italic));
+            families
+                .entry(style.family.clone())
+                .or_default()
+                .insert(Face::of(style.bold, style.italic));
             for bx in cols {
                 for by in rows.clone() {
                     let mut pinned = rect;
@@ -537,7 +541,7 @@ pub fn paginate<'a>(
     if pages.is_empty() {
         pages.push(empty_page());
     }
-    SheetPagination { faces, pages }
+    SheetPagination { families, pages }
 }
 
 /// Нарисует ли ячейка хоть что-нибудь: текст, заливку, рамку или формулу.
@@ -975,7 +979,7 @@ mod tests {
         // По битам, а не с допуском: начало пустой страницы — ровно ноль.
         assert_eq!(sheet_page.slice.offset_y.to_bits(), 0);
         assert_eq!(sheet_page.slice.offset_x.to_bits(), 0);
-        assert_eq!(pagination.faces, FaceSet::default());
+        assert!(pagination.families.is_empty());
     }
 
     #[test]

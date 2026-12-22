@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -87,8 +88,12 @@ describe('манифест шрифтов', () => {
   it('рядом с каждым файлом лежит текст лицензии', async () => {
     for (const asset of FONTS) {
       const text = await readFile(`${fontsDir}${asset.license}`, 'utf8');
-      // DejaVu — Bitstream Vera, остальные — SIL OFL 1.1.
-      expect(text, asset.license).toMatch(/SIL Open Font License|Bitstream Vera/);
+      // DejaVu — Bitstream Vera, OpenSymbol — Apache 2.0, остальные — SIL OFL 1.1.
+      expect(text, asset.license).toMatch(/SIL Open Font License|Bitstream Vera|Apache License/);
+      if (asset.notice !== undefined) {
+        const notice = await readFile(`${fontsDir}${asset.notice}`, 'utf8');
+        expect(notice, asset.notice).toContain('Apache OpenOffice');
+      }
     }
   });
 
@@ -98,6 +103,19 @@ describe('манифест шрифтов', () => {
     for (const asset of FONTS) {
       const bytes = await readBytes(`${fontsDir}${asset.file}`);
       expect(familyName(bytes), asset.file).toBe(asset.substitute);
+    }
+  });
+
+  it('Liberation 2.1.5 и OpenSymbol сохранены байт в байт из pinned-источников', async () => {
+    const expected: Readonly<Record<string, string>> = {
+      'liberationmono-regular.ttf': 'f2b83c763e8afd21709333370bed4774337fae82267937e2b5aea7e2fbd922c1',
+      'liberationsans-regular.ttf': '76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8',
+      'liberationserif-regular.ttf': '058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74',
+      'opensymbol-regular.ttf': '86f6a40ca61adfc5942fb4d2fc360ffba9abd972a7e21c1ee91e494299ff0cbc',
+    };
+    for (const [file, hash] of Object.entries(expected)) {
+      const actual = createHash('sha256').update(await readBytes(`${fontsDir}${file}`)).digest('hex');
+      expect(actual, file).toBe(hash);
     }
   });
 
@@ -118,6 +136,20 @@ describe('манифест шрифтов', () => {
     expect(fontAsset('Carlito', 'bold-italic')?.file).toBe('carlito-bolditalic-subset.ttf');
     expect(fontAsset('Carlito', 'italic')?.file).toBe('carlito-italic-subset.ttf');
     expect(fontAsset('times new roman')?.file).toBe('tinos-regular.ttf');
+    expect(fontAsset('Liberation Mono')?.file).toBe('liberationmono-regular.ttf');
+    expect(fontAsset('liberation sans')?.file).toBe('liberationsans-regular.ttf');
+    expect(fontAsset('Liberation Serif')?.file).toBe('liberationserif-regular.ttf');
+    expect(fontAsset('Lucida Sans')?.file).toBe('dejavusans-regular.ttf');
+    expect(fontAsset('Lucida Sans')?.metricCompatible).toBe(false);
+    expect(fontAsset('Microsoft YaHei')?.file).toBe('notosanssc-regular.ttf');
+    expect(fontAsset('microsoft yahei')?.preview).toBe('notosanssc-preview.ttf');
+    expect(fontAsset('NSimSun')?.file).toBe('notoserifsc-regular.ttf');
+    expect(fontAsset('nsimsun')?.preview).toBe('notoserifsc-preview.ttf');
+    expect(fontAsset('SimSun')?.file).toBe('notoserifsc-regular.ttf');
+    expect(fontAsset('simsun')?.preview).toBe('notoserifsc-preview.ttf');
+    expect(fontAsset('SimSun')?.substitute).toBe('Noto Serif SC');
+    expect(fontAsset('SimSun')?.metricCompatible).toBe(false);
+    expect(fontAsset('OpenSymbol')?.notice).toBe('NOTICE-OpenSymbol.txt');
     expect(fontAsset('Aptos')).toBeUndefined();
   });
 
@@ -132,6 +164,14 @@ describe('манифест шрифтов', () => {
       'Segoe UI',
       'Verdana',
       'Garamond',
+      'Liberation Mono',
+      'Liberation Sans',
+      'Liberation Serif',
+      'Lucida Sans',
+      'Microsoft YaHei',
+      'NSimSun',
+      'SimSun',
+      'OpenSymbol',
       'Courier New',
       'Consolas',
       'Comic Sans MS',
@@ -146,6 +186,7 @@ describe('манифест шрифтов', () => {
     expect(extraFontAsset('Carlito')).toBeUndefined();
     expect(extraFontAsset('Noto Naskh Arabic')?.file).toBe('NotoNaskhArabic-Regular.ttf');
     expect(extraFontAsset('Arial')?.file).toBe('arimo-regular.ttf');
+    expect(extraFontAsset('SimSun')?.file).toBe('notoserifsc-regular.ttf');
   });
 
   it('Aptos назван неподдержанным, а не подменён молча', () => {
@@ -219,6 +260,35 @@ function advanceEm(bytes: Uint8Array, code: number): number {
   const index = Math.min(gid, metrics - 1);
   return view.getUint16(hmtx + index * 4) / upm;
 }
+
+describe('полные CJK и маленькие preview', () => {
+  it('CJK — полные static TrueType без fvar/gvar, preview покрывает только подпись', async () => {
+    for (const [family, label] of [
+      ['Microsoft YaHei', 'Noto Sans SC'],
+      ['NSimSun', 'Noto Serif SC'],
+    ] as const) {
+      const asset = fontAsset(family)!;
+      const full = await readBytes(`${fontsDir}${asset.file}`);
+      // Размер отсекает случайную замену полного файла общим сабсетом.
+      expect(full.byteLength, asset.file).toBeGreaterThan(1_000_000);
+      expect(tableOffset(full, 'glyf'), asset.file).not.toBeNull();
+      expect(tableOffset(full, 'fvar'), asset.file).toBeNull();
+      expect(tableOffset(full, 'gvar'), asset.file).toBeNull();
+      expect(glyphId(full, 0x4e2d), asset.file).not.toBe(0);
+
+      expect(asset.preview, family).toBeDefined();
+      const preview = await readBytes(`${fontsDir}${asset.preview!}`);
+      expect(preview.byteLength, asset.preview).toBeGreaterThan(1000);
+      expect(preview.byteLength, asset.preview).toBeLessThan(64 * 1024);
+      expect(familyName(preview), asset.preview).toBe(label);
+      for (const ch of new Set(label)) {
+        expect(glyphId(preview, ch.codePointAt(0)!), `${asset.preview}: ${ch}`).not.toBe(0);
+      }
+      // Подпись ASCII не должна тянуть иероглифы документа в preview.
+      expect(glyphId(preview, 0x4e2d), asset.preview).toBe(0);
+    }
+  });
+});
 
 /** Строка, на которой сверяются метрики: 40 разных символов, включая широкие. */
 const METRIC_TEXT = 'The quick brown fox jumps over the lazy dog 0123456789 WWMMii';

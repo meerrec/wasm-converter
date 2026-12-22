@@ -22,7 +22,7 @@ use std::cell::Cell as CancelCell;
 use doc_converter_render::display_list::{
     Color, DisplayList, DrawCommand, LineStyle, StringRef, TextAlign, TextBaseline,
 };
-use doc_converter_render::font::{FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_ID};
+use doc_converter_render::font::{FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_FAMILY};
 use doc_converter_render::text_measure::{break_lines, measure_text};
 use doc_converter_render::viewport::Viewport;
 
@@ -53,13 +53,13 @@ const TEXT_PADDING: f32 = 4.0 / 3.0;
 const HLINK_THEME_INDEX: u32 = 10;
 
 thread_local! {
-    /// Метрики текста — один реестр на поток. Шрифт по умолчанию (Carlito,
-    /// метрически совместимый с Calibri) зарегистрирован в `new`, и кадры
-    /// переиспользуют тёплый LRU-кэш глифов.
+    /// Метрики текста для прежних default-обёрток XLSB/ODS/ODP — один реестр
+    /// на поток. Carlito (метрически совместимый с Calibri) зарегистрирован в
+    /// `new`, и кадры переиспользуют тёплый LRU-кэш глифов.
     ///
-    /// Все ячейки меряются шрифтом по умолчанию: байтов шрифта книги в пакете
-    /// нет, а политика «что делать при промахе» зафиксирована в ADR-0005 —
-    /// метрики обязаны быть детерминированными на любой машине.
+    /// Main-WASM сюда не ходит: [`build_with_fonts`] получает изолированный
+    /// реестр открытой книги. Для default-пути политика промаха остаётся прежней:
+    /// неизвестное лицо измеряется Carlito детерминированно на любой машине.
     static FONTS: RefCell<FontRegistry> = RefCell::new(FontRegistry::new(DEFAULT_FONT_CACHE));
 
     /// Кэши горячего пути кадра: раскладки листов и разобранные форматы чисел.
@@ -229,43 +229,53 @@ fn cached_number_format(book: &Workbook, num_fmt_id: u32) -> Rc<numfmt::NumberFo
 /// Имя шрифта, которым подписываются заголовки строк и столбцов.
 const HEADER_FONT: &str = "Calibri";
 
-/// Шрифт по умолчанию кадра: семейство нулевого формата `cellXfs` книги.
+/// Шрифт по умолчанию кадра: семейство нулевого формата `cellXfs` книги после
+/// разрешения через реестр открытого документа.
 ///
-/// Ячейки без собственного шрифта интернируют ровно это имя — на каждый кадр
-/// оно кладётся в пул один раз, а не на каждую ячейку. Ссылка `reference`
-/// переиспользуется для всех строк с этим семейством; иные имена интернируются
-/// как раньше, по месту.
-struct FrameFont<'a> {
-    family: &'a str,
+/// Известное семейство сохраняет своё имя, неизвестное уходит в кадр как
+/// Carlito — тем же именем, чьи метрики участвовали в раскладке. Пустое имя
+/// сохраняет прежнее поведение таблицы без шрифтов.
+struct FrameFont {
+    family: String,
     reference: StringRef,
 }
 
-impl<'a> FrameFont<'a> {
+impl FrameFont {
     /// Разрешить дефолтное семейство: шрифт, на который ссылается нулевой
-    /// формат `cellXfs`. Таблица без шрифтов — пустое имя, как у
-    /// `Font::default()`, и ячейки так его и рисовали раньше.
-    fn new(book: &'a Workbook, out: &mut DisplayList) -> Self {
+    /// формат `cellXfs`. Ссылка интернируется один раз на кадр.
+    fn new(book: &Workbook, fonts: &FontRegistry, out: &mut DisplayList) -> Self {
         let font = book.styles().font(book.styles().resolve(0).font);
         let family = font.map_or("", |font| font.name.as_str());
-        Self {
-            family,
-            reference: out.intern(family),
-        }
+        let family = drawable_family(fonts, family).to_owned();
+        let reference = out.intern(&family);
+        Self { family, reference }
     }
 
     /// Ссылка шрифта: дефолтное семейство переиспользует общий `StringRef`,
-    /// собственное имя ячейки интернируется отдельно, как раньше. Пустое имя
-    /// — шрифт записи без `<name/>` (Excel рендерит его шрифтом книги) — тоже
-    /// уходит в дефолт: пустая строка в команде `Text` давала бы canvas'у
-    /// font-spec без семейства, и подстановка fontconfig превращала бы кадр
-    /// в недетерминированную лотерею (строгий оракул ловил это как флак
-    /// repeatability).
-    fn reference_for(&self, name: &str, out: &mut DisplayList) -> StringRef {
-        if name.is_empty() || name == self.family {
+    /// собственное имя ячейки разрешается через реестр и интернируется отдельно.
+    /// Пустое имя — шрифт записи без `<name/>` (Excel рендерит его шрифтом
+    /// книги) — тоже уходит в дефолт: пустая строка в команде `Text` давала бы
+    /// canvas'у font-spec без семейства и недетерминированную подстановку.
+    fn reference_for(&self, fonts: &FontRegistry, name: &str, out: &mut DisplayList) -> StringRef {
+        let family = drawable_family(fonts, name);
+        if name.is_empty() || family == self.family {
             self.reference
         } else {
-            out.intern(name)
+            out.intern(family)
         }
+    }
+}
+
+/// Имя для `DisplayList`: известное семейство остаётся собой, неизвестное
+/// заменяется каноническим запасным. Пустое имя — прежний случай модели без
+/// шрифта; для измерения оно всё равно разрешается в шрифт по умолчанию реестра.
+fn drawable_family<'a>(fonts: &'a FontRegistry, family: &'a str) -> &'a str {
+    if family.is_empty() {
+        ""
+    } else {
+        fonts
+            .drawable_family(Some(family))
+            .unwrap_or(DEFAULT_FONT_FAMILY)
     }
 }
 
@@ -570,22 +580,79 @@ pub fn build(
     out: &mut DisplayList,
     cancelled: &CancelCell<bool>,
 ) -> Result<(), XlsxError> {
-    build_with_selection(book, sheet, viewport, options, None, out, cancelled)
+    FONTS.with(|fonts| {
+        build_with_fonts(
+            book,
+            sheet,
+            viewport,
+            options,
+            &mut fonts.borrow_mut(),
+            out,
+            cancelled,
+        )
+    })
 }
 
-/// Собрать лист и интерактивное выделение в `DisplayList`.
+/// Собрать лист в `DisplayList` с явным реестром шрифтов.
+///
+/// Это основной путь main-WASM: реестр принадлежит открытой книге и переживает
+/// кадры. Старый [`build`] остаётся обёрткой для XLSB/ODS/ODP.
 ///
 /// # Errors
 /// [`XlsxError::Cancelled`] — флаг взведён между полосами.
-// Единый проход кадра: локальные контексты видимых квадрантов не разрываются
-// ради счётчика строк, выделение использует их же после содержимого.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn build_with_fonts(
+    book: &Workbook,
+    sheet: &Sheet,
+    viewport: Viewport,
+    options: &PaintOptions,
+    fonts: &mut FontRegistry,
+    out: &mut DisplayList,
+    cancelled: &CancelCell<bool>,
+) -> Result<(), XlsxError> {
+    build_with_selection_and_fonts(book, sheet, viewport, options, None, fonts, out, cancelled)
+}
+
+/// Собрать лист и интерактивное выделение в `DisplayList` шрифтом по умолчанию.
+///
+/// # Errors
+/// [`XlsxError::Cancelled`] — флаг взведён между полосами.
 pub fn build_with_selection(
     book: &Workbook,
     sheet: &Sheet,
     viewport: Viewport,
     options: &PaintOptions,
     selection: Option<&crate::Selection>,
+    out: &mut DisplayList,
+    cancelled: &CancelCell<bool>,
+) -> Result<(), XlsxError> {
+    FONTS.with(|fonts| {
+        build_with_selection_and_fonts(
+            book,
+            sheet,
+            viewport,
+            options,
+            selection,
+            &mut fonts.borrow_mut(),
+            out,
+            cancelled,
+        )
+    })
+}
+
+/// Собрать лист и выделение явным реестром шрифтов открытой книги.
+///
+/// # Errors
+/// [`XlsxError::Cancelled`] — флаг взведён между полосами.
+// Единый проход кадра: локальные контексты видимых квадрантов не разрываются
+// ради счётчика строк, выделение использует их же после содержимого.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn build_with_selection_and_fonts(
+    book: &Workbook,
+    sheet: &Sheet,
+    viewport: Viewport,
+    options: &PaintOptions,
+    selection: Option<&crate::Selection>,
+    fonts: &mut FontRegistry,
     out: &mut DisplayList,
     cancelled: &CancelCell<bool>,
 ) -> Result<(), XlsxError> {
@@ -626,7 +693,7 @@ pub fn build_with_selection(
 
     // Дефолтное семейство шрифта — один intern на кадр, а не на ячейку.
     // Заголовки подписаны «Calibri»: если дефолт книги тот же, ссылка общая.
-    let frame_font = FrameFont::new(book, out);
+    let frame_font = FrameFont::new(book, fonts, out);
     let header_font = if frame_font.family == HEADER_FONT {
         frame_font.reference
     } else {
@@ -704,6 +771,7 @@ pub fn build_with_selection(
             &region,
             options,
             &frame_font,
+            fonts,
             out,
         );
     }
@@ -931,7 +999,8 @@ fn draw_region(
     scale: f32,
     region: &Region,
     options: &PaintOptions,
-    frame_font: &FrameFont<'_>,
+    frame_font: &FrameFont,
+    fonts: &mut FontRegistry,
     out: &mut DisplayList,
 ) {
     out.push(DrawCommand::PushClip {
@@ -980,7 +1049,9 @@ fn draw_region(
     // текстом: изображение правила не должно закрывать ни рамку ячейки, ни её
     // содержимое.
     if rules.has_visuals() {
-        draw_visuals(book, sheet, rules, layout, scale, region, frame_font, out);
+        draw_visuals(
+            book, sheet, rules, layout, scale, region, frame_font, fonts, out,
+        );
     }
 
     // Границы — поверх сетки и заливок: в Excel рамка замещает сетку на своём
@@ -1013,6 +1084,7 @@ fn draw_region(
                 is_link,
                 options,
                 frame_font,
+                fonts,
                 out,
             );
         }
@@ -1060,6 +1132,7 @@ fn draw_region(
                 is_link,
                 options,
                 frame_font,
+                fonts,
                 out,
             );
         }
@@ -1199,7 +1272,8 @@ fn draw_visuals(
     layout: &SheetLayout,
     scale: f32,
     region: &Region,
-    frame_font: &FrameFont<'_>,
+    frame_font: &FrameFont,
+    fonts: &mut FontRegistry,
     out: &mut DisplayList,
 ) {
     for range in visible_merges(sheet, region) {
@@ -1211,6 +1285,7 @@ fn draw_visuals(
             (x, y, w, h),
             scale,
             frame_font,
+            fonts,
             out,
         );
     }
@@ -1230,6 +1305,7 @@ fn draw_visuals(
                 (x, y, w, h),
                 scale,
                 frame_font,
+                fonts,
                 out,
             );
         }
@@ -1237,13 +1313,15 @@ fn draw_visuals(
 }
 
 /// Полоса данных или значок одной ячейки в её прямоугольнике.
+#[allow(clippy::too_many_arguments)]
 fn draw_visual(
     book: &Workbook,
     rules: &RuleIndex<'_>,
     at: CellRef,
     (x, y, w, h): (f32, f32, f32, f32),
     scale: f32,
-    frame_font: &FrameFont<'_>,
+    frame_font: &FrameFont,
+    fonts: &mut FontRegistry,
     out: &mut DisplayList,
 ) {
     if w <= 0.0 || h <= 0.0 {
@@ -1290,7 +1368,7 @@ fn draw_visual(
                 (x + w / 2.0, TextAlign::Center)
             };
             let text = out.intern(glyph);
-            let font_ref = frame_font.reference_for(&font, out);
+            let font_ref = frame_font.reference_for(fonts, &font, out);
             out.push(DrawCommand::Text {
                 x: tx,
                 y: y + h / 2.0,
@@ -1926,7 +2004,8 @@ fn draw_text(
     clip: &TextClip,
     is_link: bool,
     options: &PaintOptions,
-    frame_font: &FrameFont<'_>,
+    frame_font: &FrameFont,
+    fonts: &mut FontRegistry,
     out: &mut DisplayList,
 ) {
     // Сырой `formatCode` из `dxf` перекрывает и базовый код, и его id: без
@@ -1950,6 +2029,10 @@ fn draw_text(
 
     let mut font = style.font(book.styles());
     let size = font.size * PX_PER_POINT * scale;
+    // EffectiveStyle уже сложил базовый шрифт и conditional DXF: этот же
+    // resolved id обязан вести измерение, переносы и проверку ширины числа.
+    let family = (!font.name.is_empty()).then_some(font.name.as_str());
+    let font_id = fonts.resolve_family(family);
     let mut color = resolve_themed(book.theme(), font.color, options.dark)
         .unwrap_or_else(|| options.default_text());
     let padding = TEXT_PADDING * scale;
@@ -1991,15 +2074,12 @@ fn draw_text(
     }
 
     // Числа Excel не выпускает за ячейку и не обрезает: не помещается —
-    // показывает решётки. Ширина — настоящие метрики шрифта по умолчанию, а
-    // не оценочная таблица: `FontRegistry` подключён в путь рисования
-    // (ADR-0002, ADR-0005). Правка — текст: она следует поведению строк.
+    // показывает решётки. Ширина измеряется effective-шрифтом ячейки, включая
+    // начертание из conditional DXF и динамически зарегистрированное лицо.
+    // Правка — текст: она следует поведению строк.
     let text = if !edited
         && matches!(cell.value, CellValue::Number(_))
-        && FONTS.with(|fonts| {
-            let mut fonts = fonts.borrow_mut();
-            measure_text(&mut fonts, DEFAULT_FONT_ID, size, &text)
-        }) > w - padding * 2.0
+        && measure_text(fonts, font_id, size, &text) > w - padding * 2.0
     {
         HASHES.to_owned()
     } else {
@@ -2019,7 +2099,7 @@ fn draw_text(
         HorizontalAlign::Right => (TextAlign::Right, x + w - padding),
         _ => (TextAlign::Left, x + padding),
     };
-    let font_ref = frame_font.reference_for(&font.name, out);
+    let font_ref = frame_font.reference_for(fonts, &font.name, out);
 
     // Перенос внутри ячейки: Excel не выпускает перенесённый текст за границы,
     // поэтому здесь клип обязателен, даже если однострочный текст мог бы уйти
@@ -2028,9 +2108,16 @@ fn draw_text(
     if style.base().alignment.wrap_text {
         let inner_w = (w - padding * 2.0).max(0.0);
         let vertical = style.base().alignment.vertical;
-        let Some((lines, mut ty, line_height)) =
-            wrap_layout(&text, size, inner_w, (x, y, w, h), padding, vertical)
-        else {
+        let Some((lines, mut ty, line_height)) = wrap_layout(
+            fonts,
+            font_id,
+            &text,
+            size,
+            inner_w,
+            (x, y, w, h),
+            padding,
+            vertical,
+        ) else {
             return;
         };
 
@@ -2089,7 +2176,10 @@ fn draw_text(
 /// Возвращает строки (байтовые диапазоны), `y` первой строки и межстрочный
 /// интервал из метрик шрифта. `None` — `break_lines` не дал ни строки, рисовать
 /// нечего.
+#[allow(clippy::too_many_arguments)]
 fn wrap_layout(
+    fonts: &mut FontRegistry,
+    font_id: doc_converter_render::font::FontId,
     text: &str,
     size: f32,
     inner_w: f32,
@@ -2097,12 +2187,8 @@ fn wrap_layout(
     padding: f32,
     vertical: VerticalAlign,
 ) -> Option<(Vec<std::ops::Range<usize>>, f32, f32)> {
-    let (lines, line_height) = FONTS.with(|fonts| {
-        let mut fonts = fonts.borrow_mut();
-        let line_height = fonts.measure(DEFAULT_FONT_ID, size, "").line_height;
-        let lines = break_lines(&mut fonts, DEFAULT_FONT_ID, size, text, inner_w);
-        (lines, line_height)
-    });
+    let line_height = fonts.measure(font_id, size, "").line_height;
+    let lines = break_lines(fonts, font_id, size, text, inner_w);
     if lines.is_empty() {
         return None;
     }
@@ -4579,5 +4665,193 @@ mod tests {
             },
         );
         assert_eq!(count(&dl, |cmd| matches!(cmd, DrawCommand::Text { .. })), 1);
+    }
+
+    const MONO_FONT: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packages/fonts/fonts/liberationmono-regular.ttf"
+    ));
+    const MONO_FAMILY: &str = "Library Mono";
+
+    fn painted_with_fonts(book: &Workbook, fonts: &mut FontRegistry) -> DisplayList {
+        let mut dl = DisplayList::new();
+        build_with_fonts(
+            book,
+            &book.sheets()[0],
+            Viewport::default(),
+            &content_only(),
+            fonts,
+            &mut dl,
+            &CancelCell::new(false),
+        )
+        .expect("кадр с явным реестром собирается");
+        dl
+    }
+
+    fn texts_and_families(dl: &DisplayList) -> Vec<(String, String)> {
+        (0..dl.len())
+            .filter_map(|i| dl.cmd(i))
+            .filter_map(|cmd| match cmd {
+                DrawCommand::Text { text, font, .. } => {
+                    Some((dl.string(*text).to_owned(), dl.string(*font).to_owned()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn mono_book(value: CellValue, wrap_text: bool) -> Workbook {
+        let styles = StyleTable::new(
+            vec![CellFormat {
+                num_fmt: 2,
+                alignment: Alignment {
+                    wrap_text,
+                    ..Alignment::default()
+                },
+                ..CellFormat::default()
+            }],
+            vec![Font {
+                name: MONO_FAMILY.into(),
+                ..Font::default()
+            }],
+            vec![Fill::default()],
+            vec![Border::default()],
+            BTreeMap::new(),
+        );
+        let mut builder = WorksheetBuilder::new(PART);
+        builder.push(0, Cell::new(0, 0, value)).unwrap();
+        book_with(
+            SheetContent {
+                cells: builder.finish(),
+                ..SheetContent::default()
+            },
+            styles,
+        )
+    }
+
+    #[test]
+    fn registered_family_changes_numeric_measurement_and_emitted_name() {
+        let book = mono_book(CellValue::Number(45_002.0), false);
+        let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
+
+        let fallback = painted_with_fonts(&book, &mut fonts);
+        assert_eq!(
+            texts_and_families(&fallback),
+            vec![("45002.00".into(), DEFAULT_FONT_FAMILY.into())],
+            "неизвестное семейство измеряется и рисуется Carlito"
+        );
+
+        fonts
+            .register_family(MONO_FAMILY, MONO_FONT.to_vec())
+            .expect("моноширинный TTF регистрируется");
+        let registered = painted_with_fonts(&book, &mut fonts);
+        assert_eq!(
+            texts_and_families(&registered),
+            vec![(HASHES.into(), MONO_FAMILY.into())],
+            "ширина числа и имя кадра берутся из зарегистрированного лица"
+        );
+        assert!(
+            (0..registered.len())
+                .any(|i| matches!(registered.cmd(i), Some(DrawCommand::PushClip { .. }))),
+            "число остаётся обрезанным границами ячейки"
+        );
+    }
+
+    #[test]
+    fn registered_family_changes_wrapping_and_keeps_cell_clip() {
+        let book = mono_book(CellValue::InlineString("one two three four".into()), true);
+        let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
+        let fallback = painted_with_fonts(&book, &mut fonts);
+        let fallback_lines = texts_and_families(&fallback);
+        assert!(fallback_lines.len() >= 2, "кадр: {fallback_lines:?}");
+        assert!(fallback_lines
+            .iter()
+            .all(|(_, family)| family == DEFAULT_FONT_FAMILY));
+
+        fonts
+            .register_family(MONO_FAMILY, MONO_FONT.to_vec())
+            .expect("моноширинный TTF регистрируется");
+        let registered = painted_with_fonts(&book, &mut fonts);
+        let registered_lines = texts_and_families(&registered);
+        assert_ne!(
+            fallback_lines
+                .iter()
+                .map(|(text, _)| text)
+                .collect::<Vec<_>>(),
+            registered_lines
+                .iter()
+                .map(|(text, _)| text)
+                .collect::<Vec<_>>(),
+            "другие advance должны изменить точки переноса"
+        );
+        assert!(
+            registered_lines
+                .iter()
+                .all(|(_, family)| family == MONO_FAMILY),
+            "каждая перенесённая строка рисуется effective-семейством"
+        );
+        assert!(
+            (0..registered.len())
+                .any(|i| matches!(registered.cmd(i), Some(DrawCommand::PushClip { .. }))),
+            "перенесённый текст остаётся внутри клипа ячейки"
+        );
+    }
+
+    #[test]
+    fn conditional_dxf_family_drives_numeric_measurement() {
+        let styles = StyleTable::new(
+            vec![CellFormat {
+                num_fmt: 2,
+                ..CellFormat::default()
+            }],
+            vec![Font {
+                name: "Calibri".into(),
+                ..Font::default()
+            }],
+            vec![Fill::default()],
+            vec![Border::default()],
+            BTreeMap::new(),
+        )
+        .with_dxfs(vec![crate::Dxf {
+            font: Some(Font {
+                name: MONO_FAMILY.into(),
+                ..Font::default()
+            }),
+            ..crate::Dxf::default()
+        }]);
+        let mut builder = WorksheetBuilder::new(PART);
+        builder
+            .push(0, Cell::new(0, 0, CellValue::Number(45_002.0)))
+            .unwrap();
+        let book = book_with(
+            SheetContent {
+                cells: builder.finish(),
+                conditional_formatting: vec![crate::ConditionalFormatting {
+                    ranges: vec![Range::parse("A1:A1").unwrap()],
+                    rules: vec![crate::ConditionalRule {
+                        priority: 1,
+                        stop_if_true: false,
+                        dxf_id: Some(0),
+                        kind: crate::RuleKind::CellIs {
+                            operator: crate::CellIsOperator::GreaterThan,
+                            formulas: vec!["0".into()],
+                        },
+                    }],
+                }],
+                ..SheetContent::default()
+            },
+            styles,
+        );
+        let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
+        fonts
+            .register_family(MONO_FAMILY, MONO_FONT.to_vec())
+            .expect("моноширинный TTF регистрируется");
+
+        let dl = painted_with_fonts(&book, &mut fonts);
+        assert_eq!(
+            texts_and_families(&dl),
+            vec![(HASHES.into(), MONO_FAMILY.into())],
+            "DXF перекрывает семейство и для метрик, и для DisplayList"
+        );
     }
 }

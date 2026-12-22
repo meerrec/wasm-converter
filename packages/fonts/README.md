@@ -1,8 +1,9 @@
 # @meerrec/fonts
 
 Шрифтовые ассеты для просмотрщиков [`@meerrec/core`](../core/README.md):
-подрезанные Carlito (четыре начертания), Noto Naskh Arabic и открытые
-заменители гарнитур Microsoft, каждый со своим текстом лицензии.
+подрезанные Carlito (четыре начертания), Noto Naskh Arabic, полные Liberation,
+Noto Sans/Serif SC и OpenSymbol, а также открытые заменители других гарнитур
+Microsoft/Lucida, каждый со своим текстом лицензии.
 
 Движок несёт только Carlito: документ, назвавший другую гарнитуру, меряется и
 рисуется ими, и ширины расходятся молча. Вьюер отдаёт список недостающих
@@ -34,6 +35,14 @@ npm install @meerrec/fonts
 | Cambria | Caladea | `fonts/caladea-regular.ttf` | расходятся |
 | Verdana | DejaVu Sans | `fonts/dejavusans-regular.ttf` | расходятся |
 | Garamond | EB Garamond | `fonts/ebgaramond-regular.ttf` | расходятся |
+| Liberation Mono | Liberation Mono | `fonts/liberationmono-regular.ttf` | — |
+| Liberation Sans | Liberation Sans | `fonts/liberationsans-regular.ttf` | — |
+| Liberation Serif | Liberation Serif | `fonts/liberationserif-regular.ttf` | — |
+| Lucida Sans | DejaVu Sans | `fonts/dejavusans-regular.ttf` | расходятся |
+| Microsoft YaHei | Noto Sans SC | `fonts/notosanssc-regular.ttf` | расходятся |
+| NSimSun | Noto Serif SC | `fonts/notoserifsc-regular.ttf` | расходятся |
+| SimSun | Noto Serif SC | `fonts/notoserifsc-regular.ttf` | расходятся |
+| OpenSymbol | OpenSymbol | `fonts/opensymbol-regular.ttf` | — |
 | Courier New | Cousine | `fonts/cousine-regular.ttf` | совпадают |
 | Consolas | Cascadia Mono | `fonts/cascadiamono-regular.ttf` | расходятся |
 | Comic Sans MS | Comic Neue | `fonts/comicneue-regular.ttf` | расходятся |
@@ -45,8 +54,11 @@ npm install @meerrec/fonts
 (`register_font_family('Arial', arimoBytes)`), и `w:rFonts` находит его без
 правок движка. У метрически совместимых заменителей advance совпадает до
 единицы: переносы и ширина колонок те же, что в Word, отличается только рисунок
-глифа. У Cambria, Verdana и Garamond совпадения нет — это осознанный выбор:
-похожий шрифт с другими переносами лучше, чем Calibri с чужим рисунком.
+глифа. У Cambria, Verdana, Garamond, Lucida Sans и CJK-заменителей совпадения
+нет — это осознанный выбор: похожий шрифт с другими переносами лучше, чем
+Calibri с чужим рисунком. Lucida Sans и Verdana намеренно используют один
+файл DejaVu Sans, но регистрируются под разными исходными family. SimSun и
+NSimSun так же делят один Noto Serif SC без слияния исходных имён.
 
 Совместимость не декларация, а проверка: `test/fonts.spec.ts` читает `cmap` и
 `hmtx` каждого файла и сверяет advance 40 символов с эталонными таблицами
@@ -58,16 +70,28 @@ npm install @meerrec/fonts
 Carlito — те же байты, что вшиты в `doc-converter-render` (подрезка
 `scripts/subset-fonts.sh`, ADR-0009): экран и PDF меряют одним файлом. Noto
 Naskh Arabic — полный файл: арабский набор кодпоинтов заранее неизвестен, а
-грузится он по требованию и в бандл не попадает. Заменители подрезаны
+грузится он по требованию и в бандл не попадает. Arimo, Tinos, Gelasio,
+Caladea, Selawik, DejaVu Sans и EB Garamond подрезаны
 `scripts/fetch-font-assets.sh` до того же набора символов, что и Carlito.
+Liberation 2.1.5 и OpenSymbol сохранены байт в байт: у Liberation это исключает
+проблему reserved font name при модификации, у OpenSymbol — потерю symbol/PUA
+глифов. Полные Noto Sans SC (10 595 896 Б) и Noto Serif SC (14 854 684 Б)
+инстанцируются в static Regular без `fvar/gvar` и загружаются только для CJK-
+документов. Для подписей меню рядом лежат previews по 2 760 и 3 964 Б
+([ADR-0062](../../docs/adr/0062-on-demand-cjk-and-font-previews.md)); они не
+входят в runtime-манифест и не заменяют полные файлы документа.
 
 Лицензии лежат рядом с файлами: `fonts/OFL.txt` (Carlito),
 `fonts/OFL-NotoNaskhArabic.txt`, `fonts/OFL-Arimo.txt`, `fonts/OFL-Tinos.txt`,
 `fonts/OFL-Gelasio.txt`, `fonts/OFL-Caladea.txt`, `fonts/OFL-Selawik.txt`,
-`fonts/OFL-EBGaramond.txt`, `fonts/LICENSE-DejaVu.txt`, `fonts/OFL-Cousine.txt`,
-`fonts/OFL-CascadiaMono.txt`, `fonts/OFL-ComicNeue.txt`, `fonts/OFL-Anton.txt`,
-`fonts/OFL-ArchivoBlack.txt`. OFL требует распространять текст лицензии вместе
-со шрифтом — он в тарболе.
+`fonts/OFL-EBGaramond.txt`, `fonts/LICENSE-DejaVu.txt`,
+`fonts/LICENSE-Liberation.txt`, `fonts/OFL-NotoSansSC.txt`,
+`fonts/OFL-NotoSerifSC.txt`, `fonts/LICENSE-OpenSymbol.txt`,
+`fonts/NOTICE-OpenSymbol.txt`, `fonts/OFL-Cousine.txt`,
+`fonts/OFL-CascadiaMono.txt`, `fonts/OFL-ComicNeue.txt`, `fonts/OFL-Anton.txt`
+и `fonts/OFL-ArchivoBlack.txt`. OFL требует распространять текст лицензии
+вместе со шрифтом; Apache-2.0 copyright/NOTICE OpenSymbol также сохранены в
+тарболе.
 
 ## Использование
 
@@ -108,5 +132,5 @@ PDF с настоящими гарнитурами документа.
 
 ## Лицензия
 
-Код пакета — Apache-2.0. Шрифты — SIL OFL 1.1 (DejaVu Sans — Bitstream Vera),
-тексты лицензий лежат рядом с файлами.
+Код пакета — Apache-2.0. Шрифты — SIL OFL 1.1 (DejaVu Sans — Bitstream Vera,
+OpenSymbol — Apache-2.0 с NOTICE), тексты лицензий лежат рядом с файлами.

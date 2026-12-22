@@ -397,13 +397,21 @@ describe('draftGateFailure', () => {
     expect(draftGateFailure(reportOf('match', 'match'), 0)).toBeNull();
   });
 
-  // Ровно тот случай, который пропускала прежняя проверка кода 2: эталон есть
-  // у одной пары, и именно он разъехался.
-  it('отказывает при visual-diff, спрятанном за кодом 2 из-за missing-reference', () => {
+  // Визуальные расхождения чернового корпуса гейт не валят: эталоны сняты вне
+  // контролируемой среды, а профиль visual-v1 пиксельно-точен, — на чужом
+  // растеризаторе глифы совпасть не могут. Счётчики остаются в деталях
+  // вердикта, а после принятия baseline (baselineId задан) visual-diff снова
+  // жёсткий — его судит exitCodeFor, а не эта функция.
+  it('допускает visual-diff, спрятанный за кодом 2 из-за missing-reference', () => {
     const report = reportOf('visual-diff', ...Array.from({ length: 83 }, () => 'missing-reference' as const));
     expect(exitCodeFor(report)).toBe(2);
-    const failure = draftGateFailure(report, 2);
-    expect(failure).toContain('visual-diff=1');
+    expect(draftGateFailure(report, 2)).toBeNull();
+  });
+
+  it('допускает прогон, где единственное расхождение — visual-diff', () => {
+    const report = reportOf('match', 'visual-diff', 'visual-diff');
+    expect(exitCodeFor(report)).toBe(1);
+    expect(draftGateFailure(report, 1)).toBeNull();
   });
 
   it('отказывает при page-mismatch в черновом прогоне', () => {
@@ -421,8 +429,8 @@ describe('draftGateFailure', () => {
     expect(draftGateFailure(reportOf('harness-error'), 3)).toContain('exited with code 3');
   });
 
-  it('отказывает при коде 1, даже если счётчики нулевые', () => {
-    expect(draftGateFailure(reportOf('match'), 1)).toContain('exited with code 1');
+  it('отказывает при коде 3, даже если счётчики нулевые', () => {
+    expect(draftGateFailure(reportOf('match'), 3)).toContain('exited with code 3');
   });
 
   it('отказывает, когда счётчика нет: отчёт без числа не судит', () => {

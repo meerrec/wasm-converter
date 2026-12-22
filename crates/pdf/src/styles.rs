@@ -64,6 +64,8 @@ pub fn border_style(style: doc_converter_xlsx::BorderStyle) -> BorderStyle {
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CellStyle {
+    /// Гарнитура из `styles.xml`; пустое имя означает шрифт по умолчанию.
+    pub family: Option<String>,
     /// Кегль в точках (в модели — пункты, масштаб печати применяет painter).
     pub font_size_pt: f32,
     /// Цвет текста.
@@ -100,6 +102,7 @@ pub fn resolve(book: &Workbook, cell: &Cell) -> CellStyle {
     let format = styles.resolve(cell.style);
     let font = styles.font(format.font).cloned().unwrap_or_default();
     CellStyle {
+        family: (!font.name.is_empty()).then_some(font.name),
         font_size_pt: font.size,
         text_color: resolve_color(book.theme(), font.color).unwrap_or(Color::BLACK),
         fill: styles

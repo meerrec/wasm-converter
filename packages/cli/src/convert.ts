@@ -11,7 +11,7 @@ import { toDiagnostic, type ConversionStats, type PdfOptions } from '@meerrec/co
 import { CliError } from './errors.js';
 import { loadExtraFonts } from './fonts.js';
 import { assertSupported, INPUT_EXTENSIONS, inputKind, type InputKind, type OutputFormat } from './formats.js';
-import { loadDocxWasm, loadOdpWasm, loadOdtWasm, loadPdfWasm, loadPptxPdfWasm, loadPptxWasm } from './wasm.js';
+import { loadDocxWasm, loadOdpWasm, loadOdtWasm, loadPdfWasm, loadPptxPdfWasm, loadPptxWasm, loadXlsxWasm } from './wasm.js';
 
 export interface ConvertJob {
   input: string;
@@ -90,20 +90,15 @@ async function toPdf(kind: InputKind, bytes: Uint8Array, pdf: PdfOptions): Promi
   if (kind === 'pptx') return (await loadPptxPdfWasm()).export_pptx_pdf(bytes, options);
   if (kind === 'odp') return (await loadPptxPdfWasm()).export_odp_pdf(bytes, options);
 
-  // Остальные PDF — через wasm-pdf. У ODT/ODS/XLSB `sheetIndex` не
-  // поддерживается: документ/книга экспортируется целиком, лист не выбирается.
-  const wasm = await loadPdfWasm();
   if (kind === 'docx') {
-    // Экспортёр разбирает документ заново и реестра просмотрщика не видит:
-    // без списка он встроил бы один Carlito, и PDF разошёлся бы с кадром.
-    // Правок текста у CLI нет — третий аргумент пуст.
-    //
-    // Семейства берёт сам документ, а не полный манифест: файл читается только
-    // для названной в `w:rFonts` гарнитуры. `docx_font_families` не открывает
-    // документ — тот же пакет разбирается второй раз (экспортёр всё равно
-    // разбирает его заново), зато модуль просмотра CLI не нужен.
+    // Сначала лёгкий parse-only модуль называет семейства, затем загружаются
+    // только совпавшие файлы. Экспортёр разбирает документ заново и реестра
+    // просмотрщика не видит, поэтому получает байты отдельным аргументом.
     const docx = await loadDocxWasm();
-    const fonts = await loadExtraFonts(docx.docx_font_families(bytes) as string[]);
+    const families: string[] = docx.docx_font_families(bytes);
+    const fonts = await loadExtraFonts(families);
+    const wasm = await loadPdfWasm();
+    // Правок текста у CLI нет — третий аргумент пуст.
     return wasm.export_docx_pdf_with(
       bytes,
       options,
@@ -111,13 +106,26 @@ async function toPdf(kind: InputKind, bytes: Uint8Array, pdf: PdfOptions): Promi
       fonts.map((font) => ({ family: font.family, bytes: font.bytes })),
     );
   }
+
+  if (kind === 'xlsx') {
+    const xlsx = await loadXlsxWasm();
+    const families: string[] = xlsx.xlsx_font_families(bytes);
+    const fonts = await loadExtraFonts(families);
+    const wasm = await loadPdfWasm();
+    const extra = fonts.map((font) => ({ family: font.family, bytes: font.bytes }));
+    return pdf.sheetIndex === undefined
+      ? wasm.export_pdf_book_with_fonts(bytes, options, undefined, extra)
+      : wasm.export_pdf_with_fonts(bytes, pdf.sheetIndex, options, undefined, extra);
+  }
+
+  // Остальные PDF — через wasm-pdf. У ODT/ODS/XLSB `sheetIndex` не
+  // поддерживается: документ/книга экспортируются целиком, лист не выбирается.
+  const wasm = await loadPdfWasm();
   if (kind === 'odt') return wasm.export_odt_pdf(bytes, options);
   if (kind === 'ods') return wasm.export_ods_pdf(bytes, options);
   if (kind === 'xlsb') return wasm.export_xlsb_pdf(bytes, options);
-  // XLSX — единственный путь с выбором листа: `sheetIndex` либо вся книга.
-  return pdf.sheetIndex === undefined
-    ? wasm.export_pdf_book(bytes, options)
-    : wasm.export_pdf(bytes, pdf.sheetIndex, options);
+  // XLSX возвращён выше; этот fallback недостижим для поддержанных форматов.
+  return wasm.export_pdf_book(bytes, options);
 }
 
 async function toText(kind: InputKind, bytes: Uint8Array, format: OutputFormat): Promise<Uint8Array> {

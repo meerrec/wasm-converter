@@ -58,7 +58,7 @@ command -v uvx >/dev/null 2>&1 || {
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/src" "$TMP/subset" "$OUT_DIR"
+mkdir -p "$TMP/src" "$TMP/subset" "$TMP/full" "$TMP/preview" "$TMP/liberation" "$OUT_DIR"
 
 # Скачать источник и сверить контрольную сумму: `curl -f` ловит код ответа, но
 # не усечённое тело, а подрезанный файл обязан воспроизводиться байт в байт.
@@ -129,6 +129,45 @@ unzip -oq "$TMP/src/dejavu.zip" "dejavu-sans-ttf-2.37/ttf/DejaVuSans.ttf" \
 mv "$TMP/src/dejavu-sans-ttf-2.37/ttf/DejaVuSans.ttf" "$TMP/src/DejaVuSans.ttf"
 mv "$TMP/src/dejavu-sans-ttf-2.37/LICENSE" "$TMP/src/LICENSE-DejaVu.txt"
 
+# --- Liberation 2.1.5: полные regular, без инстанцирования и подрезки -------
+# Релиз не прикладывает assets через GitHub API: официальный архив лежит по
+# неизменному files/7261482 URL из описания тега 2.1.5. TTF копируются как есть.
+fetch "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz" \
+  "$TMP/src/liberation-fonts-ttf-2.1.5.tar.gz" 7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0
+tar -xzf "$TMP/src/liberation-fonts-ttf-2.1.5.tar.gz" -C "$TMP/liberation" \
+  "liberation-fonts-ttf-2.1.5/LiberationMono-Regular.ttf" \
+  "liberation-fonts-ttf-2.1.5/LiberationSans-Regular.ttf" \
+  "liberation-fonts-ttf-2.1.5/LiberationSerif-Regular.ttf" \
+  "liberation-fonts-ttf-2.1.5/LICENSE"
+cp "$TMP/liberation/liberation-fonts-ttf-2.1.5/LiberationMono-Regular.ttf" \
+  "$TMP/full/liberationmono-regular.ttf"
+cp "$TMP/liberation/liberation-fonts-ttf-2.1.5/LiberationSans-Regular.ttf" \
+  "$TMP/full/liberationsans-regular.ttf"
+cp "$TMP/liberation/liberation-fonts-ttf-2.1.5/LiberationSerif-Regular.ttf" \
+  "$TMP/full/liberationserif-regular.ttf"
+cp "$TMP/liberation/liberation-fonts-ttf-2.1.5/LICENSE" "$TMP/src/LICENSE-Liberation.txt"
+
+# --- Полные CJK: вариативный источник фиксируется в wght=400 ниже ------------
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf" \
+  "$TMP/src/NotoSansSC.ttf" a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/notosanssc/OFL.txt" \
+  "$TMP/src/OFL-NotoSansSC.txt" 1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/notoserifsc/NotoSerifSC%5Bwght%5D.ttf" \
+  "$TMP/src/NotoSerifSC.ttf" 050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/notoserifsc/OFL.txt" \
+  "$TMP/src/OFL-NotoSerifSC.txt" 5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6
+
+# --- OpenSymbol: полный исходный TTF и оба обязательных Apache-файла ---------
+OPENOFFICE_COMMIT=a1ebf20a08bfd218274014af485faa113d1aa4e1
+OPENOFFICE="https://raw.githubusercontent.com/apache/openoffice/$OPENOFFICE_COMMIT/main"
+fetch "$OPENOFFICE/extras/source/truetype/symbol/opens___.ttf" \
+  "$TMP/src/opens___.ttf" 86f6a40ca61adfc5942fb4d2fc360ffba9abd972a7e21c1ee91e494299ff0cbc
+fetch "$OPENOFFICE/LICENSE" \
+  "$TMP/src/LICENSE-OpenSymbol.txt" 1aceda0a7692b28f34e25a847d5fcde556f7c26440521c9b77b9c8e695bf1c0c
+fetch "$OPENOFFICE/NOTICE" \
+  "$TMP/src/NOTICE-OpenSymbol.txt" 885f4669dd04b04aea3894d37fabe2c7cd6dc876744d0ca91d3b239bd1dac307
+cp "$TMP/src/opens___.ttf" "$TMP/full/opensymbol-regular.ttf"
+
 # Cousine — метрический заменитель Courier New (advance 1229/2048 ≈ 0,6 em).
 fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/cousine/Cousine-Regular.ttf" \
   "$TMP/src/Cousine-Regular.ttf" 1da22250675fc4c42fcf3a9736c44bc0570516105331443b663fd5cfbd1412fe
@@ -173,7 +212,7 @@ mv "$TMP/src/ttf/static/CascadiaMono-Regular.ttf" "$TMP/src/CascadiaMono-Regular
 # --no-hinting: подсказки адресованы растровому хинтингу, canvas их игнорирует,
 # а PDF не встраивает; на Carlito они стоили +59% размера.
 # --name-IDs='*': сохраняет имена 0–14, включая copyright и текст лицензии.
-uvx --from "fonttools==$FONTTOOLS_VERSION" python3 - "$TMP/src" "$TMP/subset" "$UNICODES" <<'PY'
+uvx --from "fonttools==$FONTTOOLS_VERSION" python3 - "$TMP/src" "$TMP/subset" "$TMP/full" "$TMP/preview" "$UNICODES" <<'PY'
 import pathlib
 import sys
 
@@ -181,7 +220,13 @@ from fontTools.ttLib import TTFont
 from fontTools.subset import Subsetter, parse_unicodes
 from fontTools.varLib.instancer import instantiateVariableFont
 
-src_dir, out_dir, unicodes = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+src_dir, out_dir, full_dir, preview_dir, unicodes = (
+    pathlib.Path(sys.argv[1]),
+    pathlib.Path(sys.argv[2]),
+    pathlib.Path(sys.argv[3]),
+    pathlib.Path(sys.argv[4]),
+    sys.argv[5],
+)
 expected = set(parse_unicodes(unicodes))
 
 # (источник, имя результата, ось для фиксации или None)
@@ -214,6 +259,53 @@ def advance_sum(path):
     return sum(hmtx[cmap[ord(ch)]][0] for ch in dict.fromkeys(METRIC_TEXT)) / upm
 
 
+# Полный CJK не проходит через Subsetter: фиксируется только ось wght=400.
+# Маленький файл предпросмотра содержит ровно символы ASCII-подписи в ленте.
+CJK_JOBS = [
+    ("NotoSansSC.ttf", "notosanssc-regular.ttf", "notosanssc-preview.ttf", "Noto Sans SC"),
+    ("NotoSerifSC.ttf", "notoserifsc-regular.ttf", "notoserifsc-preview.ttf", "Noto Serif SC"),
+]
+
+for source, name, preview_name, label in CJK_JOBS:
+    font = TTFont(src_dir / source)
+    source_cmap = set(font.getBestCmap())
+    source_glyphs = len(font.getGlyphOrder())
+    font = instantiateVariableFont(font, {"wght": 400}, inplace=True)
+    # Источник имеет default Thin. fontTools 4.66.1 ещё не умеет
+    # updateFontNameIDs, поэтому имена статического Regular фиксируем явно.
+    labels = {
+        1: label,
+        2: "Regular",
+        4: f"{label} Regular",
+        6: f"{label.replace(' ', '')}-Regular",
+        16: label,
+        17: "Regular",
+    }
+    for record in font["name"].names:
+        value = labels.get(record.nameID)
+        if value is not None:
+            record.string = value.encode(record.getEncoding())
+    if "fvar" in font or "gvar" in font:
+        raise RuntimeError(f"{name}: вариативные таблицы остались после wght=400")
+    if set(font.getBestCmap()) != source_cmap or len(font.getGlyphOrder()) != source_glyphs:
+        raise RuntimeError(f"{name}: полный источник потерял глифы или кодпоинты")
+    font.recalcTimestamp = False
+    font["head"].modified = 0
+    font.save(full_dir / name)
+
+    preview = TTFont(full_dir / name)
+    subsetter = Subsetter()
+    subsetter.populate(text=label)
+    subsetter.subset(preview)
+    preview.recalcTimestamp = False
+    preview["head"].modified = 0
+    preview.save(preview_dir / preview_name)
+    print(
+        f"{name}: {source_glyphs} глифов, {len(source_cmap)} кодпоинтов, static; "
+        f"{preview_name}: {(preview_dir / preview_name).stat().st_size} байт"
+    )
+
+
 for source, name, wght in JOBS:
     font = TTFont(src_dir / source)
     if wght is not None and "fvar" in font:
@@ -237,7 +329,7 @@ for source, name, wght in JOBS:
 PY
 
 mkdir -p "$OUT_DIR"
-cp "$TMP/subset/"*.ttf "$OUT_DIR/"
-cp "$TMP/src/OFL-"*.txt "$TMP/src/LICENSE-DejaVu.txt" "$OUT_DIR/"
+cp "$TMP/subset/"*.ttf "$TMP/full/"*.ttf "$TMP/preview/"*.ttf "$OUT_DIR/"
+cp "$TMP/src/OFL-"*.txt "$TMP/src/LICENSE-"*.txt "$TMP/src/NOTICE-"*.txt "$OUT_DIR/"
 echo "готово: $OUT_DIR"
 ls -l "$OUT_DIR"/*.ttf

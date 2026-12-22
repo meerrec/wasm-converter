@@ -51,6 +51,8 @@ const wasm = vi.hoisted(() => ({
   xlsx_images: vi.fn(() => []),
   xlsx_image_bytes: vi.fn(() => new Uint8Array()),
   xlsx_open: vi.fn(() => []),
+  xlsx_missing_fonts: vi.fn(() => []),
+  xlsx_fonts: vi.fn(() => []),
   xlsx_set_cell_text: vi.fn(),
 }));
 

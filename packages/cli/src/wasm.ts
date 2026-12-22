@@ -17,6 +17,7 @@
 import { loadRuntime } from './runtime.js';
 
 type PdfWasm = typeof import('@meerrec/wasm-pdf');
+type XlsxWasm = typeof import('@meerrec/wasm');
 type DocxWasm = typeof import('@meerrec/wasm-docx');
 type PptxWasm = typeof import('@meerrec/wasm-pptx');
 type PptxPdfWasm = typeof import('@meerrec/wasm-pptx-pdf');
@@ -24,6 +25,7 @@ type OdtWasm = typeof import('@meerrec/wasm-odt');
 type OdpWasm = typeof import('@meerrec/wasm-odp');
 
 let pdfModule: Promise<PdfWasm> | undefined;
+let xlsxModule: Promise<XlsxWasm> | undefined;
 let docxModule: Promise<DocxWasm> | undefined;
 let pptxModule: Promise<PptxWasm> | undefined;
 let pptxPdfModule: Promise<PptxPdfWasm> | undefined;
@@ -34,6 +36,12 @@ let odpModule: Promise<OdpWasm> | undefined;
 export function loadPdfWasm(): Promise<PdfWasm> {
   pdfModule ??= initPdf();
   return pdfModule;
+}
+
+/** Основной XLSX-модуль для parse-only списка семейств книги. */
+export function loadXlsxWasm(): Promise<XlsxWasm> {
+  xlsxModule ??= initXlsx();
+  return xlsxModule;
 }
 
 /** Модуль экспорта DOCX в Markdown/HTML/текст. */
@@ -69,6 +77,12 @@ export function loadOdpWasm(): Promise<OdpWasm> {
 async function initPdf(): Promise<PdfWasm> {
   const module = await import('@meerrec/wasm-pdf');
   await module.default({ module_or_path: await wasmBytes('@meerrec/wasm-pdf/pkg/doc_converter_pdf_wasm.js') });
+  return module;
+}
+
+async function initXlsx(): Promise<XlsxWasm> {
+  const module = await import('@meerrec/wasm');
+  await module.default({ module_or_path: await wasmBytes('@meerrec/wasm/pkg/doc_converter_wasm.js') });
   return module;
 }
 

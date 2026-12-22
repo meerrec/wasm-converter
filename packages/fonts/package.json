@@ -1,7 +1,7 @@
 {
   "name": "@meerrec/fonts",
   "version": "2.3.1",
-  "description": "Font assets for @meerrec viewers: Carlito subsets, Noto Naskh Arabic and open metric-compatible substitutes for Microsoft families, with their licenses.",
+  "description": "Font assets for @meerrec viewers: Carlito, Noto Arabic/CJK, Liberation, OpenSymbol and openly licensed substitutes with their licenses.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

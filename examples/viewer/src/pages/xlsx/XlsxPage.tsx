@@ -6,6 +6,7 @@ import {
   LogoExcel,
   LoadingOverlay,
   RibbonButton,
+  RibbonFontSelect,
   RibbonGroup,
   RibbonSelect,
   RibbonTabs,
@@ -19,6 +20,8 @@ import {
   type StatusZoomOption,
 } from '../../components/office/index.js';
 import { useXlsxPage, type XlsxPageApi } from './use_xlsx_page.js';
+import { FONT_OPTIONS } from '../../lib/font_options.js';
+import { loadFontPreview } from '../../lib/font_previews.js';
 
 /**
  * Страница XLSX («ДваИксель»): каркас Office вокруг вьюера книги.
@@ -43,8 +46,7 @@ const TABS: RibbonTab[] = [
   { id: 'help', label: 'Справка' },
 ];
 
-/** Гарнитуры и размеры — те, что предлагает Excel по умолчанию. */
-const FONTS = ['Calibri', 'Arial', 'Times New Roman'];
+/** Размеры шрифта — те, что предлагает Excel по умолчанию. */
 const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '24'];
 
 /** Масштабы зума: те же, что у вьюера, и в том же виде, что в Office. */
@@ -237,12 +239,14 @@ function HomeRibbon({ page }: RibbonProps): ReactElement {
       <RibbonGroup label="Шрифт">
         <div className="ofc-stack">
           <div className="ofc-row">
-            <RibbonSelect
-              options={FONTS}
+            <RibbonFontSelect
+              id="font-family"
+              options={FONT_OPTIONS}
               value={fontFamily}
               ariaLabel="Гарнитура"
-              width={96}
+              width={144}
               disabled={!editing}
+              loadPreview={loadFontPreview}
               onChange={(value) => {
                 setFontFamily(value);
                 run('font-family', { value });
@@ -317,6 +321,24 @@ function HomeRibbon({ page }: RibbonProps): ReactElement {
               }}
             />
           </div>
+        </div>
+      </RibbonGroup>
+      <RibbonGroup label="Шрифты">
+        <div className="ofc-stack">
+          <div className="ofc-row">
+            <RibbonButton
+              icon="font"
+              label={page.fontsBusy ? 'загрузка…' : 'догрузить'}
+              id="load-fonts"
+              disabled={page.loadableFonts.length === 0 || page.fontsBusy}
+              onClick={page.onLoadFonts}
+            />
+          </div>
+          <span className="ofc-edit-cell" id="missing-fonts">
+            {page.missingFonts.length === 0
+              ? 'все шрифты на месте'
+              : `нет: ${page.missingFonts.join(', ')}`}
+          </span>
         </div>
       </RibbonGroup>
       <RibbonGroup label="Выравнивание">

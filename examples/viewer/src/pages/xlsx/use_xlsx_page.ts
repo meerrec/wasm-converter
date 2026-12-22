@@ -9,6 +9,7 @@ import {
 } from 'react';
 import {
   createXlsxViewer,
+  loadFontsForDocument,
   type PdfOptions,
   type SheetInfo,
   type XlsxSelection,
@@ -18,6 +19,7 @@ import { clearViewer, publishViewer } from '../../lib/bridge.js';
 import { cacheStats, fileDocumentKey, getDocument, putDocument } from '../../lib/doc_cache.js';
 import { downloadBlob } from '../../lib/download.js';
 import { fetchFixture, listFixtures } from '../../lib/fixtures.js';
+import { fontUrl, hasFont } from '../../lib/font_assets.js';
 import { useEditor } from '../../lib/use_editor.js';
 import { useViewer } from '../../lib/use_viewer.js';
 import {
@@ -69,6 +71,11 @@ function selectionLabel(selection: XlsxSelection): string {
 /** Текст ошибки: у исключений он есть, у остальных значений — их запись строкой. */
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/** Только семейства, для которых `@meerrec/fonts` действительно имеет файл. */
+function loadable(families: readonly string[]): string[] {
+  return families.filter(hasFont);
 }
 
 /**
@@ -150,6 +157,11 @@ export interface XlsxPageApi {
   exportDisabled: boolean;
   onExportSheet: () => void;
   onExportBook: () => void;
+  /** Runtime-шрифты: auto-load после open, кнопка — ручной retry после ошибки. */
+  missingFonts: string[];
+  loadableFonts: string[];
+  fontsBusy: boolean;
+  onLoadFonts: () => void;
   /** Команда OOXML-редактора; изменившиеся байты возвращаются ленте как есть. */
   runCommand: (command: string, args?: EditorArgs) => Promise<EditorResult>;
   undo: () => Promise<void>;
@@ -182,6 +194,11 @@ export function useXlsxPage(): XlsxPageApi {
   const [fitToWidth, setFitToWidth] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [missingFonts, setMissingFonts] = useState<string[]>([]);
+  const [fontsBusy, setFontsBusy] = useState(false);
+  const fontGenerationRef = useRef(0);
+  const fontAbortRef = useRef<AbortController | null>(null);
+  const fontRunRef = useRef<Promise<void> | null>(null);
 
   const cellRef = useRef<HTMLInputElement | null>(null);
   /** Активная ячейка `(строка, столбец)`, 0-based — цель правки `#edit-cell`. */
@@ -229,6 +246,13 @@ export function useXlsxPage(): XlsxPageApi {
   // никто, кроме набора в модуле URL-ов, на них не ссылается.
   useEffect(() => releaseAllWasmUrls, []);
 
+  useEffect(() => () => {
+    fontGenerationRef.current += 1;
+    fontAbortRef.current?.abort();
+    fontAbortRef.current = null;
+    fontRunRef.current = null;
+  }, []);
+
   // Список фикстур — удобство разработки: без него книгу выбирают и перетаскивают.
   useEffect(() => {
     let alive = true;
@@ -249,6 +273,62 @@ export function useXlsxPage(): XlsxPageApi {
   // Мост сквозных тестов живёт ровно столько, сколько страница: иначе после
   // перехода на другую страницу тест увидел бы мёртвый вьюер.
   useEffect(() => clearViewer, []);
+
+  /** Auto после open, ручной retry делит текущий Promise; stale callbacks молчат. */
+  const startFontLoad = useCallback((active: XlsxViewerHandle, restart: boolean): void => {
+    if (!restart && fontRunRef.current !== null) return;
+    const wanted = loadable(active.missingFonts);
+    if (!restart && wanted.length === 0) return;
+
+    const generation = fontGenerationRef.current + 1;
+    fontGenerationRef.current = generation;
+    fontAbortRef.current?.abort();
+    fontAbortRef.current = null;
+    fontRunRef.current = null;
+    if (wanted.length === 0) {
+      setFontsBusy(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    fontAbortRef.current = controller;
+    setFontsBusy(true);
+    if (!restart) setStatus(`загружаю шрифты: ${wanted.join(', ')}…`);
+    let run: Promise<void>;
+    const isCurrent = (): boolean =>
+      fontGenerationRef.current === generation && fontRunRef.current === run;
+
+    run = loadFontsForDocument(active, fontUrl, { signal: controller.signal })
+      .then((result) => {
+        if (!isCurrent()) return;
+        setMissingFonts([...active.missingFonts]);
+        setSheets([...active.sheets]);
+        const parts = [`загружено: ${result.loaded.length}`];
+        if (result.failed.length > 0) parts.push(`не удалось: ${result.failed.join(', ')}`);
+        if (result.missing.length > 0) parts.push(`всё ещё нет: ${result.missing.join(', ')}`);
+        if (!restart || loadable(result.failed).length > 0) {
+          setStatus(`шрифты — ${parts.join('; ')}`);
+        }
+      })
+      .catch((e: unknown) => {
+        const aborted = controller.signal.aborted || (e instanceof Error && e.name === 'AbortError');
+        if (!isCurrent() || aborted) return;
+        setMissingFonts([...active.missingFonts]);
+        setSheets([...active.sheets]);
+        setStatus(`шрифты не загрузились: ${messageOf(e)}`);
+      })
+      .finally(() => {
+        if (!isCurrent()) return;
+        fontRunRef.current = null;
+        if (fontAbortRef.current === controller) fontAbortRef.current = null;
+        setFontsBusy(false);
+      });
+    fontRunRef.current = run;
+  }, []);
+
+  const onLoadFonts = useCallback((): void => {
+    if (viewer !== null) startFontLoad(viewer, false);
+  }, [viewer, startFontLoad]);
 
   /** Открыть книгу байтами и подписью — общий путь файла, фикстуры и перетаскивания. */
   const show = useCallback(
@@ -278,6 +358,7 @@ export function useXlsxPage(): XlsxPageApi {
       const elapsed = Math.round(performance.now() - started);
       setLabel(name);
       setSheets(list);
+      setMissingFonts([...active.missingFonts]);
       // При обычном открытии — первый нескрытый лист; после команды
       // редактора восстанавливаются прежние лист и выделение.
       const first = list.findIndex((sheet) => !sheet.hidden);
@@ -289,11 +370,13 @@ export function useXlsxPage(): XlsxPageApi {
       active.showSheet(index);
       if (previousSelection) await active.restoreSelection(previousSelection);
       setStatus(`${name}: ${list.length} лист(ов) за ${elapsed} мс`);
+      // Каждый open создаёт новый wasm-реестр: cached bytes надо зарегистрировать заново.
+      startFontLoad(active, true);
       // К этому моменту байты уже в кэше (фикстуру кладёт `fetchFixture`), а файл
       // пользователя — `openFile`: индикатору остаётся их посчитать.
       void refreshCache();
     },
-    [viewer, editor.open, refreshCache],
+    [viewer, editor.open, refreshCache, startFontLoad],
   );
 
   /**
@@ -584,6 +667,10 @@ export function useXlsxPage(): XlsxPageApi {
         ' (все листы)',
       );
     },
+    missingFonts,
+    loadableFonts: loadable(missingFonts),
+    fontsBusy,
+    onLoadFonts,
     runCommand,
     undo,
     redo,

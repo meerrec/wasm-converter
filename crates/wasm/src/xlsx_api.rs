@@ -13,6 +13,7 @@ use doc_converter_core::wire::{
     RenderOptionsWire, SelectionWire, SheetHitWire, SheetInfoWire,
 };
 use doc_converter_render::display_list::DisplayList;
+use doc_converter_render::font::{FontRegistry, DEFAULT_FONT_CACHE};
 use doc_converter_wasm_common::frame;
 use doc_converter_xlsx::paint::{self, PaintOptions};
 use doc_converter_xlsx::Viewport;
@@ -21,8 +22,8 @@ use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 thread_local! {
-    /// Открытая книга: `None`, пока ничего не открыто.
-    static DOC: RefCell<Option<Workbook>> = const { RefCell::new(None) };
+    /// Открытая книга и её изолированный реестр шрифтов: `None`, пока ничего не открыто.
+    static DOC: RefCell<Option<OpenBook>> = const { RefCell::new(None) };
     /// Буфер кадра: переиспользуется, чтобы не аллоцировать на каждый кадр.
     static FRAME: RefCell<DisplayList> = RefCell::new(DisplayList::new());
     /// Байты кадра: сериализация тоже переиспользует буфер — на кадр глубиной
@@ -30,6 +31,15 @@ thread_local! {
     static SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// Флаг отмены тяжёлой операции (ADR-0032): взводит сообщение `cancel`.
     static CANCEL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Открытая книга: неизменяемая модель и реестр шрифтов именно этого открытия.
+///
+/// Реестр не входит в `Workbook`: parse-only API и остальные потребители модели
+/// не зависят от динамически загруженных лиц.
+pub(crate) struct OpenBook {
+    pub(crate) book: Workbook,
+    pub(crate) fonts: FontRegistry,
 }
 
 /// Взвести или снять флаг кооперативной отмены (ADR-0032).
@@ -61,8 +71,19 @@ pub fn xlsx_open(bytes: Vec<u8>) -> Result<JsValue, JsValue> {
 /// Ставит готовую книгу в `DOC` и сериализует ответ открытия — общий хвост
 /// `xlsx_open` и `stream_open_xlsx` (ADR-0031).
 pub(crate) fn install_book(book: doc_converter_xlsx::Workbook) -> Result<JsValue, JsValue> {
-    let sheets: Vec<SheetInfoWire> = book
-        .sheets()
+    // Каждое открытие начинается с чистого реестра: гарнитуры предыдущей книги
+    // не протекают в новую. Явно ожидающие регистрации применяются один раз.
+    let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
+    crate::font_api::apply_pending(&mut fonts);
+    let sheets = sheet_infos(&book);
+    DOC.with(|doc| *doc.borrow_mut() = Some(OpenBook { book, fonts }));
+    invalidate_font_caches();
+    serde_wasm_bindgen::to_value(&sheets).map_err(to_js)
+}
+
+/// Описание листов для открытия и повторной раскладки после смены шрифтов.
+pub(crate) fn sheet_infos(book: &Workbook) -> Vec<SheetInfoWire> {
+    book.sheets()
         .iter()
         .enumerate()
         .map(|(index, sheet)| {
@@ -80,10 +101,7 @@ pub(crate) fn install_book(book: doc_converter_xlsx::Workbook) -> Result<JsValue
                 frozen_height: pane.map_or(0.0, |pane| layout.row_y(pane.rows)),
             }
         })
-        .collect();
-
-    DOC.with(|doc| *doc.borrow_mut() = Some(book));
-    serde_wasm_bindgen::to_value(&sheets).map_err(to_js)
+        .collect()
 }
 
 /// Закрыть книгу и освободить память.
@@ -91,6 +109,22 @@ pub(crate) fn install_book(book: doc_converter_xlsx::Workbook) -> Result<JsValue
 pub fn xlsx_close() {
     CANCEL.with(|cancel| cancel.set(false));
     DOC.with(|doc| *doc.borrow_mut() = None);
+    invalidate_font_caches();
+}
+
+/// Доступ к открытой книге и её реестру для font API.
+pub(crate) fn with_open<T>(read: impl FnOnce(&mut OpenBook) -> T) -> Option<T> {
+    DOC.with(|doc| doc.borrow_mut().as_mut().map(read))
+}
+
+/// Доступ только к реестру открытой книги; `None` означает pending-регистрацию.
+pub(crate) fn with_open_fonts<T>(write: impl FnOnce(&mut FontRegistry) -> T) -> Option<T> {
+    with_open(|open| write(&mut open.fonts))
+}
+
+/// Сбросить кадр и все layout/format-кэши после смены метрических входов.
+pub(crate) fn invalidate_font_caches() {
+    paint::reset_caches();
     FRAME.with(|frame| frame.borrow_mut().clear());
 }
 
@@ -120,7 +154,8 @@ fn image_info(image: &doc_converter_xlsx::WorkbookImage) -> ImageInfoWire {
 pub fn xlsx_images() -> Result<JsValue, JsValue> {
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let images: Vec<ImageInfoWire> = book.images().iter().map(image_info).collect();
         serde_wasm_bindgen::to_value(&images).map_err(to_js)
     })
@@ -137,7 +172,8 @@ pub fn xlsx_images() -> Result<JsValue, JsValue> {
 pub fn xlsx_image_bytes(id: u32) -> Result<js_sys::Uint8Array, JsValue> {
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let image = book
             .image(id)
             .ok_or_else(|| to_js(format!("image {id} does not exist")))?;
@@ -188,15 +224,25 @@ fn build_frame(
     frame: &mut DisplayList,
 ) -> Result<u32, JsValue> {
     DOC.with(|doc| {
-        let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
-        let sheet = book
+        let mut doc = doc.borrow_mut();
+        let open = doc.as_mut().ok_or_else(|| to_js("no workbook is open"))?;
+        let sheet = open
+            .book
             .sheets()
             .get(sheet)
             .ok_or_else(|| to_js(format!("sheet {sheet} does not exist")))?;
 
         let built = CANCEL.with(|cancelled| {
-            paint::build_with_selection(book, sheet, viewport, options, selection, frame, cancelled)
+            paint::build_with_selection_and_fonts(
+                &open.book,
+                sheet,
+                viewport,
+                options,
+                selection,
+                &mut open.fonts,
+                frame,
+                cancelled,
+            )
         });
         // Флаг одноразовый (ADR-0032): попытка сборки его гасит — иначе
         // отменённый кадр отменял бы и следующий.
@@ -271,7 +317,8 @@ pub fn xlsx_hit_test(sheet: usize, viewport: JsValue, x: f32, y: f32) -> Result<
     let viewport = viewport_of(viewport)?;
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let sheet = book
             .sheets()
             .get(sheet)
@@ -297,7 +344,8 @@ pub fn xlsx_sheet_hit_test(
     let options: RenderOptionsWire = serde_wasm_bindgen::from_value(options).map_err(to_js)?;
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let sheet = book
             .sheets()
             .get(sheet)
@@ -355,7 +403,8 @@ pub fn xlsx_normalize_selection(sheet: usize, selection: JsValue) -> Result<JsVa
     let selection: SelectionWire = serde_wasm_bindgen::from_value(selection).map_err(to_js)?;
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let sheet = book
             .sheets()
             .get(sheet)
@@ -420,7 +469,8 @@ pub fn xlsx_navigate_selection(
     };
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let sheet = book
             .sheets()
             .get(sheet)
@@ -448,7 +498,8 @@ pub fn xlsx_page_selection(
     let options: RenderOptionsWire = serde_wasm_bindgen::from_value(options).map_err(to_js)?;
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let sheet = book
             .sheets()
             .get(sheet)
@@ -474,7 +525,8 @@ pub fn xlsx_current_region(sheet: usize, active: JsValue) -> Result<JsValue, JsV
     let active: CellAddressWire = serde_wasm_bindgen::from_value(active).map_err(to_js)?;
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let sheet = book
             .sheets()
             .get(sheet)
@@ -494,7 +546,8 @@ pub fn xlsx_cell_rect(sheet: usize, active: JsValue) -> Result<JsValue, JsValue>
     let active: CellAddressWire = serde_wasm_bindgen::from_value(active).map_err(to_js)?;
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let sheet = book
             .sheets()
             .get(sheet)
@@ -539,7 +592,8 @@ pub fn xlsx_hyperlink_at(
     let viewport = viewport_of(viewport)?;
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let sheet = book
             .sheets()
             .get(sheet)
@@ -566,7 +620,8 @@ pub fn xlsx_hyperlink_at(
 pub fn xlsx_set_cell_text(sheet: usize, row: u32, col: u32, text: String) -> Result<(), JsValue> {
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         book.sheets()
             .get(sheet)
             .ok_or_else(|| to_js(format!("sheet {sheet} does not exist")))?;
@@ -587,7 +642,8 @@ pub fn xlsx_set_cell_text(sheet: usize, row: u32, col: u32, text: String) -> Res
 pub fn xlsx_edits() -> Result<JsValue, JsValue> {
     DOC.with(|doc| {
         let doc = doc.borrow();
-        let book = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let open = doc.as_ref().ok_or_else(|| to_js("no workbook is open"))?;
+        let book = &open.book;
         let edits: Vec<CellEditWire> = book
             .cell_edits()
             .into_iter()

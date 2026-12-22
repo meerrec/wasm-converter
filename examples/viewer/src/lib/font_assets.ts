@@ -20,7 +20,13 @@ import cousineUrl from '@meerrec/fonts/fonts/cousine-regular.ttf?url';
 import dejavuUrl from '@meerrec/fonts/fonts/dejavusans-regular.ttf?url';
 import ebgaramondUrl from '@meerrec/fonts/fonts/ebgaramond-regular.ttf?url';
 import gelasioUrl from '@meerrec/fonts/fonts/gelasio-regular.ttf?url';
+import liberationMonoUrl from '@meerrec/fonts/fonts/liberationmono-regular.ttf?url';
+import liberationSansUrl from '@meerrec/fonts/fonts/liberationsans-regular.ttf?url';
+import liberationSerifUrl from '@meerrec/fonts/fonts/liberationserif-regular.ttf?url';
+import notoSansUrl from '@meerrec/fonts/fonts/notosanssc-regular.ttf?url';
+import notoSerifUrl from '@meerrec/fonts/fonts/notoserifsc-regular.ttf?url';
 import notoUrl from '@meerrec/fonts/fonts/NotoNaskhArabic-Regular.ttf?url';
+import openSymbolUrl from '@meerrec/fonts/fonts/opensymbol-regular.ttf?url';
 import selawikUrl from '@meerrec/fonts/fonts/selawik-regular.ttf?url';
 import tinosUrl from '@meerrec/fonts/fonts/tinos-regular.ttf?url';
 import { extraFontAsset } from '@meerrec/fonts';
@@ -38,6 +44,12 @@ const FILE_URLS: Readonly<Record<string, string>> = {
   'dejavusans-regular.ttf': dejavuUrl,
   'ebgaramond-regular.ttf': ebgaramondUrl,
   'gelasio-regular.ttf': gelasioUrl,
+  'liberationmono-regular.ttf': liberationMonoUrl,
+  'liberationsans-regular.ttf': liberationSansUrl,
+  'liberationserif-regular.ttf': liberationSerifUrl,
+  'notosanssc-regular.ttf': notoSansUrl,
+  'notoserifsc-regular.ttf': notoSerifUrl,
+  'opensymbol-regular.ttf': openSymbolUrl,
   'selawik-regular.ttf': selawikUrl,
   'tinos-regular.ttf': tinosUrl,
 };

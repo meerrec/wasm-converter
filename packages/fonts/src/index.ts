@@ -29,8 +29,12 @@ export interface FontAsset {
   readonly face: FontFace;
   /** Имя файла в каталоге `fonts/` пакета. */
   readonly file: string;
-  /** Текст лицензии рядом с файлом: OFL требует распространять его вместе со шрифтом. */
+  /** Текст лицензии рядом с файлом: лицензия распространяется вместе со шрифтом. */
   readonly license: string;
+  /** NOTICE Apache-лицензии, если источник требует его отдельно от LICENSE. */
+  readonly notice?: string;
+  /** Маленький файл только для подписи семейства в UI; для документа не подходит. */
+  readonly preview?: string;
   /**
    * Настоящее имя гарнитуры в файле. Совпадает с `family` у Carlito и Noto;
    * у заменителя отличается — по нему PDF-экспортёр называет `/BaseFont`.
@@ -52,10 +56,11 @@ export interface FontAsset {
  * Carlito — те же байты, что `crates/render/src/fonts/*.ttf` (подрезка
  * `scripts/subset-fonts.sh`, ADR-0009): Rust пока компилирует свою копию, и
  * расхождение поймает тест пакета. Noto Naskh Arabic — полный файл, а не
- * сабсет: арабский набор кодпоинтов заранее неизвестен, а грузится он по
- * требованию и в бандл не попадает. Остальные — заменители из
- * `scripts/fetch-font-assets.sh`, подрезанные до того же набора символов, что
- * и Carlito.
+ * сабсет: набор кодпоинтов заранее неизвестен, а грузится он по требованию и
+ * в бандл не попадает. Полными остаются также Liberation, OpenSymbol и
+ * статические CJK Noto Sans/Serif SC; маленькие `*-preview.ttf` последних
+ * содержат только символы подписей в UI. Латинские заменители Microsoft из
+ * `scripts/fetch-font-assets.sh` подрезаны до набора символов Carlito.
  */
 export const FONTS: readonly FontAsset[] = [
   {
@@ -153,6 +158,74 @@ export const FONTS: readonly FontAsset[] = [
     license: 'OFL-EBGaramond.txt',
     substitute: 'EB Garamond',
     metricCompatible: false,
+  },
+  {
+    family: 'Liberation Mono',
+    face: 'regular',
+    file: 'liberationmono-regular.ttf',
+    license: 'LICENSE-Liberation.txt',
+    substitute: 'Liberation Mono',
+    metricCompatible: true,
+  },
+  {
+    family: 'Liberation Sans',
+    face: 'regular',
+    file: 'liberationsans-regular.ttf',
+    license: 'LICENSE-Liberation.txt',
+    substitute: 'Liberation Sans',
+    metricCompatible: true,
+  },
+  {
+    family: 'Liberation Serif',
+    face: 'regular',
+    file: 'liberationserif-regular.ttf',
+    license: 'LICENSE-Liberation.txt',
+    substitute: 'Liberation Serif',
+    metricCompatible: true,
+  },
+  {
+    family: 'Lucida Sans',
+    face: 'regular',
+    file: 'dejavusans-regular.ttf',
+    license: 'LICENSE-DejaVu.txt',
+    substitute: 'DejaVu Sans',
+    metricCompatible: false,
+  },
+  {
+    family: 'Microsoft YaHei',
+    face: 'regular',
+    file: 'notosanssc-regular.ttf',
+    preview: 'notosanssc-preview.ttf',
+    license: 'OFL-NotoSansSC.txt',
+    substitute: 'Noto Sans SC',
+    metricCompatible: false,
+  },
+  {
+    family: 'NSimSun',
+    face: 'regular',
+    file: 'notoserifsc-regular.ttf',
+    preview: 'notoserifsc-preview.ttf',
+    license: 'OFL-NotoSerifSC.txt',
+    substitute: 'Noto Serif SC',
+    metricCompatible: false,
+  },
+  {
+    family: 'SimSun',
+    face: 'regular',
+    file: 'notoserifsc-regular.ttf',
+    preview: 'notoserifsc-preview.ttf',
+    license: 'OFL-NotoSerifSC.txt',
+    substitute: 'Noto Serif SC',
+    metricCompatible: false,
+  },
+  {
+    family: 'OpenSymbol',
+    face: 'regular',
+    file: 'opensymbol-regular.ttf',
+    license: 'LICENSE-OpenSymbol.txt',
+    notice: 'NOTICE-OpenSymbol.txt',
+    substitute: 'OpenSymbol',
+    metricCompatible: true,
   },
   {
     family: 'Courier New',

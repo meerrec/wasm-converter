@@ -118,22 +118,30 @@ export function exitCodeFor(report: RunReport): 0 | 1 | 2 | 3 {
  *
  * `missing-reference` здесь нет намеренно: черновой корпус доснимается по
  * фикстуре, и отсутствие эталона — ожидаемое состояние, а не регрессия.
+ *
+ * `visual-diff` здесь нет тоже намеренно. Черновые эталоны сняты вне
+ * контролируемой среды (baseline-policy §3/§6 требует версионированные шрифты,
+ * отключённый UI Office и повторяемость — у ручных захватов этого нет), а
+ * профиль `visual-v1` пиксельно-точен: на другом растеризаторе глифы всегда
+ * расходятся, и матч невозможен в принципе. Пока baseline не принят
+ * (`baselineId` задан после пересъёмки), расхождения — данные для подготовки
+ * baseline, а не повод валить прогон; в отчёте они считаются полностью.
  */
 const DRAFT_GATE_COUNTERS: readonly ResultType[] = [
   'capture-error',
   'harness-error',
-  'visual-diff',
   'page-mismatch',
 ];
 
 /**
  * Вердикт чернового прогона: `null` — CI может быть зелёным, иначе причина отказа.
  *
- * `exitCodeFor` кода 2 не хватает: он считает `missing-reference` раньше
- * визуальных расхождений, поэтому прогон «83 пары без эталона + 1 visual-diff»
- * отдаёт 2, и проверка одного лишь кода выхода пропустила бы регрессию рендера.
- * Здесь судьба решается по счётчикам, а не по их приоритету. Принятый baseline
- * (`baselineId` задан) судится кодом выхода целиком, без этой функции.
+ * Судятся только счётчики сломанного контура и геометрии: `visual-diff` и
+ * `missing-reference` в черновом режиме не валят прогон (см.
+ * `DRAFT_GATE_COUNTERS`). Код 3 (`harness-error`) отклоняется в любом случае:
+ * он означает сломанный контур независимо от того, что видно в счётчиках.
+ * Принятый baseline (`baselineId` задан) судится кодом выхода целиком
+ * (`exitCodeFor`), без этой функции, — и там `visual-diff` снова жёсткий.
  *
  * @param report — report.json прогона
  * @param exitCode — код выхода того же прогона (`exitCodeFor`)
@@ -145,14 +153,16 @@ export function draftGateFailure(report: RunReport, exitCode: number): string | 
     const value = summary[name];
     return `${name}=${typeof value === 'number' ? value : `?(${String(value)})`}`;
   }).join(' ');
+  const visual = summary['visual-diff'];
   const missing = summary['missing-reference'];
-  const detail = `${counters} missing-reference=${String(missing)} exitCode=${exitCode}`;
+  const detail =
+    `${counters} visual-diff=${typeof visual === 'number' ? visual : `?(${String(visual)})`} ` +
+    `missing-reference=${String(missing)} exitCode=${exitCode}`;
 
-  if (exitCode !== 0 && exitCode !== 2) {
-    // Принятого baseline здесь быть не может: код 1 при черновом корпусе значит,
-    // что запись `baselineId` разошлась с тем, что видит прогон. Код 3 —
-    // сломанный контур. Оба не сертифицируют движок, какой бы ни была выборка.
-    return `draft run exited with code ${exitCode}, expected 0 or 2: ${detail}`;
+  if (exitCode === 3) {
+    // Сломанный контур не сертифицирует движок, какой бы ни была выборка,
+    // даже если счётчики по какой-то причине этого не показывают.
+    return `draft run exited with code 3 (broken harness): ${detail}`;
   }
   const failed: string[] = [];
   for (const name of DRAFT_GATE_COUNTERS) {
@@ -165,8 +175,12 @@ export function draftGateFailure(report: RunReport, exitCode: number): string | 
       failed.push(`${name}=${value}`);
     }
   }
+  for (const name of ['visual-diff', 'missing-reference'] as const) {
+    // Не гейт, но обязательное поле отчёта: без числа отчёт недопустим к суду.
+    if (typeof summary[name] !== 'number') failed.push(`${name} is not a number`);
+  }
   if (failed.length > 0) {
-    return `draft run failed beyond missing-reference: ${failed.join(', ')}; ${detail}`;
+    return `draft run failed: ${failed.join(', ')}; ${detail}`;
   }
   return null;
 }

@@ -88,9 +88,11 @@ export default [
     // снимок правок для lazy pdf-wasm) — +2,6 КБ gzip.
     // 490 → 500 КБ: полное выделение XLSX (ADR-0055) — навигация, hit-test
     // заголовков и подсветка диапазонов добавили 5,7 КБ gzip.
+    // 500 → 510 КБ: per-open FontRegistry, discovery/registration и relayout
+    // XLSX (ADR-0063) добавили 4,7 КБ gzip к замеру предыдущей итерации.
     name: 'wasm (viewer)',
     path: 'packages/wasm/pkg/*.wasm',
-    limit: '500 KB',
+    limit: '510 KB',
     gzip: true,
     modifyEsbuildConfig: (config) => ({ ...config, loader: { '.wasm': 'copy' } }),
   },

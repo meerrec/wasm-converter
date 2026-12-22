@@ -114,6 +114,9 @@ importers:
       '@meerrec/fonts':
         specifier: workspace:*
         version: link:../fonts
+      '@meerrec/wasm':
+        specifier: workspace:*
+        version: link:../wasm
       '@meerrec/wasm-docx':
         specifier: workspace:*
         version: link:../wasm-docx

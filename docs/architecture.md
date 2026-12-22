@@ -59,11 +59,18 @@
 Особенности:
 
 - кэш метрик шрифтов `FontRegistry`;
-- регистрация шрифтов в рантайме: реестр `FontRegistry` per-document, вызывающий
-  передаёт байты TTF/OTF через `register_font_family`, а `missing_fonts`
-  возвращает family, которых документу не хватает (ADR-0060); файлы берутся из
-  пакета `@meerrec/fonts` — Carlito, Noto Naskh Arabic и открытые заменители
-  гарнитур Microsoft (ADR-0061);
+- регистрация шрифтов в рантайме: реестр `FontRegistry` per-document у DOCX и
+  per-open книги XLSX, вызывающий передаёт байты TTF/OTF через
+  `register_font_family`, а `missing_fonts` возвращает недостающие family
+  (ADR-0060/0063). После open/reopen демо запускает загрузку автоматически;
+  generation + AbortController отсекают устаревшие состояния, а глобальный
+  cache по URL делит in-flight/готовые байты между вьюерами и очищается через
+  `clearFontByteCache()`. Файлы берутся из пакета `@meerrec/fonts` — Carlito,
+  Noto Arabic/CJK, Liberation, OpenSymbol и открытые заменители гарнитур
+  Microsoft (ADR-0061). Полные CJK грузятся только для документов с
+  соответствующими семействами, меню использует отдельные previews и custom
+  listbox (ADR-0062). XLSX paint/PDF получают resolved family для измерения,
+  переносов и встраивания; CLI читает только названные файлы (ADR-0063);
 - обработка переполнения ячеек `#####`;
 - постраничный SSIM-анализ.
 

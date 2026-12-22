@@ -873,6 +873,63 @@ fn noto_fixture_embeds_the_registered_arabic_family() {
 }
 
 #[test]
+fn cjk_runtime_substitutes_embed_noto_subsets_and_preserve_text() {
+    const YAHEI_TEXT: &str = "微软雅黑：简体中文运行时替换。";
+    const NSIMSUN_TEXT: &str = "新宋体：另一个中文段落用于字体子集。";
+
+    let doc = document("cjk/runtime_substitutes.docx");
+    let font_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/fonts/fonts");
+    // Полные CJK-программы остаются вне тестового бинарника: читаем их только
+    // на время экспорта, как браузерный runtime, а не через include_bytes.
+    let read_font = |name: &str| {
+        let path = font_dir.join(name);
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let sans = read_font("notosanssc-regular.ttf");
+    let serif = read_font("notoserifsc-regular.ttf");
+    let smallest_full = sans.len().min(serif.len());
+
+    let bytes = export_with(
+        &doc,
+        &[
+            ("Microsoft YaHei".to_owned(), sans),
+            ("NSimSun".to_owned(), serif),
+        ],
+    );
+    let pdf = Pdf::load_mem(&bytes).expect("PDF с CJK-заменителями разбирается lopdf");
+    let names = base_fonts(&pdf);
+    for expected in ["+NotoSansSC-Regular", "+NotoSerifSC-Regular"] {
+        assert!(
+            names.iter().any(|name| name.ends_with(expected)),
+            "встроена программа {expected}: {names:?}"
+        );
+    }
+
+    // Текст восстанавливаем через те же ToUnicode-карты, что остальные PDF-
+    // проверки: наличие BaseFont само по себе не доказывает верные глифы.
+    let text = page_text(&bytes, 0);
+    for expected in [YAHEI_TEXT, NSIMSUN_TEXT] {
+        assert!(
+            text.contains(expected),
+            "исходный текст {expected:?} сохранился в PDF: {text:?}"
+        );
+    }
+
+    let programs = embedded_programs(&pdf);
+    assert!(
+        programs.len() >= 2,
+        "обе CJK-гарнитуры имеют встроенные программы"
+    );
+    for program in programs {
+        assert!(
+            program.len() < smallest_full,
+            "сабсет {} байт меньше каждой полной CJK-программы ({smallest_full} байт)",
+            program.len()
+        );
+    }
+}
+
+#[test]
 fn invalid_extra_font_is_an_error() {
     let doc = document("fonts/system_font_fallback.docx");
     let error = PdfExporter::new(PdfOptions::default())

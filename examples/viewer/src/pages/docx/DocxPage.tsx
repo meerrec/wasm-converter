@@ -7,6 +7,7 @@ import {
   LoadingOverlay,
   LogoWord,
   RibbonButton,
+  RibbonFontSelect,
   RibbonGroup,
   RibbonSelect,
   RibbonTabs,
@@ -21,6 +22,8 @@ import {
   type RibbonTab,
   type StatusZoomOption,
 } from '../../components/office/index.js';
+import { FONT_OPTIONS } from '../../lib/font_options.js';
+import { loadFontPreview } from '../../lib/font_previews.js';
 import { useDocxPage, type ExportKind } from './use_docx_page.js';
 
 /**
@@ -49,19 +52,6 @@ const TABS: RibbonTab[] = [
   { id: 'help', label: 'Справка' },
 ];
 
-/** Гарнитуры Word: основные и те, для которых в `@meerrec/fonts` есть заменитель. */
-const FONTS = [
-  'Calibri',
-  'Cambria',
-  'Times New Roman',
-  'Arial',
-  'Georgia',
-  'Consolas',
-  'Courier New',
-  'Comic Sans MS',
-  'Impact',
-  'Arial Black',
-];
 const SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '24'];
 
 /** Масштабы зума: те же, что у вьюера, и в том же виде, что в Office. */
@@ -268,7 +258,19 @@ function HomeRibbon(props: HomeRibbonProps): ReactElement {
       <RibbonGroup label="Шрифт">
         <div className="ofc-stack">
           <div className="ofc-row">
-            <RibbonSelect options={FONTS} value={fontFamily} ariaLabel="Гарнитура" width={96} disabled={!props.opened} onChange={(value) => { setFontFamily(value); run('font-family', { value }); }} />
+            <RibbonFontSelect
+              id="font-family"
+              options={FONT_OPTIONS}
+              value={fontFamily}
+              ariaLabel="Гарнитура"
+              width={144}
+              disabled={!props.opened}
+              loadPreview={loadFontPreview}
+              onChange={(value) => {
+                setFontFamily(value);
+                run('font-family', { value });
+              }}
+            />
             <RibbonSelect options={SIZES} value={fontSize} ariaLabel="Размер шрифта" width={44} disabled={!props.opened} onChange={(value) => { setFontSize(value); run('font-size', { value: Number(value) }); }} />
             <RibbonButton icon="text-color" label="Цвет текста" disabled={!props.opened} onClick={() => { const value = window.prompt('Цвет текста RRGGBB', '000000'); if (value) run('text-color', { value }); }} />
             <RibbonButton icon="highlight" label="Выделение цветом" disabled={!props.opened} onClick={() => { const value = window.prompt('Цвет выделения', 'yellow'); if (value) run('highlight', { value }); }} />
@@ -339,11 +341,11 @@ function HomeRibbon(props: HomeRibbonProps): ReactElement {
           </label>
         </div>
       </RibbonGroup>
-      {/* Шрифты: документ назвал гарнитуру, которой нет в движке. Кнопка
-          догружает те семейства, для которых в `@meerrec/fonts` есть файл
-          (ADR-0061), и перераскладывает документ — до этого текст меряется
-          Carlito. Семейства без файла (Aptos, SimSun) остаются в списке:
-          молчать о них значило бы выдавать неверную вёрстку за верную. */}
+      {/* Поддерживаемые семейства загружаются автоматически после каждого
+          открытия: документ сразу перераскладывается настоящими гарнитурами.
+          Кнопка остаётся ручным retry после сетевой ошибки. Семейства без файла
+          (Aptos) остаются в списке: молчать о них значило бы выдавать неверную
+          вёрстку за верную. SimSun закрывается через Noto Serif SC (ADR-0062). */}
       <RibbonGroup label="Шрифты">
         <div className="ofc-stack">
           <div className="ofc-row">

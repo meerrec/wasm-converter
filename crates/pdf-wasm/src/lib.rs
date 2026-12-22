@@ -96,7 +96,13 @@ fn parse_options(options: JsValue) -> Result<PdfOptions, JsValue> {
 /// Если байты не OOXML-пакет, листа с таким индексом нет или PDF не собрался.
 #[wasm_bindgen]
 pub fn export_pdf(bytes: &[u8], sheet: usize, options: JsValue) -> Result<Vec<u8>, JsValue> {
-    export_pdf_with(bytes, sheet, options, JsValue::UNDEFINED)
+    export_pdf_with(
+        bytes,
+        sheet,
+        options,
+        JsValue::UNDEFINED,
+        JsValue::UNDEFINED,
+    )
 }
 
 /// [`export_pdf`] с правками интерфейса: `edits` — снимок `xlsx_edits` из
@@ -111,7 +117,26 @@ pub fn export_pdf_edits(
     options: JsValue,
     edits: JsValue,
 ) -> Result<Vec<u8>, JsValue> {
-    export_pdf_with(bytes, sheet, options, edits)
+    export_pdf_with(bytes, sheet, options, edits, JsValue::UNDEFINED)
+}
+
+/// [`export_pdf_edits`] с дополнительными гарнитурами: `fonts` — массив
+/// `{ family, bytes }`, где `bytes` — `Uint8Array`.
+///
+/// `null`/`undefined` и пустой массив сохраняют прежний путь экспорта.
+///
+/// # Errors
+/// Те же, что у [`export_pdf_edits`], плюс нечитаемый список шрифтов и байты,
+/// не являющиеся TTF/OTF.
+#[wasm_bindgen]
+pub fn export_pdf_with_fonts(
+    bytes: &[u8],
+    sheet: usize,
+    options: JsValue,
+    edits: JsValue,
+    fonts: JsValue,
+) -> Result<Vec<u8>, JsValue> {
+    export_pdf_with(bytes, sheet, options, edits, fonts)
 }
 
 /// Общий хвост экспорта листа: правки прикладываются к разобранной книге до
@@ -121,13 +146,17 @@ fn export_pdf_with(
     sheet: usize,
     options: JsValue,
     edits: JsValue,
+    fonts: JsValue,
 ) -> Result<Vec<u8>, JsValue> {
     let options = parse_options(options)?;
     let sheet = options.sheet_index.unwrap_or(sheet);
     let book = doc_converter_xlsx::open(bytes.to_vec()).map_err(to_js)?;
     apply_edits(&book, edits)?;
+    let fonts = parse_fonts(fonts)?;
     let mut exporter = PdfExporter::new(options);
-    exporter.export_xlsx_sheet(&book, sheet).map_err(to_js)
+    exporter
+        .export_xlsx_sheet_with_fonts(&book, sheet, &fonts)
+        .map_err(to_js)
 }
 
 /// Экспортировать книгу целиком в один PDF: листы идут подряд, закладка —
@@ -141,7 +170,7 @@ fn export_pdf_with(
 /// Если байты не OOXML-пакет, в книге нет листов или PDF не собрался.
 #[wasm_bindgen]
 pub fn export_pdf_book(bytes: &[u8], options: JsValue) -> Result<Vec<u8>, JsValue> {
-    export_pdf_book_with(bytes, options, JsValue::UNDEFINED)
+    export_pdf_book_with(bytes, options, JsValue::UNDEFINED, JsValue::UNDEFINED)
 }
 
 /// [`export_pdf_book`] с правками интерфейса: `edits` — снимок `xlsx_edits`.
@@ -154,7 +183,25 @@ pub fn export_pdf_book_edits(
     options: JsValue,
     edits: JsValue,
 ) -> Result<Vec<u8>, JsValue> {
-    export_pdf_book_with(bytes, options, edits)
+    export_pdf_book_with(bytes, options, edits, JsValue::UNDEFINED)
+}
+
+/// [`export_pdf_book_edits`] с дополнительными гарнитурами: `fonts` — массив
+/// `{ family, bytes }`, где `bytes` — `Uint8Array`.
+///
+/// `null`/`undefined` и пустой массив сохраняют прежний путь экспорта.
+///
+/// # Errors
+/// Те же, что у [`export_pdf_book_edits`], плюс нечитаемый список шрифтов и
+/// байты, не являющиеся TTF/OTF.
+#[wasm_bindgen]
+pub fn export_pdf_book_with_fonts(
+    bytes: &[u8],
+    options: JsValue,
+    edits: JsValue,
+    fonts: JsValue,
+) -> Result<Vec<u8>, JsValue> {
+    export_pdf_book_with(bytes, options, edits, fonts)
 }
 
 /// Общий хвост экспорта книги: правки прикладываются до экспортёра.
@@ -162,12 +209,16 @@ fn export_pdf_book_with(
     bytes: &[u8],
     options: JsValue,
     edits: JsValue,
+    fonts: JsValue,
 ) -> Result<Vec<u8>, JsValue> {
     let options = parse_options(options)?;
     let book = doc_converter_xlsx::open(bytes.to_vec()).map_err(to_js)?;
     apply_edits(&book, edits)?;
+    let fonts = parse_fonts(fonts)?;
     let mut exporter = PdfExporter::new(options);
-    exporter.export_xlsx_book(&book).map_err(to_js)
+    exporter
+        .export_xlsx_book_with_fonts(&book, &fonts)
+        .map_err(to_js)
 }
 
 /// Экспортировать книгу XLSB в PDF: листы идут подряд, закладка — на первый
@@ -294,7 +345,7 @@ pub fn export_docx_pdf_with(
     let options = parse_options(options)?;
     let document = doc_converter_docx::open(bytes.to_vec()).map_err(to_js)?;
     apply_docx_edits(&document, edits)?;
-    let fonts = parse_docx_fonts(fonts)?;
+    let fonts = parse_fonts(fonts)?;
     let mut exporter = PdfExporter::new(options);
     exporter
         .export_docx_with_fonts(&document, &fonts)
@@ -306,7 +357,7 @@ pub fn export_docx_pdf_with(
 /// Разбор ручной, а не через `serde`: `Vec<u8>` в serde идёт поэлементной
 /// последовательностью, и шрифт в 180 КБ стоил бы столько же переходов
 /// JS → Rust. `Uint8Array::to_vec` копирует буфер одним вызовом.
-fn parse_docx_fonts(fonts: JsValue) -> Result<Vec<(String, Vec<u8>)>, JsValue> {
+fn parse_fonts(fonts: JsValue) -> Result<Vec<(String, Vec<u8>)>, JsValue> {
     if fonts.is_undefined() || fonts.is_null() {
         return Ok(Vec::new());
     }

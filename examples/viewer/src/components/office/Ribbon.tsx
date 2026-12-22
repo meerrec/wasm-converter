@@ -119,7 +119,7 @@ export function RibbonButton(props: {
  * необязательный, поэтому остальные списки ленты о нём не знают.
  */
 export function RibbonSelect(props: {
-  options: string[];
+  options: (string | { label: string; value: string })[];
   value: string;
   ariaLabel: string;
   disabled?: boolean;
@@ -144,11 +144,15 @@ export function RibbonSelect(props: {
           props.onChange?.(event.target.value);
         }}
       >
-        {props.options.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
+        {props.options.map((option) => {
+          const value = typeof option === 'string' ? option : option.value;
+          const label = typeof option === 'string' ? option : option.label;
+          return (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          );
+        })}
       </select>
       <Icon name="chevron-down" size={12} />
     </span>

@@ -21,7 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use doc_converter_render::display_list::Color;
-use doc_converter_render::font::{FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_ID};
+use doc_converter_render::font::{
+    FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_ID,
+};
 use doc_converter_render::text_measure::measure_text;
 use doc_converter_xlsx::layout::{SheetLayout, PX_PER_POINT};
 use doc_converter_xlsx::paint::{anchor_rect, display_text_edited};
@@ -70,23 +72,26 @@ const STAMP_FONT_SIZE_PT: f32 = 10.0;
 /// который идёт до начала сессии, — имя должно быть известно обеим сторонам.
 const WATERMARK_GS: &str = "WatermarkAlpha";
 
-/// Открыть лист книги и собрать PDF всеми его страницами.
+/// Открыть лист книги и собрать PDF всеми его страницами с дополнительными
+/// гарнитурами, зарегистрированными до замеров.
 ///
 /// # Errors
 /// [`PdfError::NoSuchSheet`], если индекса нет в книге; [`PdfError::Font`],
 /// если байты шрифта не разобрались; [`PdfError::Io`], если приёмник
 /// вернул ошибку записи.
-pub fn export(
+pub fn export_with_fonts(
     book: &Workbook,
     sheet_index: usize,
     options: &PdfOptions,
+    extra_fonts: &[(String, Vec<u8>)],
 ) -> Result<Vec<u8>, PdfError> {
     let mut pdf = Vec::new();
-    export_to(book, sheet_index, options, &mut pdf)?;
+    export_to_with_fonts(book, sheet_index, options, extra_fonts, &mut pdf)?;
     Ok(pdf)
 }
 
-/// Собрать PDF и писать его в приёмник страница за страницей.
+/// Собрать PDF и писать его в приёмник страница за страницей с дополнительными
+/// гарнитурами.
 ///
 /// Частный случай [`export_book_to`] с одним листом: запись страниц общая,
 /// поэтому одиночный экспорт и книга не расходятся ни пагинацией, ни
@@ -99,13 +104,14 @@ pub fn export(
 /// [`PdfError::NoSuchSheet`], если индекса нет в книге; [`PdfError::Font`],
 /// если байты шрифта не разобрались; [`PdfError::Io`], если приёмник
 /// вернул ошибку записи.
-pub fn export_to<W: Write>(
+pub fn export_to_with_fonts<W: Write>(
     book: &Workbook,
     sheet_index: usize,
     options: &PdfOptions,
+    extra_fonts: &[(String, Vec<u8>)],
     out: &mut W,
 ) -> Result<(), PdfError> {
-    export_book_to(book, &[sheet_index], options, out)
+    export_book_to(book, &[sheet_index], options, extra_fonts, out)
 }
 
 /// Добавить в набор символы, которые страницы листа выводят каждым начертанием.
@@ -132,17 +138,18 @@ pub fn export_to<W: Write>(
 /// диаграммы нулевые глифы. Раскладка при этом не считается второй раз — она
 /// приходит готовой ([`chart_layouts`]).
 ///
-/// Ключ накопления — [`Face`], а не [`crate::pdf::ops::FontId`]: зонды идут до сессии, и id
-/// шрифтов ещё не существует; обратное сопоставление делает
-/// [`EmbeddedFonts::face`] по id, которые painter сам построил заранее
-/// ([`EmbeddedFonts::from_faces`]).
+/// Ключ накопления — `(семейство, Face)`, а не [`crate::pdf::ops::FontId`]:
+/// зонды идут до сессии, и id шрифтов ещё не существует; обратное сопоставление
+/// делают [`EmbeddedFonts::family`] и [`EmbeddedFonts::face`] по id, которые
+/// painter сам построил заранее ([`EmbeddedFonts::from_families`]). Семейство в
+/// ключе не даёт смешать подмножества двух гарнитур одного начертания.
 ///
 /// Набор — параметр, а не результат: книга собирает его со всех своих листов
 /// (шрифты подрезаются один раз на документ), поэтому лист добавляет в общий
 /// набор свои символы, а не заводит собственный.
 #[allow(clippy::too_many_arguments)] // Как у `draw_page`: связывать их структурой — прятать порядок слоёв.
 fn collect_glyphs(
-    glyphs: &mut BTreeMap<Face, BTreeSet<char>>,
+    glyphs: &mut BTreeMap<(String, Face), BTreeSet<char>>,
     sheet: SheetFrame<'_>,
     pages: &[SheetPage<'_>],
     geometry: &PageGeometry,
@@ -175,9 +182,11 @@ fn collect_glyphs(
             base.page(first_page_no + index, page_count),
         );
         // Обход команд общий с DOCX/PPTX: одна правка `WriteText` — все пути.
-        let page_glyphs = export::collect_text_glyphs(&ops, |font| fonts.face(font));
-        for (face, chars) in page_glyphs {
-            glyphs.entry(face).or_default().extend(chars);
+        let page_glyphs = export::collect_text_glyphs(&ops, |font| {
+            (fonts.family(font).to_owned(), fonts.face(font))
+        });
+        for (key, chars) in page_glyphs {
+            glyphs.entry(key).or_default().extend(chars);
         }
     }
 }
@@ -503,8 +512,15 @@ fn draw_page(
             // печати к единицам замера не относится. Правка — текст: ширину
             // чисел ей не меряют.
             let size_px = painted.style.font_size_pt * PX_PER_POINT;
-            value = text::clip_number(value, size_px, text::inner_width_px(rect), registry);
+            value = text::clip_number(
+                value,
+                size_px,
+                text::inner_width_px(rect),
+                painted.style.family.as_deref(),
+                registry,
+            );
         }
+        let drawable_family = registry.drawable_family(painted.style.family.as_deref());
         let value = text::displayed_text(&value);
         let text_rect = page_rect(painted.text_rect, &sheet_page.slice);
         let clip = if painted.text_overflow {
@@ -525,7 +541,10 @@ fn draw_page(
         text::draw_cell_text(
             ops,
             registry,
-            fonts.id(Face::of(painted.style.bold, painted.style.italic)),
+            fonts.id_for(
+                drawable_family,
+                Face::of(painted.style.bold, painted.style.italic),
+            ),
             page,
             value,
             &painted.style,
@@ -1013,10 +1032,27 @@ pub(crate) fn export_book_to<W: Write>(
     book: &Workbook,
     sheets: &[usize],
     options: &PdfOptions,
+    extra_fonts: &[(String, Vec<u8>)],
     out: &mut W,
 ) -> Result<(), PdfError> {
+    // Регистрация до подготовки и обоих проходов отрисовки: числа, переносы,
+    // метрики строк и выравнивание обязаны измеряться уже нужной гарнитурой.
+    let mut metric_registry = FontRegistry::new(DEFAULT_FONT_CACHE);
+    for (family, bytes) in extra_fonts {
+        metric_registry
+            .register_family(family, bytes.clone())
+            .map_err(|err| PdfError::Font(format!("{family}: {err}")))?;
+    }
     let (mut prepared, title, mut registry) = prepare_book(book, sheets, options)?;
-    write_book(&mut prepared, book, options, &mut registry, &title, out)
+    write_book(
+        &mut prepared,
+        book,
+        options,
+        &mut registry,
+        &mut metric_registry,
+        &title,
+        out,
+    )
 }
 
 /// Подготовить листы книги: открыть листы, посчитать заголовок документа и
@@ -1094,25 +1130,46 @@ fn write_book<W: Write>(
     book: &Workbook,
     options: &PdfOptions,
     registry: &mut image::Registry,
+    metric_registry: &mut FontRegistry,
     title: &str,
     out: &mut W,
 ) -> Result<(), PdfError> {
-    // Начертания книги: ими ограничивается набор встраиваемых шрифтов.
-    let mut faces = fonts::FaceSet::default();
+    // Семейства разрешаются тем же реестром, что и замеры. Неизвестные имена и
+    // синонимы умолчания сливаются с Carlito; зарегистрированные гарнитуры
+    // получают независимый набор начертаний и, ниже, независимые подмножества.
+    let mut by_family: BTreeMap<String, fonts::FaceSet> = BTreeMap::new();
     for sheet in prepared.iter() {
-        faces.merge(sheet.pagination.faces);
+        for (family, faces) in &sheet.pagination.families {
+            let drawable = metric_registry.drawable_family(family.as_deref());
+            let resolved = metric_registry.resolve_family(drawable);
+            let family = if resolved == DEFAULT_FONT_ID {
+                DEFAULT_FONT_FAMILY
+            } else {
+                drawable.unwrap_or(DEFAULT_FONT_FAMILY)
+            };
+            by_family
+                .entry(family.to_owned())
+                .or_default()
+                .merge(*faces);
+        }
     }
+    // Умолчание всегда несёт regular: на него падают неизвестные семейства,
+    // колонтитулы, водяные знаки и диаграммы.
+    by_family
+        .entry(DEFAULT_FONT_FAMILY.to_owned())
+        .or_default()
+        .insert(Face::Regular);
+    let families: Vec<(String, fonts::FaceSet)> = by_family.into_iter().collect();
     // Имена шрифтов («F0», «F1», …) строятся до сессии, но тем же порядком
-    // начертаний, каким их зарегистрирует [`Session::add_font`]: зондовый
-    // проход обязан ссылаться на шрифты, которых ещё нет.
-    let embedded = EmbeddedFonts::from_faces(faces);
+    // семейств и начертаний, каким их зарегистрирует [`Session::add_font`]:
+    // зондовый проход обязан ссылаться на шрифты, которых ещё нет.
+    let embedded = EmbeddedFonts::from_families(&families);
 
     let page_count: usize = prepared
         .iter()
         .map(|sheet| sheet.pagination.pages.len())
         .sum();
-    let mut metric_registry = FontRegistry::new(DEFAULT_FONT_CACHE);
-    let mut glyphs: BTreeMap<Face, BTreeSet<char>> = BTreeMap::new();
+    let mut glyphs: BTreeMap<(String, Face), BTreeSet<char>> = BTreeMap::new();
     // Нумерация зондов та же, что у записи: `&P`/`&N` в колонтитулах обязаны
     // совпасть, иначе подрезанный шрифт не покроет символы реальной страницы.
     let mut first_page_no = 1;
@@ -1130,7 +1187,7 @@ fn write_book<W: Write>(
             &sheet.pagination.pages,
             &sheet.page,
             &embedded,
-            &mut metric_registry,
+            metric_registry,
             &sheet.charts,
             options,
             first_page_no,
@@ -1142,17 +1199,25 @@ fn write_book<W: Write>(
     let mut session = Session::begin(out, page_count, options.compress)?;
     session.set_title(title);
 
-    // Шрифты — в фиксированном порядке начертаний, регуляр всегда: без него
-    // текст с начертанием вне набора вывелся бы нулевым глифом.
-    for face in [Face::Regular, Face::Bold, Face::Italic, Face::BoldItalic] {
-        if face != Face::Regular && !faces.contains(face) {
-            continue;
-        }
-        let used = glyphs.get(&face).cloned().unwrap_or_default();
-        let name = session.add_font(face.bytes(), &used)?;
+    // Шрифты регистрируются в порядке `ordered_faces`, которым EmbeddedFonts
+    // уже раздал имена. У дополнительного семейства один файл на все начертания;
+    // у Carlito остаются четыре штатных файла.
+    for (family, face) in embedded.ordered_faces() {
+        let bytes = if family.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY) {
+            face.bytes()
+        } else {
+            metric_registry
+                .family_bytes(family)
+                .unwrap_or_else(|| face.bytes())
+        };
+        let used = glyphs
+            .get(&(family.to_owned(), face))
+            .cloned()
+            .unwrap_or_default();
+        let name = session.add_font(bytes, &used)?;
         debug_assert_eq!(
             name,
-            embedded.id(face).0,
+            embedded.id_for(Some(family), face).0,
             "сессия раздала имя шрифта не в том порядке, что EmbeddedFonts"
         );
     }
@@ -1218,7 +1283,7 @@ fn write_book<W: Write>(
         prepared,
         book,
         &embedded,
-        &mut metric_registry,
+        metric_registry,
         options,
     )?;
     session.finish()?;
