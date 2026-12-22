@@ -57,7 +57,7 @@ fn font_families_parse_bytes_without_opening_a_workbook() {
     for expected in [
         "Calibri",
         "Arial",
-        "Courier New",
+        "Aptos",
         "Georgia",
         "Times New Roman",
     ] {

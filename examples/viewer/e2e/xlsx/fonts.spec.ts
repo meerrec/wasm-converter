@@ -20,7 +20,7 @@ test('XLSX использует общий font listbox и реальные prev
 
   await combobox.click();
   const options = page.getByRole('listbox', { name: 'Гарнитура' }).getByRole('option');
-  await expect(options).toHaveCount(15);
+  await expect(options).toHaveCount(FONT_OPTIONS.length);
   await expect(options).toHaveText(FONT_OPTIONS.map((option) => option.label));
   expect(await options.evaluateAll((nodes) => nodes.map((node) => ({
     value: (node as HTMLElement).dataset.value,

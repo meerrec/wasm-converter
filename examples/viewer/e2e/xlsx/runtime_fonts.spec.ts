@@ -76,7 +76,7 @@ test('XLSX сам догружает семейства, сохраняет sele
     await expect(page.locator('#missing-fonts')).not.toContainText(family);
   }
   // Неизвестная гарнитура остаётся честной диагностикой, но не мешает остальным.
-  await expect(page.locator('#missing-fonts')).toContainText('Courier New');
+  await expect(page.locator('#missing-fonts')).toContainText('Aptos');
   const actualRegistrations = await page.evaluate(() =>
     (globalThis as unknown as { __xlsxFontRegistrations: Registration[] }).__xlsxFontRegistrations);
   expect(actualRegistrations.map((entry) => entry.family)).toEqual(expect.arrayContaining([...FAMILIES]));
