@@ -779,7 +779,10 @@ fn test_layout_complex_field_computes_page_and_uses_cache_for_date() {
     // а не вычисляемое `DATE` показывает свой кэш `separate`…`end` (ADR-0069).
     let layout = layout_of("fields/fld_char_with_separate.docx");
 
-    assert_eq!(body_texts(&layout), ["Page 1 of 10", "Bold result: 01.01.2026"]);
+    assert_eq!(
+        body_texts(&layout),
+        ["Page 1 of 10", "Bold result: 01.01.2026"]
+    );
 }
 
 #[test]

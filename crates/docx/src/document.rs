@@ -632,8 +632,8 @@ pub(crate) fn project_sdt_layout_blocks(
                 skip_element(&mut reader, false, part).ok()?;
                 return None;
             }
-            Some(_) => continue,
             None => return None,
+            Some(_) => {}
         }
     }
 
@@ -647,17 +647,92 @@ pub(crate) fn project_sdt_layout_blocks(
             Some(Event::Start(start)) if local_name(start.name().into_inner()) == b"sdtContent" => {
                 let mut ctx = ParseCtx::new();
                 // `parse_blocks` остановится на `End` элемента `w:sdtContent`.
-                let items = parse_blocks(&mut reader, rels, &mut ctx, part, "w:sdt/w:sdtContent").ok()?;
+                let items =
+                    parse_blocks(&mut reader, rels, &mut ctx, part, "w:sdt/w:sdtContent").ok()?;
                 return if items.is_empty() { None } else { Some(items) };
             }
             Some(Event::Start(_)) => {
                 skip_element(&mut reader, false, part).ok()?;
             }
-            Some(Event::End(_)) => return None,
-            Some(_) => continue,
-            None => return None,
+            Some(Event::End(_)) | None => return None,
+            Some(_) => {}
         }
     }
+}
+
+// --- Read-only проекция `w:sdt` для раскладки DOCX (ADR-0069) ---
+//
+// Живёт здесь, а не в `layout/engine.rs`, рядом с `parse_blocks`: потребители
+// раскладки без DOCX XML-парсера (ODT/ODF) вызывают обычный `layout_document`,
+// и LTO выкидывает `parse_blocks` и проекцию из их wasm-бинаря.
+
+fn project_sdt_owned(xml: &str, rels: &Relationships, depth: u32) -> Option<Vec<BlockItem>> {
+    if depth >= 8 {
+        return None;
+    }
+    let inner = project_sdt_layout_blocks(xml, rels, "word/document.xml")?;
+    let mut out = Vec::new();
+    for block in inner {
+        if let BlockItem::Unknown { xml: inner_xml, .. } = &block {
+            if let Some(nested) = project_sdt_owned(inner_xml, rels, depth + 1) {
+                out.extend(nested);
+                continue;
+            }
+        }
+        out.push(block);
+    }
+    Some(out)
+}
+
+/// Список блоков для раскладки тела DOCX: заимствованные исходные блоки (флаг
+/// `true`) и read-only проекция `w:sdtContent` (флаг `false` — проецируемые
+/// абзацы не занимают модельные индексы правок `paragraph_index` и не двигают
+/// `section_index`). Модель `document.body.items` не меняется.
+fn body_layout_blocks(document: &crate::model::Document) -> Vec<(Cow<'_, BlockItem>, bool)> {
+    let mut out = Vec::with_capacity(document.body.items.len());
+    for block in &document.body.items {
+        if let BlockItem::Unknown { xml, .. } = block {
+            if let Some(inner) = project_sdt_owned(xml, &document.rels, 0) {
+                for projected in inner {
+                    out.push((Cow::Owned(projected), false));
+                }
+                continue;
+            }
+        }
+        out.push((Cow::Borrowed(block), true));
+    }
+    out
+}
+
+/// Раскладка DOCX с read-only проекцией `w:sdt` в теле (`BlockItem::Unknown` в модели
+/// и при сериализации остаётся как был, ADR-0069).
+///
+/// # Errors
+/// Возвращает [`crate::layout::LayoutError`] раскладки документа (тот же набор
+/// ошибок, что у [`crate::layout::layout_document`]).
+pub fn layout_document_sdt(
+    document: &crate::model::Document,
+    options: &crate::layout::LayoutOptions,
+    fonts: &mut doc_converter_render::font::FontRegistry,
+) -> std::result::Result<crate::layout::PageLayout, crate::layout::LayoutError> {
+    layout_document_with_cancel_sdt(document, options, fonts, &std::cell::Cell::new(false))
+}
+
+/// [`layout_document_sdt`] с кооперативным флагом отмены (ADR-0032).
+///
+/// # Errors
+/// [`crate::layout::LayoutError::Cancelled`], если `cancelled` взведён между
+/// блоками тела; иначе ошибки раскладки как у [`layout_document_sdt`].
+pub fn layout_document_with_cancel_sdt(
+    document: &crate::model::Document,
+    options: &crate::layout::LayoutOptions,
+    fonts: &mut doc_converter_render::font::FontRegistry,
+    cancelled: &std::cell::Cell<bool>,
+) -> std::result::Result<crate::layout::PageLayout, crate::layout::LayoutError> {
+    let blocks = body_layout_blocks(document);
+    crate::layout::engine::layout_document_with_cancel_blocks(
+        document, options, fonts, cancelled, &blocks,
+    )
 }
 
 /// Разобрать `w:p`: свойства, знак абзаца и inline-содержимое.
@@ -4220,7 +4295,7 @@ mod tests {
     #[test]
     fn sdt_unknown_block_projects_layout_blocks_without_changing_model() {
         let (body, _warnings) = parse_xml(
-            r#"<w:sdt><w:sdtPr/><w:sdtContent><w:p><w:r><w:t>Внутри контрола</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl></w:sdtContent></w:sdt>"#,
+            "<w:sdt><w:sdtPr/><w:sdtContent><w:p><w:r><w:t>Внутри контрола</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl></w:sdtContent></w:sdt>",
         );
         assert!(
             matches!(body.items[0], BlockItem::Unknown { .. }),
@@ -6303,69 +6378,4 @@ mod tests {
             );
         }
     }
-}
-
-// --- Read-only проекция `w:sdt` для раскладки DOCX (ADR-0069) ---
-//
-// Живёт здесь, а не в `layout/engine.rs`, рядом с `parse_blocks`: потребители
-// раскладки без DOCX XML-парсера (ODT/ODF) вызывают обычный `layout_document`,
-// и LTO выкидывает `parse_blocks` и проекцию из их wasm-бинаря.
-
-fn project_sdt_owned(xml: &str, rels: &Relationships, depth: u32) -> Option<Vec<BlockItem>> {
-    if depth >= 8 {
-        return None;
-    }
-    let inner = project_sdt_layout_blocks(xml, rels, "word/document.xml")?;
-    let mut out = Vec::new();
-    for block in inner {
-        if let BlockItem::Unknown { xml: inner_xml, .. } = &block {
-            if let Some(nested) = project_sdt_owned(inner_xml, rels, depth + 1) {
-                out.extend(nested);
-                continue;
-            }
-        }
-        out.push(block);
-    }
-    Some(out)
-}
-
-/// Список блоков для раскладки тела DOCX: заимствованные исходные блоки (флаг
-/// `true`) и read-only проекция `w:sdtContent` (флаг `false` — проецируемые
-/// абзацы не занимают модельные индексы правок `paragraph_index` и не двигают
-/// `section_index`). Модель `document.body.items` не меняется.
-fn body_layout_blocks(document: &crate::model::Document) -> Vec<(Cow<'_, BlockItem>, bool)> {
-    let mut out = Vec::with_capacity(document.body.items.len());
-    for block in &document.body.items {
-        if let BlockItem::Unknown { xml, .. } = block {
-            if let Some(inner) = project_sdt_owned(xml, &document.rels, 0) {
-                for projected in inner {
-                    out.push((Cow::Owned(projected), false));
-                }
-                continue;
-            }
-        }
-        out.push((Cow::Borrowed(block), true));
-    }
-    out
-}
-
-/// Раскладка DOCX с read-only проекцией `w:sdt` в теле (`BlockItem::Unknown` в модели
-/// и при сериализации остаётся как был, ADR-0069).
-pub fn layout_document_sdt(
-    document: &crate::model::Document,
-    options: &crate::layout::LayoutOptions,
-    fonts: &mut doc_converter_render::font::FontRegistry,
-) -> std::result::Result<crate::layout::PageLayout, crate::layout::LayoutError> {
-    layout_document_with_cancel_sdt(document, options, fonts, &std::cell::Cell::new(false))
-}
-
-/// [`layout_document_sdt`] с кооперативным флагом отмены (ADR-0032).
-pub fn layout_document_with_cancel_sdt(
-    document: &crate::model::Document,
-    options: &crate::layout::LayoutOptions,
-    fonts: &mut doc_converter_render::font::FontRegistry,
-    cancelled: &std::cell::Cell<bool>,
-) -> std::result::Result<crate::layout::PageLayout, crate::layout::LayoutError> {
-    let blocks = body_layout_blocks(document);
-    crate::layout::engine::layout_document_with_cancel_blocks(document, options, fonts, cancelled, &blocks)
 }

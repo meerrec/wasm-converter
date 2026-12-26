@@ -478,8 +478,14 @@ pub(crate) fn layout_document_with_cancel_blocks(
     // изменилось и его надо посчитать заново.
     let mut num_pages = page_count(&layout);
     for _ in 1..FIELD_PASSES {
-        let (next, _) =
-            layout_pass(document, options, fonts, Some(num_pages), cancelled, layout_blocks)?;
+        let (next, _) = layout_pass(
+            document,
+            options,
+            fonts,
+            Some(num_pages),
+            cancelled,
+            layout_blocks,
+        )?;
         let counted = page_count(&next);
         layout = next;
         if counted == num_pages {
@@ -4312,19 +4318,29 @@ mod tests {
         let xml = "<w:sdt><w:sdtContent><w:p><w:r><w:t>Пункт оглавления</w:t></w:r></w:p></w:sdtContent></w:sdt>".to_owned();
         let document = document_with(
             vec![
-                BlockItem::Unknown { id: NodeId::new(900), xml },
+                BlockItem::Unknown {
+                    id: NodeId::new(900),
+                    xml,
+                },
                 BlockItem::Paragraph(paragraph(10, "После оглавления")),
             ],
             vec![section_without_margins(TWO_LINE_PAGE_TWIPS)],
         );
         let snapshot = document.body.items.clone();
         let mut fonts = FontRegistry::new(64);
-        let layout = crate::document::layout_document_sdt(&document, &LayoutOptions::default(), &mut fonts)
-            .expect("sdt в layout проецируется");
+        let layout =
+            crate::document::layout_document_sdt(&document, &LayoutOptions::default(), &mut fonts)
+                .expect("sdt в layout проецируется");
 
-        assert_eq!(document.body.items, snapshot, "модель и Unknown XML не мутировали");
+        assert_eq!(
+            document.body.items, snapshot,
+            "модель и Unknown XML не мутировали"
+        );
         let texts = page_texts(&layout.pages[0]);
-        assert_eq!(texts, vec!["Пункт оглавления".to_owned(), "После оглавления".to_owned()]);
+        assert_eq!(
+            texts,
+            vec!["Пункт оглавления".to_owned(), "После оглавления".to_owned()]
+        );
     }
 
     #[test]

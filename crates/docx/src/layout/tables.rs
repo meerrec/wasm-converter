@@ -768,11 +768,15 @@ fn layout_nested(
 /// Word повторяет только непрерывный блок шапки сверху таблицы, поэтому
 /// `w:tblHeader` в середине ни на что не влияет. Если `w:tblHeader` стоит на
 /// всех строках таблицы (частая ошибка вёрстки «повторять на всех»), Word и
-/// LibreOffice игнорируют флаг целиком: иначе вся таблица становится шапкой
+/// `LibreOffice` игнорируют флаг целиком: иначе вся таблица становится шапкой
 /// без тела и повторяется на каждой странице без продвижения по строкам.
 fn header_row_count(table: &Table) -> usize {
     let count = table.rows.iter().take_while(|row| row.header).count();
-    if count == table.rows.len() { 0 } else { count }
+    if count == table.rows.len() {
+        0
+    } else {
+        count
+    }
 }
 
 /// Сколько строк занимает ячейка по `w:vMerge`.
@@ -3625,12 +3629,24 @@ mod tests {
 
         let mut fonts = FontRegistry::new(64);
         let frame = compute_table_frame(&table, 0.0, 600.0);
-        let measured = measure_rows(&table, &frame, &mut fonts, MAX_TABLE_DEPTH, &styles(Vec::new()));
+        let measured = measure_rows(
+            &table,
+            &frame,
+            &mut fonts,
+            MAX_TABLE_DEPTH,
+            &styles(Vec::new()),
+        );
         let row_h = measured[0].height;
 
         // Все строки — «шапка»: повтор шапки должен игнорироваться, строки идут как тело.
-        let first = PageBand { top: 0.0, height: row_h * 1.5 };
-        let next = PageBand { top: 0.0, height: row_h * 1.5 };
+        let first = PageBand {
+            top: 0.0,
+            height: row_h * 1.5,
+        };
+        let next = PageBand {
+            top: 0.0,
+            height: row_h * 1.5,
+        };
         let fragments =
             layout_table_fragments(&table, &frame, first, next, &mut fonts, &styles(Vec::new()));
         assert!(
@@ -3639,7 +3655,10 @@ mod tests {
             fragments.len()
         );
         assert!(
-            fragments.iter().flat_map(|f| &f.rows).all(|r| !r.header_repeat),
+            fragments
+                .iter()
+                .flat_map(|f| &f.rows)
+                .all(|r| !r.header_repeat),
             "при w:tblHeader на всех строках ни одна строка не повторяется как шапка"
         );
         let placed_rows: std::collections::BTreeSet<u32> = fragments
@@ -3657,8 +3676,14 @@ mod tests {
         table.rows[1].header = false;
         let fragments =
             layout_table_fragments(&table, &frame, first, next, &mut fonts, &styles(Vec::new()));
-        assert!(fragments.len() >= 2, "две строки высотой полосы/1.5 делятся на страницы");
-        assert!(fragments[1].rows[0].header_repeat, "настоящая шапка повторяется");
+        assert!(
+            fragments.len() >= 2,
+            "две строки высотой полосы/1.5 делятся на страницы"
+        );
+        assert!(
+            fragments[1].rows[0].header_repeat,
+            "настоящая шапка повторяется"
+        );
     }
 
     #[test]
