@@ -26,9 +26,8 @@ pub use doc_converter_core::units::PX_PER_POINT;
 use doc_converter_core::units::TWIPS_PER_PX;
 /// Ширина символа `0` у шрифта по умолчанию, твипы (1/1440 дюйма).
 ///
-/// Carlito 11 pt: 0,5068 em × 11 pt ≈ 111,5 твипа; до целого твипа округляет
-/// уже перевод ширины ([`width_to_px`]). Именно метрика шрифта, а не формовые
-/// 7 px Excel, воспроизводит печать `LibreOffice` — эталона оракула.
+/// Carlito 11 pt: 0,5068 em × 11 pt ≈ 111,5 твипа. Это ширина цифры, а не
+/// шаг столбца: шаг Excel — целое число пикселей (см. [`width_to_px`]).
 const MAX_DIGIT_TWIPS: f32 = 111.0;
 /// Ширина символа `0`, пиксели: 7,4 при шрифте по умолчанию (Carlito 11 pt).
 pub const MAX_DIGIT_WIDTH: f32 = MAX_DIGIT_TWIPS / TWIPS_PER_PX;
@@ -57,7 +56,12 @@ fn steps(offset: f32, step: f32) -> u32 {
     if step <= 0.0 || offset <= 0.0 {
         return 0;
     }
-    ((offset + EPS) / step) as u32
+    // `row_y`/`column_x` вычисляют границу умножением в f32. На сотнях строк
+    // её ULP уже больше фиксированного EPS, и обратный поиск возвращал
+    // предыдущую строку прямо на границе. Допуск ограничен одним ULP
+    // координаты и не переносит видимую часть ячейки через границу.
+    let tolerance = EPS.max(f32::EPSILON * offset);
+    ((offset + tolerance) / step) as u32
 }
 
 /// Привести счётчик (строки, столбцы, их количество) к `f32`.
@@ -74,8 +78,9 @@ fn to_px(count: u32) -> f32 {
 ///
 /// Объявленная ширина умножается на ширину цифры `0` шрифта по умолчанию в
 /// твипах, произведение округляется до целого твипа и переводится в пиксели —
-/// так же считает `LibreOffice`, эталон оракула. Формула Excel (7 px на символ
-/// плюс 5 px полей) расходится с ним тем сильнее, чем шире столбец.
+/// так же считает `LibreOffice`, эталон оракула: 20,7109375 символа дают
+/// 153,25 px. Формула Excel (7 px на символ плюс 5 px полей) расходится с ним
+/// тем сильнее, чем шире столбец.
 #[must_use]
 pub fn width_to_px(chars: f32) -> f32 {
     // Скрытый столбец не занимает места вовсе.
@@ -86,9 +91,18 @@ pub fn width_to_px(chars: f32) -> f32 {
 }
 
 /// Перевести высоту строки из пунктов в пиксели.
+///
+/// `LibreOffice` хранит высоту строки в целых 1/100 mm, отсекая дробную часть
+/// при переводе из пунктов. Probe с отдельными строками подтвердил floor:
+/// 15 pt → 529 mm100 → 14,995276 pt, 62,25 pt → 2196 mm100 → 62,248819 pt,
+/// 12,75 pt → 449 mm100 → 12,727559 pt. Одинаковое правило применяется и к
+/// `defaultRowHeight`, и к `customHeight="1"`, поэтому экранная и печатная
+/// геометрия проходят через один перевод.
 #[must_use]
 pub fn height_to_px(points: f32) -> f32 {
-    points * PX_PER_POINT
+    const MM100_PER_POINT: f32 = 2540.0 / 72.0;
+    const PX_PER_MM100: f32 = 96.0 / 2540.0;
+    (points * MM100_PER_POINT).floor() * PX_PER_MM100
 }
 
 /// Английская метрическая единица (EMU): 914 400 на дюйм — канон в
@@ -206,6 +220,10 @@ impl SheetLayout {
             }
         }
 
+        // `<row ht="…">` без `customHeight` — автоподбор записавшего
+        // приложения, а не заданная высота: `LibreOffice` пересчитывает её по
+        // шрифту ячеек и печатает строку высотой по умолчанию листа (см.
+        // `dims::SheetDims::row_height`). Пользовательская высота сохраняется.
         let row_heights = sheet
             .dims
             .rows
@@ -215,7 +233,15 @@ impl SheetLayout {
             .map(|entry| {
                 (
                     entry.row,
-                    height_to_px(if entry.hidden { 0.0 } else { entry.height }),
+                    height_to_px(if entry.hidden || !entry.custom {
+                        if entry.hidden {
+                            0.0
+                        } else {
+                            format.effective_row_height()
+                        }
+                    } else {
+                        entry.height
+                    }),
                 )
             })
             .collect();
@@ -231,25 +257,17 @@ impl SheetLayout {
         }
     }
 
-    /// Печатная раскладка Excel с независимыми от экрана ширинами столбцов.
+    /// Печатная раскладка листа.
     ///
-    /// Excel Online выводит стандартный столбец шириной 64 экранных px как
-    /// 51,075 pt, то есть как 68,1 px при 96 dpi. Текст и размеры `oneCellAnchor`
-    /// остаются в своих физических единицах; масштабируются только координаты
-    /// и ширины столбцов. Поэтому печать использует отдельную копию раскладки,
-    /// а интерактивный лист продолжает работать с исходными 64 px.
+    /// Ширины столбцов на печати те же, что на экране: `LibreOffice` печатает
+    /// объявленный столбец ровно той шириной, которую показывает, — 20,7109375
+    /// символа дают 153,27 px и там, и там. Прежний масштаб 1,0640625 (Excel
+    /// Online выводит 64 px как 51,075 pt) раздувал столбец на 10 px и копил
+    /// расхождение по ширине листа. Копия остаётся, чтобы вызывающий не зависел
+    /// от того, совпадают ли раскладки сейчас.
     #[must_use]
     pub fn for_print(&self) -> Self {
-        const EXCEL_PRINT_COLUMN_SCALE: f32 = 1.064_062_5;
-        let mut print = self.clone();
-        print.default_col_width *= EXCEL_PRINT_COLUMN_SCALE;
-        for span in &mut print.spans {
-            span.width *= EXCEL_PRINT_COLUMN_SCALE;
-        }
-        for x in &mut print.span_x0 {
-            *x *= EXCEL_PRINT_COLUMN_SCALE;
-        }
-        print
+        self.clone()
     }
 
     /// Ширина столбца по умолчанию.
@@ -508,16 +526,23 @@ mod tests {
         let layout = SheetLayout::new(&grid(&[0], &[0]));
 
         // Необъявленная ширина столбца — умолчание листа (64 px), объявленные
-        // 8,43 символа — метрика цифры (62,4 px), 15 пунктов — 20 пикселей.
+        // 8,43 символа — метрика цифры (62,4 px), 15 пунктов — 529 mm100.
         assert_eq!(layout.default_col_width(), 64.0);
-        assert_eq!(layout.default_row_height(), 20.0);
+        assert!((layout.default_row_height() - 19.993_701).abs() < 1e-4);
         assert_eq!(width_to_px(8.43), 62.4);
         assert_eq!(width_to_px(40.0), 296.0);
-        assert_eq!(height_to_px(15.0), 20.0);
+        assert!((height_to_px(15.0) - 19.993_701).abs() < 1e-4);
     }
 
     #[test]
-    fn print_geometry_scales_columns_without_changing_screen_or_rows() {
+    fn declared_width_matches_libreoffice_print() {
+        // Столбец книги 1.13.1: `LibreOffice` печатает его 153,27 px (2299
+        // твипов), и шаг вертикалей на странице — 153 px.
+        assert_eq!(width_to_px(20.710_938), 2299.0 / 15.0);
+    }
+
+    #[test]
+    fn print_geometry_keeps_screen_columns_and_rows() {
         let screen = layout_of(2, 12, |content| {
             content.dims.cols.push(crate::ColWidth {
                 first: 2,
@@ -535,11 +560,57 @@ mod tests {
             screen.column_x(10),
             640.0 - 3.0 * 64.0 + 3.0 * width_to_px(20.0)
         );
-        assert_eq!(print.default_col_width(), 68.1);
-        assert_eq!(print.column_width(2), width_to_px(20.0) * 1.064_062_5);
-        assert_eq!(print.column_x(10), screen.column_x(10) * 1.064_062_5);
+        assert_eq!(print.default_col_width(), 64.0);
+        assert_eq!(print.column_width(2), width_to_px(20.0));
+        assert_eq!(print.column_x(10), screen.column_x(10));
         assert_eq!(print.row_y(1), screen.row_y(1));
         assert_eq!(print.column_at(print.column_x(7)), 7);
+    }
+
+    #[test]
+    fn row_heights_match_libreoffice_mm100_floor() {
+        let layout = layout_of(6, 1, |content| {
+            for (row, height, custom) in [
+                (0, 15.0, true),
+                (1, 15.0, false),
+                (2, 62.25, true),
+                (3, 62.25, false),
+                (4, 12.75, true),
+                (5, 12.75, false),
+            ] {
+                content.dims.rows.push(crate::RowHeight {
+                    row,
+                    height,
+                    custom,
+                    hidden: false,
+                    outline_level: 0,
+                });
+            }
+            content.dims.rows.sort();
+        });
+
+        // Значения получены из сетки LO PDF probe: 529, 2196 и 449 mm100.
+        // `customHeight="0"` игнорирует `ht` и использует defaultRowHeight=15.
+        let expected = [
+            19.993_7,  // 15 pt, customHeight=1
+            19.993_7,  // 15 pt, customHeight=0
+            82.998_42, // 62,25 pt, customHeight=1
+            19.993_7,  // 62,25 pt, customHeight=0 → default 15 pt
+            16.970_08, // 12,75 pt, customHeight=1
+            19.993_7,  // 12,75 pt, customHeight=0 → default 15 pt
+        ];
+        for (row, want) in (0_u32..).zip(expected) {
+            let got = layout.row_height(row);
+            assert!((got - want).abs() < 1e-4, "row {row}: {got} != {want}");
+        }
+        let print = layout.for_print();
+        for (row, want) in (0_u32..).zip(expected) {
+            let got = print.row_height(row);
+            assert!(
+                (got - want).abs() < 1e-4,
+                "print row {row}: {got} != {want}"
+            );
+        }
     }
 
     #[test]
@@ -570,8 +641,8 @@ mod tests {
         assert_eq!(layout.column_x(3), 64.0 + width_to_px(20.0) + 64.0);
 
         assert_eq!(layout.row_y(0), 0.0);
-        assert_eq!(layout.row_y(1), 20.0);
-        assert_eq!(layout.row_y(2), 20.0 + height_to_px(30.0));
+        assert_eq!(layout.row_y(1), height_to_px(15.0));
+        assert_eq!(layout.row_y(2), height_to_px(15.0) + height_to_px(30.0));
 
         // Пустой лист всё равно даёт одну строку и столбец.
         let empty = SheetLayout::new(&sheet_with(SheetContent::default()));
@@ -629,6 +700,15 @@ mod tests {
     }
 
     #[test]
+    fn row_lookup_round_trips_quantized_boundaries_far_down_sheet() {
+        let layout = layout_of(600, 1, |_| {});
+        for row in [1, 239, 240, 288, 599] {
+            let y = layout.row_y(row);
+            assert_eq!(layout.row_at(y), row, "row {row}, y={y}");
+        }
+    }
+
+    #[test]
     fn visible_ranges_cover_partial_cells() {
         let layout = SheetLayout::new(&grid(&[0, 1, 2], &[0, 1, 2]));
 
@@ -648,7 +728,7 @@ mod tests {
         assert_eq!(layout.cols(), 4);
         assert_eq!(layout.rows(), 6);
         assert_eq!(layout.total_width(), 4.0 * 64.0);
-        assert_eq!(layout.total_height(), 6.0 * 20.0);
+        assert!((layout.total_height() - 119.962_204).abs() < 1e-4);
     }
 
     #[test]

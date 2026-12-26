@@ -7,19 +7,23 @@ import {
   type DragEvent,
   type RefObject,
 } from 'react';
-import {
-  createDocxViewer,
-  loadFontsForDocument,
-  type DocxViewerHandle,
-  type PageInfo,
-} from '@meerrec/core';
+import { createDocxViewer, type DocxViewerHandle, type PageInfo } from '@meerrec/core';
 import { publishViewer } from '../../lib/bridge.js';
 import { csvRecords } from '../../lib/csv.js';
 import { cacheStats, fileDocumentKey, getDocument, putDocument } from '../../lib/doc_cache.js';
 import { downloadBlob, exportFileName } from '../../lib/download.js';
 import { copyText, OOXML_MIME, pickFile, printPdf, readText, sharePdf } from '../../lib/file_actions.js';
+import {
+  createHybridFontManager,
+  fontBadgeText,
+  fontButtonPresentation,
+  INITIAL_FONT_UI_STATE,
+  type FontAction,
+  type FontSource,
+  type HybridFontManagerHandle,
+  type HybridFontUiState,
+} from '../../lib/font_policy.js';
 import { fetchFixture, listFixtures } from '../../lib/fixtures.js';
-import { fontUrl, hasFont } from '../../lib/font_assets.js';
 import { useEditor } from '../../lib/use_editor.js';
 import { useViewer } from '../../lib/use_viewer.js';
 import type { EditorArgs, EditorResult } from '../../editor/types.js';
@@ -80,15 +84,21 @@ export interface DocxPageController {
   /** Документ не открыт — править нечего. */
   editDisabled: boolean;
   /**
-   * Семейства, которых документ требует, а движок не знает. Поддерживаемые
-   * загружаются после открытия автоматически; остальные остаются диагностикой.
+   * Семейства, которых документ всё ещё требует после регистраций шрифтов.
    */
   missingFonts: string[];
-  /** Из них те, для которых в демо есть файл: только их и можно догрузить. */
-  loadableFonts: string[];
+  /** Текущий источник шрифтов открытого документа; новый open сбрасывает в `null`. */
+  fontSource: FontSource;
+  /** Доступное действие `#load-fonts`: системные, повтор пакетных или нет. */
+  fontAction: FontAction;
+  fontButtonLabel: string;
+  fontButtonAriaLabel: string;
+  fontButtonDisabled: boolean;
+  /** Текст панели `#missing-fonts`: источник, причина и недостающие семейства. */
+  fontBadgeText: string;
   /** Идёт загрузка шрифтов — кнопка занята. */
   fontsBusy: boolean;
-  /** Догрузить недостающие шрифты и перераскладывать документ. */
+  /** Явный запуск действия шрифтовой кнопки (system синхронно в жесте клика). */
   onLoadFonts: () => void;
   zoom: number;
   setZoom: (zoom: number) => void;
@@ -129,11 +139,6 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Семейства из списка, для которых в пакете `@meerrec/fonts` есть файл. */
-function loadable(families: readonly string[]): string[] {
-  return families.filter(hasFont);
-}
-
 /**
  * Вся работа DOCX-страницы: вьюер, открытие документа, пагинация, зум, фикстуры
  * и экспорт. Страница остаётся каркасом Office и контрактом id, а состояние и
@@ -162,14 +167,9 @@ export function useDocxPage(): DocxPageController {
   /** Run под курсором: его адрес правка несёт воркеру; живёт ref'ом, а не
       состоянием — клик не обязан перерисовывать страницу. */
   const editAnchorRef = useRef<{ paragraph: number; run: number } | null>(null);
-  /** Недостающие семейства и занятость их автоматической/ручной загрузки. */
-  const [missingFonts, setMissingFonts] = useState<string[]>([]);
-  const [fontsBusy, setFontsBusy] = useState(false);
-  /** Каждое открытие и ручной retry получают новое поколение; старое молча гасится. */
-  const fontGenerationRef = useRef(0);
-  const fontAbortRef = useRef<AbortController | null>(null);
-  /** Общий in-flight: повторный вызов не заводит параллельную перераскладку. */
-  const fontRunRef = useRef<Promise<void> | null>(null);
+  /** Гибридный менеджер шрифтов общий для DOCX/XLSX: поколения, отмена, политика. */
+  const [fontUi, setFontUi] = useState<HybridFontUiState>(INITIAL_FONT_UI_STATE);
+  const fontManagerRef = useRef<HybridFontManagerHandle<DocxViewerHandle> | null>(null);
 
   // Вьюер создаётся один раз за жизнь страницы и публикуется для сквозных
   // тестов: их мост к странице — `window.docConverter`.
@@ -221,84 +221,30 @@ export function useDocxPage(): DocxPageController {
   // никто, кроме набора в модуле URL-ов, на них не ссылается.
   useEffect(() => releaseAllWasmUrls, []);
 
-  // Отменяем только ожидание этой страницы: общий fetch в загрузчике продолжает
-  // жить для других вьюеров. Поколение не даёт поздним callbacks тронуть React.
-  useEffect(() => () => {
-    fontGenerationRef.current += 1;
-    fontAbortRef.current?.abort();
-    fontAbortRef.current = null;
-    fontRunRef.current = null;
-  }, []);
-
-  /**
-   * Запустить загрузку после открытия (`restart`) или повторить её вручную.
-   * Автозапуск всегда отменяет прежнее поколение; ручной вызов во время загрузки
-   * разделяет её промис. Эффектов и таймеров здесь нет: единственный триггер
-   * автозагрузки — успешный `viewer.open`, а неудача ждёт явного retry.
-   */
-  const startFontLoad = useCallback((active: DocxViewerHandle, restart: boolean): void => {
-    if (!restart && fontRunRef.current !== null) return;
-    const wanted = loadable(active.missingFonts);
-    if (!restart && wanted.length === 0) return;
-
-    const generation = fontGenerationRef.current + 1;
-    fontGenerationRef.current = generation;
-    fontAbortRef.current?.abort();
-    fontAbortRef.current = null;
-    fontRunRef.current = null;
-    if (wanted.length === 0) {
-      // Старое поколение уже недействительно; кнопка нового документа свободна.
-      setFontsBusy(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    fontAbortRef.current = controller;
-    setFontsBusy(true);
-    // Автозагрузка не затирает итог открытия и сообщения других команд: её
-    // прогресс виден по кнопке, а в статус идут только реальные ошибки.
-    if (!restart) setStatus(`загружаю шрифты: ${wanted.join(', ')}…`);
-    let run: Promise<void>;
-    const isCurrent = (): boolean =>
-      fontGenerationRef.current === generation && fontRunRef.current === run;
-
-    run = loadFontsForDocument(active, fontUrl, { signal: controller.signal })
-      .then((result) => {
-        if (!isCurrent()) return;
-        setMissingFonts([...active.missingFonts]);
-        setPager({ index: active.pageIndex, count: active.pageCount });
-        const parts = [`загружено: ${result.loaded.length}`];
-        if (result.failed.length > 0) parts.push(`не удалось: ${result.failed.join(', ')}`);
-        if (result.missing.length > 0) parts.push(`всё ещё нет: ${result.missing.join(', ')}`);
-        // Aptos и другие неподдерживаемые имена остаются диагностикой панели,
-        // но не считаются сетевой ошибкой. Сбой loadable-семейства виден и при auto.
-        if (!restart || loadable(result.failed).length > 0) {
-          setStatus(`шрифты — ${parts.join('; ')}`);
-        }
-      })
-      .catch((e: unknown) => {
-        const aborted = controller.signal.aborted ||
-          (e instanceof Error && e.name === 'AbortError');
-        if (!isCurrent() || aborted) return;
-        // Даже при исключении часть семейств могла зарегистрироваться: панель
-        // показывает фактический список, а текст ошибки не маскируется.
-        setMissingFonts([...active.missingFonts]);
-        setPager({ index: active.pageIndex, count: active.pageCount });
-        setStatus(`шрифты не загрузились: ${errorText(e)}`);
-      })
-      .finally(() => {
-        if (!isCurrent()) return;
-        fontRunRef.current = null;
-        if (fontAbortRef.current === controller) fontAbortRef.current = null;
-        setFontsBusy(false);
-      });
-    fontRunRef.current = run;
+  // Менеджер создаётся в эффекте и умирает в его cleanup, как viewer в
+  // useViewer: StrictMode setup→cleanup→setup получает новый живой экземпляр
+  // без revive. В cleanup ref обнуляем, чтобы поздний open после unmount не
+  // вызвал запуск на мёртвом менеджере.
+  useEffect(() => {
+    const manager = createHybridFontManager<DocxViewerHandle>(
+      (next) => setFontUi(next),
+      (text) => setStatus(text),
+      (active) => setPager({ index: active.pageIndex, count: active.pageCount }),
+    );
+    fontManagerRef.current = manager;
+    return () => {
+      if (fontManagerRef.current === manager) fontManagerRef.current = null;
+      manager.dispose();
+    };
   }, []);
 
   /** Открыть документ и отчитаться в строке состояния; отказ — тоже отчёт. */
   const openDocument = useCallback(
     async (bytes: ArrayBuffer, name: string, fromEditor = false) => {
       if (viewer === null) return;
+      // Новый open сразу отменяет прежнее шрифтовое поколение, даже пока файл
+      // ещё разбирается: поздние регистрации не попадут в новый реестр.
+      fontManagerRef.current?.cancel();
       setStatus(`разбираю ${name}…`);
       const started = performance.now();
       let pages: PageInfo[];
@@ -314,18 +260,16 @@ export function useDocxPage(): DocxPageController {
       }
       setLabel(name);
       setPager({ index: viewer.pageIndex, count: viewer.pageCount });
-      // Список недостающих семейств пришёл с ответом открытия: диагностика и
-      // автозагрузка стартуют до первого кадра, не дожидаясь отрисовки.
-      setMissingFonts([...viewer.missingFonts]);
       // Новый документ — новая нумерация абзацев: адрес старой правки гасится.
       editAnchorRef.current = null;
       setEditTarget(null);
       setEditText('');
       const elapsed = Math.round(performance.now() - started);
-      setStatus(`${name}: ${pages.length} стр. за ${elapsed} мс`);
+      const openedStatus = `${name}: ${pages.length} стр. за ${elapsed} мс`;
+      setStatus(openedStatus);
       // Каждое открытие сбрасывает реестр семейств в воркере. Даже при попадании
-      // байтов в глобальный кэш их надо зарегистрировать для нового документа.
-      startFontLoad(viewer, true);
+      // байтов в кэш их надо зарегистрировать заново по гибридной политике.
+      fontManagerRef.current?.open(viewer, openedStatus);
       // Документ открылся — значит, воркер уже загрузил DOCX-модуль: его байты
       // можно положить в кэш (URL-ы к этому моменту в HTTP-кэше браузера), а
       // выданные воркеру blob-URL-ы отозвать: `import` больше не случится.
@@ -336,7 +280,7 @@ export function useDocxPage(): DocxPageController {
       // их посчитать.
       void refreshCache();
     },
-    [viewer, refreshCache, editor.open, startFontLoad],
+    [viewer, refreshCache, editor.open],
   );
 
   /** Открыть выбранный файл: байты читает main, разбирает воркер. */
@@ -804,13 +748,18 @@ export function useDocxPage(): DocxPageController {
     });
   }, [viewer, editText, editTarget, runEditor]);
 
-  /** Ручной retry после неудачи; во время активного запуска делит его промис. */
+  /** Явное действие кнопки: system стартует синхронно внутри клика, без await. */
   const onLoadFonts = useCallback(() => {
-    if (viewer !== null) startFontLoad(viewer, false);
-  }, [viewer, startFontLoad]);
+    fontManagerRef.current?.handleAction();
+  }, []);
 
   const ready = viewer !== null;
   const opened = ready && label !== null;
+  const fontButton = fontButtonPresentation({
+    fontAction: fontUi.fontAction,
+    fontsBusy: fontUi.fontsBusy,
+    opened,
+  });
   const pageInfo = pager.count === 0 ? '—' : `${pager.index + 1} / ${pager.count}`;
 
   return {
@@ -832,9 +781,14 @@ export function useDocxPage(): DocxPageController {
     onEditText,
     onEditRun,
     editDisabled: !opened,
-    missingFonts,
-    loadableFonts: loadable(missingFonts),
-    fontsBusy,
+    missingFonts: fontUi.missingFonts,
+    fontSource: fontUi.fontSource,
+    fontAction: fontUi.fontAction,
+    fontButtonLabel: fontButton.label,
+    fontButtonAriaLabel: fontButton.ariaLabel,
+    fontButtonDisabled: fontButton.disabled,
+    fontBadgeText: fontBadgeText(fontUi, opened),
+    fontsBusy: fontUi.fontsBusy,
     onLoadFonts,
     zoom,
     setZoom,

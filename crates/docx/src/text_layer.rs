@@ -160,6 +160,7 @@ impl Builder {
                     underline: *underline,
                     color: *color,
                     highlight: None,
+                    rtl: *rtl,
                     // Строка без фрагментов — стиль первого прогона: модельного
                     // адреса у неё нет.
                     paragraph_index: None,
@@ -581,6 +582,7 @@ mod tests {
             underline: false,
             color: None,
             highlight: None,
+            rtl: false,
             paragraph_index: None,
             run_index: None,
         };

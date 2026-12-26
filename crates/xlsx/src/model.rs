@@ -2265,7 +2265,7 @@ mod tests {
         assert_eq!(table.number_format(0), None);
         // Пользовательский код важнее встроенного с тем же номером.
         assert_eq!(table.format_code(164), Some("0.00%"));
-        assert_eq!(table.format_code(14), Some("m/d/yyyy"));
+        assert_eq!(table.format_code(14), Some("mm/dd/yyyy"));
         assert_eq!(table.format_code(999), None);
         assert_eq!(table.fonts().count(), 2);
         assert_eq!(table.number_formats().count(), 1);

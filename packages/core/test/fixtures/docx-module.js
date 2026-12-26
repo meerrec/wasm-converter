@@ -118,7 +118,12 @@ export function docx_image_bytes(id, ...args) {
 export function register_font_family(family, bytes, ...args) {
   record('register_font_family', [family, bytes.byteLength, ...args]);
   // Реестр заглушки: `docx_fonts` отдаёт его экспорту PDF, как настоящий модуль.
-  (marks().fonts ??= []).push({ family, bytes: new Uint8Array(bytes) });
+  (marks().fonts ??= []).push({ family, weight: 400, style: 'normal', bytes: new Uint8Array(bytes) });
+}
+
+export function register_font_face(family, weight, style, bytes, ...args) {
+  record('register_font_face', [family, weight, style, bytes.byteLength, ...args]);
+  (marks().fonts ??= []).push({ family, weight, style, bytes: new Uint8Array(bytes) });
 }
 
 export function register_virtual_font(path, bytes, ...args) {

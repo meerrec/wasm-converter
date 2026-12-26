@@ -141,6 +141,7 @@ mod tests {
             height: None,
             cant_split: false,
             header: false,
+            grid_before: 0,
         }
     }
 
@@ -159,6 +160,7 @@ mod tests {
             indent: None,
             cell_margins: CellMargins::default(),
             bidi_visual: false,
+            position: None,
         }
     }
 

@@ -52,7 +52,7 @@ pub fn builtin(id: u32) -> Option<&'static str> {
         11 => "0.00E+00",
         12 => "# ?/?",
         13 => "# ??/??",
-        14 => "m/d/yyyy",
+        14 => "mm/dd/yyyy",
         15 => "d-mmm-yy",
         16 => "d-mmm",
         17 => "mmm-yy",
@@ -60,7 +60,7 @@ pub fn builtin(id: u32) -> Option<&'static str> {
         19 => "h:mm:ss AM/PM",
         20 => "h:mm",
         21 => "h:mm:ss",
-        22 => "m/d/yyyy h:mm",
+        22 => "mm/dd/yyyy h:mm",
         37 => "#,##0_);(#,##0)",
         38 => "#,##0_);[Red](#,##0)",
         39 => "#,##0.00_);(#,##0.00)",
@@ -1209,7 +1209,7 @@ mod tests {
     #[test]
     fn builtin_codes_are_known() {
         assert_eq!(builtin(0), Some("General"));
-        assert_eq!(builtin(14), Some("m/d/yyyy"));
+        assert_eq!(builtin(14), Some("mm/dd/yyyy"));
         assert_eq!(builtin(49), Some("@"));
         assert_eq!(builtin(23), None);
         assert_eq!(builtin(200), None);
@@ -1300,6 +1300,17 @@ mod tests {
         assert_eq!(render(60.0, "yyyy-mm-dd"), "1900-02-29");
         assert_eq!(render(61.0, "yyyy-mm-dd"), "1900-03-01");
         assert_eq!(render(45_000.0, "yyyy-mm-dd"), "2023-03-15");
+    }
+
+    #[test]
+    fn builtin_date_formats_match_libreoffice_en_us() {
+        // Встроенные 14 и 22 в OOXML записаны как `mm-dd-yy`, но `LibreOffice`
+        // с локалью en-US печатает их `mm/dd/yyyy` — эталон оракула. Серийные
+        // номера — из книги 1.13.1: 46143 → 01.05.2026, 46540 → 02.06.2027.
+        let code = |id| builtin(id).expect("встроенный формат");
+        assert_eq!(format(46_143.0, code(14), false), "05/01/2026");
+        assert_eq!(format(46_540.0, code(14), false), "06/02/2027");
+        assert_eq!(format(46_143.5, code(22), false), "05/01/2026 12:00");
     }
 
     #[test]

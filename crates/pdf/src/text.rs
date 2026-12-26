@@ -5,15 +5,16 @@
 //! пикселях. Точки разрыва совпадают по построению, а не по договорённости
 //! (ADR-0007).
 //!
-//! Начертание (`pdf_font`) влияет только на то, каким встроенным шрифтом
-//! записан текст: измеряет и переносит его regular выбранного семейства, как
-//! canvas, — иначе точки разрыва разъехались бы между экраном и PDF.
+//! Начертание (`pdf_font`) выбирает и файл замера: полужирный и курсив
+//! меряются своим лицом семейства, как в canvas-пути, — иначе точки разрыва
+//! разъехались бы между экраном и PDF. Лицо без собственного файла меряется
+//! regular'ом семейства.
 
 use std::ops::Range;
 
 use doc_converter_render::display_list::TextAlign;
-use doc_converter_render::font::FontRegistry;
-use doc_converter_render::text_measure::{break_lines, measure_text};
+use doc_converter_render::font::{FontFaceKey, FontRegistry};
+use doc_converter_render::text_measure::{break_lines_face, measure_text_face};
 use doc_converter_xlsx::layout::PX_PER_POINT;
 use doc_converter_xlsx::model::VerticalAlign;
 
@@ -26,6 +27,17 @@ use crate::styles::{to_pdf_color, CellStyle};
 /// То же число, что `TEXT_PADDING` canvas-пути (`xlsx::paint`): текст в ячейке
 /// на экране и в PDF должен стоять одинаково.
 const TEXT_PADDING_PX: f32 = 4.0 / 3.0;
+
+/// Кегль XLSX в пункте PDF, как его пишет `LibreOffice`.
+///
+/// Probe с regular/bold 10, 11, 12 и 12.75 pt дал `Tf` 10.006, 10.998,
+/// 11.991 и 12.813: LO сначала округляет кегль до 0.1 pt, затем до
+/// целого 1/100 мм. Print scale применяется уже после этого преобразования.
+fn quantize_font_size_pt(size_pt: f32) -> f32 {
+    const PT_PER_MM100: f32 = 72.0 / 2540.0;
+    let tenth_pt = (size_pt * 10.0).round() / 10.0;
+    (tenth_pt / PT_PER_MM100).round() * PT_PER_MM100
+}
 
 /// Excel показывает и печатает в ячейке не больше 1024 символов; остаток
 /// доступен в строке формул, но не продолжает overflow на соседние столбцы.
@@ -62,10 +74,12 @@ pub fn clip_number(
     size_px: f32,
     inner_w_px: f32,
     family: Option<&str>,
+    key: FontFaceKey,
     fonts: &mut FontRegistry,
 ) -> String {
     let font = fonts.resolve_family(family);
-    if measure_text(fonts, font, size_px, &text) > inner_w_px {
+    let size_px = quantize_font_size_pt(size_px / PX_PER_POINT) * PX_PER_POINT;
+    if fonts.measure_face(font, key, size_px, &text).width > inner_w_px {
         return String::from("#####");
     }
     text
@@ -97,11 +111,13 @@ pub fn draw_cell_text(
     }
 
     // Кегль для замера — при 100 %: перенос обязан совпадать с canvas-путём и
-    // не зависеть от масштаба печати. Уменьшает текст только `SetFontSize`.
-    let size_px = style.font_size_pt * PX_PER_POINT;
+    // не зависеть от масштаба печати. Print scale умножает уже квантованный кегль.
+    let font_size_pt = quantize_font_size_pt(style.font_size_pt);
+    let size_px = font_size_pt * PX_PER_POINT;
     let font_id = fonts.resolve_family(style.family.as_deref());
+    let key = FontFaceKey::of(style.bold, style.italic);
     let lines: Vec<Range<usize>> = if style.wrap {
-        break_lines(fonts, font_id, size_px, text, inner_w_px)
+        break_lines_face(fonts, font_id, key, size_px, text, inner_w_px)
     } else {
         std::iter::once(0..text.len()).collect()
     };
@@ -109,16 +125,22 @@ pub fn draw_cell_text(
         return;
     }
 
-    let metrics = fonts.measure(font_id, size_px, "");
-    let line_height_px = metrics.line_height;
-    // Число строк много меньше 2^24 — точность f32 достаточна (как в canvas-пути).
+    let metrics = fonts.measure_face(font_id, key, size_px, "");
+    // LO переносит строки по em-боксу (`ascent - descent`). `lineGap` не
+    // сдвигает ни Top, ни Bottom: у Liberation Serif 12 его 0.509766 pt —
+    // ровно постоянный residual страниц 5–6 при ошибочном вычитании у Bottom.
+    // Center центрирует сами em-боксы.
+    let em_height_px = metrics.ascent - metrics.descent;
+    // Число строк много меньше 2^24 — точность f32 достаточна.
     #[allow(clippy::cast_precision_loss)]
-    let block_h_px = line_height_px * lines.len() as f32;
-    let first_top_px = match style.vertical {
-        VerticalAlign::Top => rect.y + padding_px,
-        VerticalAlign::Center => rect.y + (rect.h - block_h_px) / 2.0,
+    let em_block_h_px = em_height_px * lines.len() as f32;
+    #[allow(clippy::cast_precision_loss)]
+    let preceding_lines_h_px = em_height_px * (lines.len() - 1) as f32;
+    let first_baseline_px = match style.vertical {
+        VerticalAlign::Top => rect.y + padding_px + metrics.ascent,
+        VerticalAlign::Center => rect.y + (rect.h - em_block_h_px) / 2.0 + metrics.ascent,
         VerticalAlign::Bottom | VerticalAlign::Justify | VerticalAlign::Distributed => {
-            rect.y + rect.h - padding_px - block_h_px
+            rect.y + rect.h - padding_px + metrics.descent - preceding_lines_h_px
         }
     };
 
@@ -134,17 +156,14 @@ pub fn draw_cell_text(
 
     for (index, range) in lines.iter().enumerate() {
         let line = &text[range.clone()];
-        let width_px = measure_text(fonts, font_id, size_px, line);
+        let width_px = measure_text_face(fonts, font_id, key, size_px, line);
         let line_x_px = match style.align {
             TextAlign::Center => rect.x + (rect.w - width_px) / 2.0,
             TextAlign::Right => rect.x + rect.w - padding_px - width_px,
             TextAlign::Left | TextAlign::Justify => rect.x + padding_px,
         };
         #[allow(clippy::cast_precision_loss)]
-        let line_top_px = first_top_px + line_height_px * index as f32;
-        // PDF ставит текст по базовой линии, а раскладка знает верх строки:
-        // подъём берётся из метрик того же шрифта.
-        let baseline_px = line_top_px + metrics.ascent;
+        let baseline_px = first_baseline_px + em_height_px * index as f32;
         let cursor_x_pt = page.px_to_pt(line_x_px) + page.origin_x_pt();
         let baseline_y_pt = page.y_px_to_pt(baseline_px) + page.origin_y_pt();
 
@@ -159,7 +178,7 @@ pub fn draw_cell_text(
             },
         });
         ops.push(Op::SetFontSize {
-            size: Pt(style.font_size_pt * page.scale()),
+            size: Pt(font_size_pt * page.scale()),
             font: pdf_font.clone(),
         });
         ops.push(Op::WriteText {
@@ -178,10 +197,28 @@ mod tests {
     use super::*;
     use crate::options::PageConfig;
 
+    fn test_fonts() -> FontRegistry {
+        let mut fonts = FontRegistry::new(16);
+        for (family, file) in [
+            ("Liberation Sans", "liberationsans-regular.ttf"),
+            ("Liberation Serif", "liberationserif-regular.ttf"),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packages/fonts/fonts")
+                .join(file);
+            let bytes =
+                std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            fonts
+                .register_family(family, bytes)
+                .unwrap_or_else(|error| panic!("{family}: {error}"));
+        }
+        fonts
+    }
+
     fn style() -> CellStyle {
         CellStyle {
-            family: None,
-            font_size_pt: 11.0,
+            family: Some("Liberation Sans".to_owned()),
+            font_size_pt: 10.0,
             text_color: crate::styles::Color(0x0000_00ff),
             fill: None,
             align: TextAlign::Left,
@@ -197,7 +234,7 @@ mod tests {
 
     /// Сколько строк текста попало в операции — по одному `BT` на строку.
     fn lines_at(scale: f32) -> usize {
-        let mut fonts = FontRegistry::new(16);
+        let mut fonts = test_fonts();
         let page = PageGeometry::new(&PageConfig {
             scale,
             ..PageConfig::default()
@@ -244,5 +281,194 @@ mod tests {
         assert!(full > 1, "строка должна переноситься, а строк {full}");
         assert_eq!(lines_at(0.3), full, "масштаб 30 % изменил перенос");
         assert_eq!(lines_at(0.1), full, "масштаб 10 % изменил перенос");
+    }
+
+    /// Нарисовать текст и вернуть базовые линии в пикселях раскладки.
+    fn baselines(
+        style: &CellStyle,
+        text: &str,
+        rect: RectPx,
+    ) -> (Vec<f32>, doc_converter_render::font::TextMetrics) {
+        let mut fonts = test_fonts();
+        let page = PageGeometry::new(&PageConfig::default());
+        let mut ops = Vec::new();
+        draw_cell_text(
+            &mut ops,
+            &mut fonts,
+            &FontId("F1".to_owned()),
+            &page,
+            text,
+            style,
+            rect,
+            None,
+        );
+        let font_id = fonts.resolve_family(style.family.as_deref());
+        let metrics = fonts.measure_face(
+            font_id,
+            FontFaceKey::REGULAR,
+            quantize_font_size_pt(style.font_size_pt) * PX_PER_POINT,
+            "",
+        );
+        let baselines = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::SetTextCursor { pos } => {
+                    let from_top_pt = page.height_pt() - pos.y.0 - page.origin_y_pt();
+                    Some(from_top_pt / page.scale() * PX_PER_POINT)
+                }
+                _ => None,
+            })
+            .collect();
+        (baselines, metrics)
+    }
+
+    fn assert_px(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 1e-4,
+            "baseline {actual}, ожидалось {expected}"
+        );
+    }
+
+    #[test]
+    fn font_size_quantization_matches_lo_tf_operators() {
+        for (input, expected) in [
+            (10.0, 10.006_299),
+            (11.0, 10.998_425),
+            (12.0, 11.990_551),
+            (12.75, 12.812_598),
+        ] {
+            assert_px(quantize_font_size_pt(input), expected);
+        }
+    }
+
+    #[test]
+    fn print_scale_multiplies_the_quantized_font_size() {
+        let mut fonts = test_fonts();
+        let page = PageGeometry::new(&PageConfig {
+            scale: 0.8,
+            ..PageConfig::default()
+        });
+        let mut style = style();
+        style.font_size_pt = 12.0;
+        style.wrap = false;
+        let mut ops = Vec::new();
+        draw_cell_text(
+            &mut ops,
+            &mut fonts,
+            &FontId("F1".to_owned()),
+            &page,
+            "Scale",
+            &style,
+            RectPx {
+                x: 10.0,
+                y: 20.0,
+                w: 140.0,
+                h: 30.0,
+            },
+            None,
+        );
+        let actual = ops
+            .iter()
+            .find_map(|op| match op {
+                Op::SetFontSize { size, .. } => Some(size.0),
+                _ => None,
+            })
+            .expect("размер шрифта записан");
+        assert_px(actual, quantize_font_size_pt(12.0) * 0.8);
+    }
+
+    #[test]
+    fn top_baselines_use_padding_ascent_and_em_box_pitch() {
+        let rect = RectPx {
+            x: 10.0,
+            y: 20.0,
+            w: 140.0,
+            h: 83.0,
+        };
+        let (baselines, metrics) = baselines(&style(), "Top1\nTop2", rect);
+
+        assert_eq!(baselines.len(), 2);
+        let em_height = metrics.ascent - metrics.descent;
+        assert!(
+            metrics.line_height > em_height,
+            "у probe-шрифта есть lineGap"
+        );
+        for (index, baseline) in baselines.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let expected = rect.y + TEXT_PADDING_PX + metrics.ascent + em_height * index as f32;
+            assert_px(*baseline, expected);
+        }
+    }
+
+    #[test]
+    fn center_baselines_center_em_boxes_without_line_gap() {
+        let mut style = style();
+        style.vertical = VerticalAlign::Center;
+        let rect = RectPx {
+            x: 10.0,
+            y: 20.0,
+            w: 140.0,
+            h: 83.0,
+        };
+        let (baselines, metrics) = baselines(&style, "Center1\nCenter2\nCenter3", rect);
+
+        assert_eq!(baselines.len(), 3);
+        let em_height = metrics.ascent - metrics.descent;
+        let first = rect.y + (rect.h - 3.0 * em_height) / 2.0 + metrics.ascent;
+        for (index, baseline) in baselines.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let expected = first + em_height * index as f32;
+            assert_px(*baseline, expected);
+        }
+    }
+
+    #[test]
+    fn nonwrapped_serif_bottom_ignores_line_gap() {
+        let mut style = style();
+        style.family = Some("Liberation Serif".to_owned());
+        style.font_size_pt = 12.0;
+        style.vertical = VerticalAlign::Bottom;
+        style.wrap = false;
+        let rect = RectPx {
+            x: 10.0,
+            y: 20.0,
+            w: 140.0,
+            h: 20.0,
+        };
+        let (baselines, metrics) = baselines(&style, "1", rect);
+
+        assert_eq!(baselines.len(), 1);
+        assert!(metrics.descent < 0.0, "descent шрифта отрицателен");
+        let em_height = metrics.ascent - metrics.descent;
+        assert!(
+            metrics.line_height - em_height > 0.5,
+            "lineGap Serif 12 ненулевой"
+        );
+        assert_px(
+            baselines[0],
+            rect.y + rect.h - TEXT_PADDING_PX + metrics.descent,
+        );
+    }
+
+    #[test]
+    fn wrapped_bottom_text_anchors_last_em_box_and_steps_by_em_height() {
+        let mut style = style();
+        style.vertical = VerticalAlign::Bottom;
+        let rect = RectPx {
+            x: 10.0,
+            y: 20.0,
+            w: 140.0,
+            h: 83.0,
+        };
+        let (baselines, metrics) = baselines(&style, "Bottom1\nBottom2\nBottom3", rect);
+
+        assert_eq!(baselines.len(), 3);
+        let em_height = metrics.ascent - metrics.descent;
+        let last = rect.y + rect.h - TEXT_PADDING_PX + metrics.descent;
+        for (index, baseline) in baselines.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let expected = last - em_height * (baselines.len() - 1 - index) as f32;
+            assert_px(*baseline, expected);
+        }
     }
 }

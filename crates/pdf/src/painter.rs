@@ -22,7 +22,7 @@ use std::io::Write;
 
 use doc_converter_render::display_list::Color;
 use doc_converter_render::font::{
-    FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_ID,
+    FontFaceKey, FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_ID,
 };
 use doc_converter_render::text_measure::measure_text;
 use doc_converter_xlsx::layout::{SheetLayout, PX_PER_POINT};
@@ -83,7 +83,7 @@ pub fn export_with_fonts(
     book: &Workbook,
     sheet_index: usize,
     options: &PdfOptions,
-    extra_fonts: &[(String, Vec<u8>)],
+    extra_fonts: &[(String, FontFaceKey, Vec<u8>)],
 ) -> Result<Vec<u8>, PdfError> {
     let mut pdf = Vec::new();
     export_to_with_fonts(book, sheet_index, options, extra_fonts, &mut pdf)?;
@@ -108,7 +108,7 @@ pub fn export_to_with_fonts<W: Write>(
     book: &Workbook,
     sheet_index: usize,
     options: &PdfOptions,
-    extra_fonts: &[(String, Vec<u8>)],
+    extra_fonts: &[(String, FontFaceKey, Vec<u8>)],
     out: &mut W,
 ) -> Result<(), PdfError> {
     export_book_to(book, &[sheet_index], options, extra_fonts, out)
@@ -517,6 +517,7 @@ fn draw_page(
                 size_px,
                 text::inner_width_px(rect),
                 painted.style.family.as_deref(),
+                FontFaceKey::of(painted.style.bold, painted.style.italic),
                 registry,
             );
         }
@@ -1032,15 +1033,15 @@ pub(crate) fn export_book_to<W: Write>(
     book: &Workbook,
     sheets: &[usize],
     options: &PdfOptions,
-    extra_fonts: &[(String, Vec<u8>)],
+    extra_fonts: &[(String, FontFaceKey, Vec<u8>)],
     out: &mut W,
 ) -> Result<(), PdfError> {
     // Регистрация до подготовки и обоих проходов отрисовки: числа, переносы,
     // метрики строк и выравнивание обязаны измеряться уже нужной гарнитурой.
     let mut metric_registry = FontRegistry::new(DEFAULT_FONT_CACHE);
-    for (family, bytes) in extra_fonts {
+    for (family, key, bytes) in extra_fonts {
         metric_registry
-            .register_family(family, bytes.clone())
+            .register_face(family, *key, bytes.clone())
             .map_err(|err| PdfError::Font(format!("{family}: {err}")))?;
     }
     let (mut prepared, title, mut registry) = prepare_book(book, sheets, options)?;
@@ -1203,11 +1204,18 @@ fn write_book<W: Write>(
     // уже раздал имена. У дополнительного семейства один файл на все начертания;
     // у Carlito остаются четыре штатных файла.
     for (family, face) in embedded.ordered_faces() {
-        let bytes = if family.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY) {
+        // Умолчание без замены — штатные файлы Carlito (у начертаний свои
+        // файлы); замена (`register_family("Carlito", …)` или алиас `Calibri`)
+        // берётся из реестра лицом того же начертания, как и прочие
+        // дополнительные семейства. Иначе метрики уже считались по замене,
+        // а в PDF попали бы другие глифы.
+        let bytes = if family.eq_ignore_ascii_case(DEFAULT_FONT_FAMILY)
+            && !metric_registry.default_replaced()
+        {
             face.bytes()
         } else {
             metric_registry
-                .family_bytes(family)
+                .family_face_bytes(family, face.key())
                 .unwrap_or_else(|| face.bytes())
         };
         let used = glyphs

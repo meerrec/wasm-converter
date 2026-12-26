@@ -33,6 +33,7 @@ function fakeHandle(): XlsxViewerHandle {
     hyperlinkAt: vi.fn(),
     setCellText: vi.fn(),
     registerFont: vi.fn(),
+    registerFontFace: vi.fn(),
     getSelection: vi.fn(() => null),
     setSelection: vi.fn(),
     restoreSelection: vi.fn(),

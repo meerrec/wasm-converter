@@ -29,7 +29,13 @@ npm install @meerrec/fonts
 | Carlito (bold-italic) | Carlito | `fonts/carlito-bolditalic-subset.ttf` | совпадают |
 | Noto Naskh Arabic | Noto Naskh Arabic | `fonts/NotoNaskhArabic-Regular.ttf` | — |
 | Arial | Arimo | `fonts/arimo-regular.ttf` | совпадают |
+| Arial (bold) | Arimo | `fonts/arimo-bold.ttf` | совпадают |
+| Arial (italic) | Arimo | `fonts/arimo-italic.ttf` | совпадают |
+| Arial (bold-italic) | Arimo | `fonts/arimo-bolditalic.ttf` | совпадают |
 | Times New Roman | Tinos | `fonts/tinos-regular.ttf` | совпадают |
+| Times New Roman (bold) | Tinos | `fonts/tinos-bold.ttf` | совпадают |
+| Times New Roman (italic) | Tinos | `fonts/tinos-italic.ttf` | совпадают |
+| Times New Roman (bold-italic) | Tinos | `fonts/tinos-bolditalic.ttf` | совпадают |
 | Georgia | Gelasio | `fonts/gelasio-regular.ttf` | совпадают |
 | Segoe UI | Selawik | `fonts/selawik-regular.ttf` | совпадают |
 | Cambria | Caladea | `fonts/caladea-regular.ttf` | расходятся |
@@ -70,8 +76,11 @@ NSimSun так же делят один Noto Serif SC без слияния ис
 Carlito — те же байты, что вшиты в `doc-converter-render` (подрезка
 `scripts/subset-fonts.sh`, ADR-0009): экран и PDF меряют одним файлом. Noto
 Naskh Arabic — полный файл: арабский набор кодпоинтов заранее неизвестен, а
-грузится он по требованию и в бандл не попадает. Arimo, Tinos, Gelasio,
-Caladea, Selawik, DejaVu Sans и EB Garamond подрезаны
+грузится он по требованию и в бандл не попадает. Arimo и Tinos лежат во всех
+четырёх начертаниях (regular, bold, italic, bold-italic — статические файлы
+без `fvar/gvar`, ADR-0068), чтобы гибридная загрузка давала честные лица без
+синтеза bold/italic; остальные заменители (Gelasio, Caladea, Selawik,
+DejaVu Sans и EB Garamond) пока только regular. Все они подрезаны
 `scripts/fetch-font-assets.sh` до того же набора символов, что и Carlito.
 Liberation 2.1.5 и OpenSymbol сохранены байт в байт: у Liberation это исключает
 проблему reserved font name при модификации, у OpenSymbol — потерю symbol/PUA

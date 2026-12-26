@@ -25,8 +25,9 @@ use crate::model::{
     NumId, NumPr, Orientation, PageSize, Paragraph, ParagraphBorders, ParagraphSpacing, PartRef,
     PositionH, PositionV, RFonts, RawPPr, RawRPr, RelFromH, RelFromV, Relationships, Row,
     RowHeight, Run, RunContent, Section, SectionProperties, SectionType, Shading, ShadingPattern,
-    StyleId, TabLeader, TabStop, TabStopKind, Table, TableBorders, TableLayout, TableLook,
-    TableWidth, Toggle, Twips, Underline, VMerge, VertAlign, WrapKind,
+    StyleId, TabLeader, TabStop, TabStopKind, Table, TableBorders, TableHorizontalAnchor,
+    TableLayout, TableLook, TablePosition, TableVerticalAnchor, TableWidth, Toggle, Twips,
+    Underline, VMerge, VertAlign, WrapKind,
 };
 use crate::xml::{
     attr_f32, attr_i32, attr_toggle, attr_u32, attributes, capture_element, find, is_true,
@@ -706,6 +707,8 @@ struct TableParts {
     cell_margins: CellMargins,
     /// Таблица справа налево (`w:tblPr/w:bidiVisual`).
     bidi_visual: bool,
+    /// Плавающее положение (`w:tblPr/w:tblpPr`).
+    position: Option<TablePosition>,
 }
 
 impl Default for TableParts {
@@ -723,6 +726,7 @@ impl Default for TableParts {
             indent: None,
             cell_margins: CellMargins::default(),
             bidi_visual: false,
+            position: None,
         }
     }
 }
@@ -759,6 +763,7 @@ fn parse_table(
         indent: parts.indent,
         cell_margins: parts.cell_margins,
         bidi_visual: parts.bidi_visual,
+        position: parts.position,
     })
 }
 
@@ -873,6 +878,7 @@ fn parse_tbl_pr(
         let attrs = attributes(element, part)?;
         match local_name(element.name().into_inner()) {
             b"tblStyle" => parts.style_ref = find(&attrs, "val").map(StyleId::new),
+            b"tblpPr" => parts.position = Some(parse_table_position(&attrs, ctx, part)?),
             b"tblLayout" => parts.layout = parse_table_layout(&attrs, ctx, part)?,
             b"tblW" => parts.width = parse_table_width(&attrs, ctx, part)?,
             b"tblBorders" => {
@@ -908,6 +914,50 @@ fn parse_tbl_pr(
             }
         }
     }
+}
+
+/// Плавающее положение таблицы из `w:tblpPr`.
+///
+/// `leftFromText`/`rightFromText` и специальные выравнивания здесь не нужны:
+/// полоса потока уже резервирует место под таблицу, а абсолютные `tblpX`/`tblpY`
+/// переносятся в раскладку без потери точности.
+fn parse_table_position(
+    attrs: &[Attr<'_>],
+    ctx: &mut ParseCtx,
+    part: &str,
+) -> Result<TablePosition> {
+    let horizontal = match find(attrs, "horzAnchor") {
+        Some("margin") => TableHorizontalAnchor::Margin,
+        Some("page") => TableHorizontalAnchor::Page,
+        Some("column") | None => TableHorizontalAnchor::Column,
+        Some(other) => {
+            ctx.warn(
+                WarningKind::InvalidAttribute,
+                part,
+                format!("`w:horzAnchor` `{other}` is unknown, counted as `column`"),
+            )?;
+            TableHorizontalAnchor::Column
+        }
+    };
+    let vertical = match find(attrs, "vertAnchor") {
+        Some("margin") => TableVerticalAnchor::Margin,
+        Some("page") => TableVerticalAnchor::Page,
+        Some("text") | None => TableVerticalAnchor::Text,
+        Some(other) => {
+            ctx.warn(
+                WarningKind::InvalidAttribute,
+                part,
+                format!("`w:vertAnchor` `{other}` is unknown, counted as `text`"),
+            )?;
+            TableVerticalAnchor::Text
+        }
+    };
+    Ok(TablePosition {
+        horizontal,
+        vertical,
+        x: attr_i32(attrs, "tblpX", ctx, part)?.map(Twips::new),
+        y: attr_i32(attrs, "tblpY", ctx, part)?.map(Twips::new),
+    })
 }
 
 /// Разобрать `w:tblGrid`.
@@ -973,6 +1023,7 @@ fn parse_row(
         height: None,
         cant_split: false,
         header: false,
+        grid_before: 0,
     };
     if empty {
         return Ok(row);
@@ -1042,6 +1093,9 @@ fn parse_tr_pr(
         let attrs = attributes(element, part)?;
         match local_name(element.name().into_inner()) {
             b"trHeight" => row.height = parse_row_height(&attrs, ctx, part)?,
+            b"gridBefore" => {
+                row.grid_before = attr_u32(&attrs, "val", ctx, part)?.unwrap_or(0);
+            }
             b"cantSplit" => {
                 row.cant_split = toggle_is_on(attr_toggle(&attrs, ctx, part, "w:cantSplit")?);
             }
@@ -4695,11 +4749,13 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn table_properties_rows_and_cells_are_read() {
         let (body, warnings) = parse_xml(
             r#"<w:tbl>
                  <w:tblPr>
                    <w:tblStyle w:val="TableGrid"/>
+                   <w:tblpPr w:horzAnchor="margin" w:vertAnchor="text" w:tblpX="108" w:tblpY="259"/>
                    <w:tblW w:w="5000" w:type="dxa"/>
                    <w:tblLayout w:type="fixed"/>
                    <w:tblBorders>
@@ -4715,6 +4771,7 @@ mod tests {
                  <w:tr>
                    <w:trPr>
                      <w:trHeight w:val="400" w:hRule="atLeast"/><w:cantSplit/><w:tblHeader/>
+                     <w:gridBefore w:val="2"/>
                    </w:trPr>
                    <w:tc>
                      <w:tcPr>
@@ -4739,6 +4796,15 @@ mod tests {
             Some("TableGrid")
         );
         assert_eq!(table.layout, TableLayout::Fixed);
+        assert_eq!(
+            table.position,
+            Some(TablePosition {
+                horizontal: TableHorizontalAnchor::Margin,
+                vertical: TableVerticalAnchor::Text,
+                x: Some(Twips::new(108)),
+                y: Some(Twips::new(259)),
+            })
+        );
         assert_eq!(table.width, Some(TableWidth::Dxa(Twips::new(5000))));
         assert_eq!(table.jc, Some(Justification::Center));
         assert_eq!(table.indent, Some(Twips::new(120)));
@@ -4774,6 +4840,7 @@ mod tests {
         );
         assert!(row.cant_split);
         assert!(row.header);
+        assert_eq!(row.grid_before, 2);
 
         let cell = &row.cells[0];
         assert_eq!(cell.grid_span, 2);
@@ -4854,7 +4921,7 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_table_parts_warn_and_do_not_break_the_table() {
+    fn unsupported_cell_parts_warn_and_do_not_break_the_table() {
         let (body, warnings) = parse_xml(
             r#"<w:tbl>
                  <w:tblPr><w:tblpPr w:leftFromText="10"/></w:tblPr>
@@ -4863,7 +4930,7 @@ mod tests {
                </w:tbl>"#,
         );
 
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings
             .iter()
             .all(|warning| warning.kind == WarningKind::UnknownElement));

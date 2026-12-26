@@ -67,6 +67,11 @@
 | 0061 | `@meerrec/fonts` — пакет шрифтовых ассетов и открытые заменители гарнитур Microsoft | [`0061-font-asset-package.md`](0061-font-asset-package.md) |
 | 0062 | Полные CJK по требованию, font previews и доступный выбор гарнитуры | [`0062-on-demand-cjk-and-font-previews.md`](0062-on-demand-cjk-and-font-previews.md) |
 | 0063 | Автоматическая загрузка шрифтов, глобальный byte cache и XLSX fonts | [`0063-auto-font-loading-and-xlsx.md`](0063-auto-font-loading-and-xlsx.md) |
+| 0064 | Системные шрифты демо через Local Font Access вместо сетевых ассетов | [`0064-system-fonts-preview.md`](0064-system-fonts-preview.md) |
+| 0065 | Общий источник кернинга пар в `crates/render` и порог `w:kern` для DOCX PDF | [`0065-shared-pair-kerning.md`](0065-shared-pair-kerning.md) |
+| 0066 | `w:jc` в PDF-экспорте DOCX, операторный паритет и `w:kern` в canvas | [`0066-docx-pdf-justify-and-kern-canvas.md`](0066-docx-pdf-justify-and-kern-canvas.md) |
+| 0067 | Линейные метрики DOCX — reference device LibreOffice MSO1 (8640 DPI, `MapTwip`) | [`0067-mso1-reference-device-line-metrics.md`](0067-mso1-reference-device-line-metrics.md) |
+| 0068 | Гибридная загрузка шрифтов: пакетный fallback по умолчанию, системные — при `granted` или явном жесте | [`0068-hybrid-font-loading.md`](0068-hybrid-font-loading.md) |
 
 ADR-0057 — предложение: фиксирует долг из ADR-0056, расширение схемы отложено
 до отдельного решения. ADR-0058 — принято: фикстуры объявляют Carlito,

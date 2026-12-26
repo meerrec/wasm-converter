@@ -516,6 +516,7 @@ fn full_row() -> Row {
         }),
         cant_split: true,
         header: false,
+        grid_before: 0,
     }
 }
 
@@ -559,6 +560,7 @@ fn full_table() -> Table {
             right: Some(Twips::new(108)),
         },
         bidi_visual: true,
+        position: None,
     }
 }
 
@@ -802,6 +804,7 @@ fn full_settings() -> Settings {
             do_not_use_east_asian_break: false,
             use_single_border_for_contiguous_cells: true,
             compat_setting_override_table_style: true,
+            compatibility_mode: None,
             unknown: vec![(
                 "doNotHyphenateCaps".to_owned(),
                 "<w:doNotHyphenateCaps/>".to_owned(),

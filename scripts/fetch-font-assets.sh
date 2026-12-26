@@ -64,7 +64,12 @@ mkdir -p "$TMP/src" "$TMP/subset" "$TMP/full" "$TMP/preview" "$TMP/liberation" "
 # не усечённое тело, а подрезанный файл обязан воспроизводиться байт в байт.
 fetch() {
   local url=$1 out=$2 want=$3
-  curl -fsSL --retry 3 -o "$out" "$url"
+  # --speed-limit/--speed-time: raw.githubusercontent периодически «вешает»
+  # соединение на несколько КБ; обрыв по низкой скорости с --retry 4 открывает
+  # свежее соединение к другому краю CDN вместо минутного зависания. На байты
+  # результата флаги не влияют — их гарантирует сверка sha256 ниже.
+  curl -fsSL --retry 4 --connect-timeout 15 --speed-limit 10240 --speed-time 20 \
+    -o "$out" "$url"
   local got
   got=$(sha256 "$out" | awk '{print $1}')
   [ "$got" = "$want" ] || {
@@ -84,12 +89,20 @@ TINOS_OFL_COMMIT=4106aab86ddefe26d58a69745e04ae9479d22993
 # Arimo — метрический заменитель Arial: advance совпадает до единицы.
 fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/arimo/Arimo%5Bwght%5D.ttf" \
   "$TMP/src/Arimo.ttf" e43898b143ec826ac8cb4034816458a7047fbe0836558de2a1f8c6223ae3e0ca
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/arimo/Arimo-Italic%5Bwght%5D.ttf" \
+  "$TMP/src/Arimo-Italic.ttf" a80fc54fd0233c1dfe298577c4d00f5ae81d5bb83510975e473c47e699b7f4ed
 fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/arimo/OFL.txt" \
   "$TMP/src/OFL-Arimo.txt" 11cce536cd2f3864d767003af5dcd739e2e15818cf2279b6175edeadd3960992
 
 # Tinos — метрический заменитель Times New Roman.
 fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/tinos/Tinos-Regular.ttf" \
   "$TMP/src/Tinos-Regular.ttf" 60a0e8ef0c04dd5dd69ffe91025fa2ae5836cbd35600a82ba031977557e2cb61
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/tinos/Tinos-Bold.ttf" \
+  "$TMP/src/Tinos-Bold.ttf" 393269dbab8899f938db19783eca5eac92eb431f7ae0ab45b8349ca895f1a06b
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/tinos/Tinos-Italic.ttf" \
+  "$TMP/src/Tinos-Italic.ttf" 5942266ed398b155d7dc23e36833e7ec6be988f2439bdbeb8ef1bede808eaa91
+fetch "$GOOGLE_FONTS/$GOOGLE_FONTS_COMMIT/ofl/tinos/Tinos-BoldItalic.ttf" \
+  "$TMP/src/Tinos-BoldItalic.ttf" a5de79f0fe863ea0954757acb3d47b3ccd0a930ce3dd5b97230cd3866790a06e
 fetch "https://raw.githubusercontent.com/googlefonts/tinos/$TINOS_OFL_COMMIT/OFL.txt" \
   "$TMP/src/OFL-Tinos.txt" cb3382d4643e8b02c12e322c220a3c76a5020d667e4fd4e7c75e744cca6caa6b
 
@@ -324,6 +337,71 @@ for source, name, wght in JOBS:
     missing = sorted(expected - cmap)
     print(
         f"{name}: {len(cmap)} кодпоинтов, нет {len(missing)} из набора, "
+        f"advance {advance_sum(out_dir / name):.4f} em на 40 символах"
+    )
+
+
+# Полные четырёхлицевые наборы метрических заменителей (ADR-0068): только
+# Arimo (Arial) и Tinos (Times New Roman). Для Arimo Bold инстансируется из
+# upright variable wght=700, Italic/BoldItalic — из Arimo-Italic[wght] при
+# wght=400/700; Tinos берётся статическим. FontTools 4.66.1 при инстанцировании
+# не обновляет имена и macStyle, поэтому фиксируем их явно — иначе Bold
+# назывался бы «Arimo Regular».
+# (источник, имя результата, wght или None, family, subfamily, PS-суффикс, macStyle)
+FACE_JOBS = [
+    ("Arimo.ttf", "arimo-bold.ttf", 700, "Arimo", "Bold", "Bold", 1),
+    ("Arimo-Italic.ttf", "arimo-italic.ttf", 400, "Arimo", "Italic", "Italic", 2),
+    ("Arimo-Italic.ttf", "arimo-bolditalic.ttf", 700, "Arimo", "Bold Italic", "BoldItalic", 3),
+    ("Tinos-Bold.ttf", "tinos-bold.ttf", None, "Tinos", "Bold", "Bold", 1),
+    ("Tinos-Italic.ttf", "tinos-italic.ttf", None, "Tinos", "Italic", "Italic", 2),
+    ("Tinos-BoldItalic.ttf", "tinos-bolditalic.ttf", None, "Tinos", "Bold Italic", "BoldItalic", 3),
+]
+
+for source, name, wght, family, subfamily, ps_suffix, mac_style in FACE_JOBS:
+    font = TTFont(src_dir / source)
+    if wght is not None and "fvar" in font:
+        font = instantiateVariableFont(font, {"wght": wght}, inplace=True)
+    weight_class = 700 if mac_style & 1 else 400
+    labels = {
+        1: family,
+        2: subfamily,
+        4: f"{family} {subfamily}",
+        6: f"{family}-{ps_suffix}",
+        16: family,
+        17: subfamily,
+    }
+    if family == "Arimo":
+        version_id = (font["name"].getDebugName(3) or "1.341").split(";")[0]
+        labels[3] = f"{version_id};GOOG;Arimo-{ps_suffix}"
+    for record in font["name"].names:
+        value = labels.get(record.nameID)
+        if value is not None:
+            record.string = value.encode(record.getEncoding())
+    font["OS/2"].usWeightClass = weight_class
+    font["head"].macStyle = mac_style
+    fs_selection = font["OS/2"].fsSelection & ~(0x01 | 0x20 | 0x40)
+    if mac_style & 1:
+        fs_selection |= 0x20  # BOLD
+    if mac_style & 2:
+        fs_selection |= 0x01  # ITALIC
+    if mac_style == 0:
+        fs_selection |= 0x40  # REGULAR
+    font["OS/2"].fsSelection = fs_selection
+
+    if "fvar" in font or "gvar" in font:
+        raise RuntimeError(f"{name}: вариативные таблицы остались после инстанцирования")
+    subsetter = Subsetter()
+    subsetter.populate(unicodes=expected)
+    subsetter.subset(font)
+    if "fvar" in font or "gvar" in font:
+        raise RuntimeError(f"{name}: вариативные таблицы остались после подрезки")
+    font.recalcTimestamp = False
+    font["head"].modified = 0
+    font.save(out_dir / name)
+    saved = TTFont(out_dir / name)
+    print(
+        f"{name}: {len(saved.getBestCmap())} кодпоинтов, "
+        f"family={saved['name'].getDebugName(1)}, subfamily={saved['name'].getDebugName(2)}, "
         f"advance {advance_sum(out_dir / name):.4f} em на 40 символах"
     )
 PY

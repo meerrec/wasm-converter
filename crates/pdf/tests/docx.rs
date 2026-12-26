@@ -15,10 +15,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use doc_converter_docx::layout::{layout_document, LayoutItem, LayoutOptions, PageLayout};
-use doc_converter_docx::{BlockItem, Document, Inline, Margins, PageSize, Toggle, Twips};
+use doc_converter_docx::{
+    BlockItem, Color, Document, HalfPoint, Inline, Margins, PageSize, Toggle, Twips, Underline,
+};
 use doc_converter_pdf::{PdfExporter, PdfOptions};
-use doc_converter_render::font::{FontRegistry, DEFAULT_FONT_CACHE};
+use doc_converter_render::font::{FontFaceKey, FontRegistry, DEFAULT_FONT_CACHE};
 use lopdf::Document as Pdf;
+use skrifa::raw::TableProvider;
 
 /// Пикселей раскладки в точке PDF: 96 dpi против 72 dpi.
 const PX_PER_POINT: f32 = 96.0 / 72.0;
@@ -169,12 +172,15 @@ fn text_runs(pdf: &Pdf, page: lopdf::ObjectId) -> Vec<(String, String)> {
     let content = pdf.get_page_content(page);
     let text = String::from_utf8_lossy(&content);
 
-    // Операторы `Tf`/`Tj` идут в потоке по порядку; в hex-строке ни `T`, ни
-    // `j` встретиться не могут (это не hex-цифры), поэтому слияние позиций
-    // токенов даёт настоящую последовательность прогонов.
+    // Операторы `Tf`/`Tj`/`TJ` идут в потоке по порядку; в hex-строке ни `T`,
+    // ни `j`/`J` встретиться не могут (это не hex-цифры), поэтому слияние
+    // позиций токенов даёт настоящую последовательность прогонов. `TJ` — то же
+    // показ текста, но с числовыми поправками между сегментами: их hex-строки
+    // склеиваются в один прогон, числа пропускаются.
     let mut events: Vec<(usize, &str)> = Vec::new();
     events.extend(text.match_indices("Tf"));
     events.extend(text.match_indices("Tj"));
+    events.extend(text.match_indices("TJ"));
     events.sort_by_key(|(at, _)| *at);
 
     let mut runs = Vec::new();
@@ -190,20 +196,26 @@ fn text_runs(pdf: &Pdf, page: lopdf::ObjectId) -> Vec<(String, String)> {
             }
             continue;
         }
-        let Some(open) = text[..at].rfind('<') else {
-            continue;
+        // До `Tj` — одна hex-строка, до `TJ` — массив `[<…>число<…>…]`.
+        let start = if token == "TJ" {
+            text[..at].rfind('[').map_or(0, |open| open + 1)
+        } else {
+            text[..at].rfind('<').unwrap_or(0)
         };
-        let Some(close) = text[open..at].find('>') else {
-            continue;
-        };
-        let hex = &text[open + 1..open + close];
+        let segment = &text[start..at];
         let mut decoded = String::new();
-        for pair in hex.as_bytes().chunks(4) {
-            let Ok(code) = u16::from_str_radix(&String::from_utf8_lossy(pair), 16) else {
+        for (open, _) in segment.match_indices('<') {
+            let Some(close) = segment[open..].find('>') else {
                 continue;
             };
-            if let Some(ch) = cmaps.get(&font).and_then(|map| map.get(&code)) {
-                decoded.push(*ch);
+            let hex = &segment[open + 1..open + close];
+            for pair in hex.as_bytes().chunks(4) {
+                let Ok(code) = u16::from_str_radix(&String::from_utf8_lossy(pair), 16) else {
+                    continue;
+                };
+                if let Some(ch) = cmaps.get(&font).and_then(|map| map.get(&code)) {
+                    decoded.push(*ch);
+                }
             }
         }
         runs.push((font.clone(), decoded));
@@ -704,7 +716,7 @@ fn embedded_programs(pdf: &Pdf) -> Vec<Vec<u8>> {
 }
 
 /// Экспорт с дополнительными гарнитурами.
-fn export_with(doc: &Document, fonts: &[(String, Vec<u8>)]) -> Vec<u8> {
+fn export_with(doc: &Document, fonts: &[(String, FontFaceKey, Vec<u8>)]) -> Vec<u8> {
     PdfExporter::new(PdfOptions::default())
         .export_docx_with_fonts(doc, fonts)
         .expect("документ с гарнитурами экспортируется")
@@ -728,13 +740,145 @@ fn set_first_run_family(doc: &mut Document, family: &str) {
 }
 
 #[test]
+fn underline_emits_one_rule_with_layout_geometry_and_run_color() {
+    let mut doc = document("fonts/system_font_fallback.docx");
+    let Some(BlockItem::Paragraph(paragraph)) = doc.body.items.first_mut() else {
+        panic!("фикстура начинается с абзаца");
+    };
+    let Some(Inline::Run(run)) = paragraph.runs.first_mut() else {
+        panic!("у абзаца есть run");
+    };
+    run.rpr.u = Some(Underline::Single);
+    run.rpr.color = Some(Color::Rgb(0x12_34_56));
+    run.rpr.sz = Some(HalfPoint::new(24));
+
+    let laid_out = layout(&doc);
+    let first_line = laid_out.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            LayoutItem::Paragraph {
+                rect,
+                underline,
+                fragments,
+                ..
+            } => Some((rect, underline, fragments)),
+            _ => None,
+        })
+        .expect("первая строка разложена");
+    let (expected_x_px, expected_width_px) = if first_line.2.is_empty() {
+        assert!(*first_line.1, "w:u дошёл до строки");
+        (first_line.0.x, first_line.0.width)
+    } else {
+        let underlined: Vec<_> = first_line
+            .2
+            .iter()
+            .filter(|fragment| fragment.underline)
+            .collect();
+        assert_eq!(
+            underlined.len(),
+            1,
+            "только первый прогон подчёркнут, без линии всей строки"
+        );
+        (first_line.0.x + underlined[0].x, underlined[0].width)
+    };
+
+    let bytes = export(&doc);
+    let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
+    let page = *pdf.get_pages().values().next().expect("страница есть");
+    let content = lopdf::content::Content::decode(&pdf.get_page_content(page))
+        .expect("операции страницы разбираются");
+    fn number(object: &lopdf::Object) -> f32 {
+        match object {
+            lopdf::Object::Real(value) => *value,
+            lopdf::Object::Integer(value) => *value as f32,
+            other => panic!("координата не число: {other:?}"),
+        }
+    }
+    #[derive(Debug)]
+    struct Stroke {
+        from: (f32, f32),
+        to: (f32, f32),
+        width: f32,
+        rgb: Option<(f32, f32, f32)>,
+        text_baseline_y: Option<f32>,
+    }
+    let mut strokes = Vec::new();
+    let mut path = Vec::new();
+    let mut width = 1.0;
+    let mut rgb = None;
+    let mut text_baseline_y = None;
+    for op in &content.operations {
+        match op.operator.as_str() {
+            "Td" => text_baseline_y = Some(number(&op.operands[1])),
+            "RG" => {
+                rgb = Some((
+                    number(&op.operands[0]),
+                    number(&op.operands[1]),
+                    number(&op.operands[2]),
+                ));
+            }
+            "w" => width = number(&op.operands[0]),
+            "m" => {
+                path.clear();
+                path.push((number(&op.operands[0]), number(&op.operands[1])));
+            }
+            "l" => path.push((number(&op.operands[0]), number(&op.operands[1]))),
+            "S" if path.len() == 2 => strokes.push(Stroke {
+                from: path[0],
+                to: path[1],
+                width,
+                rgb,
+                text_baseline_y,
+            }),
+            _ => {}
+        }
+    }
+
+    assert_eq!(
+        strokes.len(),
+        1,
+        "один w:u — одна линия, без дубля line + fragment: {strokes:?}"
+    );
+    let stroke = &strokes[0];
+    let close = |actual: f32, expected: f32| {
+        assert!(
+            (actual - expected).abs() < 1e-3,
+            "{actual} != {expected}: {stroke:?}"
+        );
+    };
+    close(stroke.from.0, expected_x_px / PX_PER_POINT);
+    close(stroke.from.1, stroke.to.1);
+    close(
+        stroke.to.0 - stroke.from.0,
+        expected_width_px / PX_PER_POINT,
+    );
+    close(stroke.width, 0.6);
+    close(
+        stroke.text_baseline_y.expect("текст перед линией") - stroke.from.1,
+        1.2,
+    );
+    let (red, green, blue) = stroke.rgb.expect("цвет подчёркивания");
+    close(red, 0x12 as f32 / 255.0);
+    close(green, 0x34 as f32 / 255.0);
+    close(blue, 0x56 as f32 / 255.0);
+}
+
+#[test]
 fn extra_family_is_embedded_and_used_by_its_runs() {
     let mut doc = document("fonts/system_font_fallback.docx");
     set_first_run_family(&mut doc, "Test Family");
 
     let bold = doc_converter_render::font::bold_font_bytes();
     let custom = rename_family(bold, "Test Family", "TestFamily-Regular");
-    let bytes = export_with(&doc, &[("Test Family".to_owned(), custom.clone())]);
+    let bytes = export_with(
+        &doc,
+        &[(
+            "Test Family".to_owned(),
+            FontFaceKey::REGULAR,
+            custom.clone(),
+        )],
+    );
     let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
 
     let names = base_fonts(&pdf);
@@ -806,8 +950,8 @@ fn two_extra_families_embed_distinct_programs() {
     let bytes = export_with(
         &doc,
         &[
-            ("Test Family".to_owned(), first),
-            ("Second Family".to_owned(), second),
+            ("Test Family".to_owned(), FontFaceKey::REGULAR, first),
+            ("Second Family".to_owned(), FontFaceKey::REGULAR, second),
         ],
     );
     let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
@@ -824,6 +968,98 @@ fn two_extra_families_embed_distinct_programs() {
         unique.len(),
         programs.len(),
         "каждая гарнитура встроена своей программой, а не копией Carlito"
+    );
+}
+
+/// Назвать первый run первого абзаца гарнитурой `family` и начертанием.
+fn set_first_run_face(doc: &mut Document, family: &str, bold: bool, italic: bool) {
+    set_first_run_family(doc, family);
+    let Some(BlockItem::Paragraph(paragraph)) = doc.body.items.first_mut() else {
+        panic!("фикстура начинается с абзаца");
+    };
+    let Some(Inline::Run(run)) = paragraph.runs.first_mut() else {
+        panic!("у абзаца есть run");
+    };
+    run.rpr.b = Some(Toggle::On);
+    run.rpr.i = Some(Toggle::On);
+    if !bold {
+        run.rpr.b = Some(Toggle::Off);
+    }
+    if !italic {
+        run.rpr.i = Some(Toggle::Off);
+    }
+}
+
+#[test]
+fn four_faces_of_a_family_embed_their_own_programs() {
+    // Лицо выбирается по начертанию прогона: полужирный и курсив — отдельные
+    // файлы, а не синтез из regular. Программы переименованы, чтобы
+    // `/BaseFont` называл именно то лицо, которое просили.
+    let mut doc = document("fonts/system_font_fallback.docx");
+    set_first_run_face(&mut doc, "Test Family", true, true);
+
+    let faces = [
+        (
+            FontFaceKey::REGULAR,
+            "TestFamily-Regular",
+            doc_converter_render::font::default_font_bytes(),
+        ),
+        (
+            FontFaceKey::new(700, doc_converter_render::font::FontStyle::Normal),
+            "TestFamily-Bold",
+            doc_converter_render::font::bold_font_bytes(),
+        ),
+        (
+            FontFaceKey::new(400, doc_converter_render::font::FontStyle::Italic),
+            "TestFamily-Italic",
+            doc_converter_render::font::italic_font_bytes(),
+        ),
+        (
+            FontFaceKey::new(700, doc_converter_render::font::FontStyle::Italic),
+            "TestFamily-BoldItalic",
+            doc_converter_render::font::bold_italic_font_bytes(),
+        ),
+    ];
+    let fonts: Vec<(String, FontFaceKey, Vec<u8>)> = faces
+        .iter()
+        .map(|(key, postscript, bytes)| {
+            (
+                "Test Family".to_owned(),
+                *key,
+                rename_family(bytes, "Test Family", postscript),
+            )
+        })
+        .collect();
+    let bytes = export_with(&doc, &fonts);
+    let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
+    let names = base_fonts(&pdf);
+    assert!(
+        names
+            .iter()
+            .any(|name| name.ends_with("+TestFamily-BoldItalic")),
+        "полужирный курсив встроен своим файлом: {names:?}"
+    );
+
+    // Прогон с `w:b`/`w:i` ссылается на ресурс именно этого лица.
+    let page = *pdf.get_pages().values().next().expect("страница есть");
+    let runs = text_runs(&pdf, page);
+    let page_fonts = pdf.get_page_fonts(page).expect("шрифты страницы");
+    let (resource, _) = runs
+        .iter()
+        .find(|(_, run)| run.contains("Times New Roman"))
+        .expect("строка первого абзаца есть");
+    let font = page_fonts
+        .iter()
+        .find(|(name, _)| name.as_slice() == resource.as_bytes())
+        .map(|(_, font)| *font)
+        .expect("ресурс шрифта есть");
+    let base = font
+        .get(b"BaseFont")
+        .and_then(lopdf::Object::as_name)
+        .expect("у шрифта есть BaseFont");
+    assert!(
+        String::from_utf8_lossy(base).ends_with("+TestFamily-BoldItalic"),
+        "полужирный курсив выведен своим лицом"
     );
 }
 
@@ -848,7 +1084,10 @@ fn noto_fixture_embeds_the_registered_arabic_family() {
     let doc = document("rtl/arabic_noto.docx");
     let bold = doc_converter_render::font::bold_font_bytes();
     let noto = rename_family(bold, "Noto Naskh Arabic", "NotoNaskhArabic-Regular");
-    let bytes = export_with(&doc, &[("Noto Naskh Arabic".to_owned(), noto)]);
+    let bytes = export_with(
+        &doc,
+        &[("Noto Naskh Arabic".to_owned(), FontFaceKey::REGULAR, noto)],
+    );
     let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
     let names = base_fonts(&pdf);
     assert!(
@@ -892,8 +1131,8 @@ fn cjk_runtime_substitutes_embed_noto_subsets_and_preserve_text() {
     let bytes = export_with(
         &doc,
         &[
-            ("Microsoft YaHei".to_owned(), sans),
-            ("NSimSun".to_owned(), serif),
+            ("Microsoft YaHei".to_owned(), FontFaceKey::REGULAR, sans),
+            ("NSimSun".to_owned(), FontFaceKey::REGULAR, serif),
         ],
     );
     let pdf = Pdf::load_mem(&bytes).expect("PDF с CJK-заменителями разбирается lopdf");
@@ -933,10 +1172,230 @@ fn cjk_runtime_substitutes_embed_noto_subsets_and_preserve_text() {
 fn invalid_extra_font_is_an_error() {
     let doc = document("fonts/system_font_fallback.docx");
     let error = PdfExporter::new(PdfOptions::default())
-        .export_docx_with_fonts(&doc, &[("Broken".to_owned(), vec![0, 1, 2, 3])])
+        .export_docx_with_fonts(
+            &doc,
+            &[("Broken".to_owned(), FontFaceKey::REGULAR, vec![0, 1, 2, 3])],
+        )
         .expect_err("битые байты шрифта не должны молча пропускаться");
     assert!(
         error.to_string().contains("invalid font data"),
         "ошибка называет шрифт: {error}"
+    );
+}
+
+/// `kern`-таблица лица превращается в числовые поправки `TJ`, как у LibreOffice.
+///
+/// Тестовый шрифт — Carlito с дописанной `kern`-таблицей формата 0, где одна
+/// пара: первые два глифа строки. Поправка в потоке обязана быть ровно
+/// `-value * 1000 / upem`; GPOS у такого шрифта не читается (есть `kern`),
+/// поэтому число не смешано с другими поправками.
+#[test]
+fn kern_pairs_become_tj_offsets_without_changing_text() {
+    let mut doc = document("fonts/system_font_fallback.docx");
+    set_first_run_family(&mut doc, "Kerned Family");
+    // Кернинг пар в OOXML включается `w:kern`: без него LibreOffice ставит знаки
+    // без поправок. Здесь порог 1 полупункт (0,5 pt), кегль абзаца больше.
+    let Some(BlockItem::Paragraph(paragraph)) = doc.body.items.first_mut() else {
+        panic!("фикстура начинается с абзаца");
+    };
+    let Some(Inline::Run(run)) = paragraph.runs.first_mut() else {
+        panic!("у абзаца есть run");
+    };
+    run.rpr
+        .unknown
+        .push(("kern".to_owned(), "<w:kern w:val=\"1\"/>".to_owned()));
+    let base = doc_converter_render::font::default_font_bytes();
+    let font = skrifa::FontRef::new(base).expect("Carlito разбирается");
+    let upem = f32::from(font.head().expect("head есть").units_per_em());
+    let text = first_paragraph_text(&doc);
+    let charmap = skrifa::MetadataProvider::charmap(&font);
+    let glyphs: Vec<u16> = text
+        .chars()
+        .take(2)
+        .map(|ch| u16::try_from(charmap.map(ch).expect("глиф есть").to_u32()).expect("gid в u16"))
+        .collect();
+    assert_eq!(glyphs.len(), 2, "в первом абзаце есть хотя бы два знака");
+    let kern_value: i16 = -82;
+    let renamed = rename_family(base, "Kerned Family", "KernedFamily-Regular");
+    let kerned_bytes = with_kern_table(&renamed, &[(glyphs[0], glyphs[1], kern_value)]);
+
+    let bytes = export_with(
+        &doc,
+        &[(
+            "Kerned Family".to_owned(),
+            FontFaceKey::REGULAR,
+            kerned_bytes.clone(),
+        )],
+    );
+    let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
+    let page = *pdf.get_pages().values().next().expect("страница есть");
+    let content = lopdf::content::Content::decode(&pdf.get_page_content(page))
+        .expect("операции страницы разбираются");
+
+    let expected = -(f32::from(kern_value)) * 1000.0 / upem;
+    let mut offsets = Vec::new();
+    for op in &content.operations {
+        if op.operator != "TJ" {
+            continue;
+        }
+        let lopdf::Object::Array(items) = &op.operands[0] else {
+            continue;
+        };
+        for item in items {
+            match item {
+                lopdf::Object::Real(value) => offsets.push(*value),
+                lopdf::Object::Integer(value) => offsets.push(*value as f32),
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        offsets.iter().any(|value| (value - expected).abs() < 1e-3),
+        "ожидалась поправка {expected}, в потоке {offsets:?}"
+    );
+    // Поправка `TJ` и ширина раскладки — одна шкала: `measure_face` того же
+    // лица сужает пару на столько же, сколько сдвигает курсор PDF. Иначе
+    // перенос строки разошёлся бы с картинкой.
+    let mut registry = doc_converter_render::font::FontRegistry::new(64);
+    registry.set_pair_kerning(true);
+    let family = registry
+        .register_family("Kerned Family", kerned_bytes)
+        .expect("шрифт с kern регистрируется");
+    let size_px = 11.0 * 96.0 / 72.0;
+    let pair: String = text.chars().take(2).collect();
+    let kerned = registry
+        .measure_face(family, FontFaceKey::REGULAR, size_px, &pair)
+        .width;
+    let separate = registry
+        .measure_face(family, FontFaceKey::REGULAR, size_px, &pair[..1])
+        .width
+        + registry
+            .measure_face(family, FontFaceKey::REGULAR, size_px, &pair[1..])
+            .width;
+    // Ширина сужается (керн отрицателен), а `TJ` сдвигает курсор в обратную
+    // сторону — знак у них противоположный, модуль один.
+    let measured_delta_pt = (separate - kerned) * 72.0 / 96.0;
+    let tj_delta_pt = expected * size_px * 72.0 / 96.0 / 1000.0;
+    assert!(
+        (measured_delta_pt - tj_delta_pt).abs() < 1e-3,
+        "ширина раскладки {measured_delta_pt} pt против TJ {tj_delta_pt} pt"
+    );
+    // Склейка сегментов — тот же текст, что до кернинга: ни знак, ни порядок
+    // не меняются, меняются только позиции.
+    let runs = text_runs(&pdf, page);
+    assert!(
+        runs.iter().any(|(_, run)| run.contains(text.trim_end())),
+        "текст строки сохранился: {runs:?}"
+    );
+}
+
+/// Текст первого абзаца тела: все его run'ы подряд.
+fn first_paragraph_text(doc: &Document) -> String {
+    let Some(BlockItem::Paragraph(paragraph)) = doc.body.items.first() else {
+        panic!("фикстура начинается с абзаца");
+    };
+    paragraph
+        .runs
+        .iter()
+        .filter_map(|inline| match inline {
+            Inline::Run(run) => Some(run),
+            _ => None,
+        })
+        .flat_map(|run| run.content.iter())
+        .filter_map(|content| match content {
+            doc_converter_docx::RunContent::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Добавить к TTF `kern`-таблицу формата 0 с заданными парами.
+///
+/// Таблица дописывается в конец файла, а её запись каталога — сразу за
+/// существующим каталогом: тогда содержимое остальных таблиц не сдвигается и
+/// их смещения остаются верными. Порядок записей каталога не по алфавиту —
+/// `skrifa` и `subsetter` читают таблицы по тегу, а не бинарным поиском.
+fn with_kern_table(base: &[u8], pairs: &[(u16, u16, i16)]) -> Vec<u8> {
+    let mut bytes = base.to_vec();
+    let count = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+    let directory_end = 12 + count * 16;
+    // Каталог растёт на одну запись: место под неё вставляется до содержимого
+    // таблиц, поэтому все смещения увеличиваются на 16.
+    let body_len = 14 + pairs.len() * 6;
+    let mut table = Vec::with_capacity(4 + body_len);
+    table.extend_from_slice(&0_u16.to_be_bytes()); // version
+    table.extend_from_slice(&1_u16.to_be_bytes()); // nTables
+    table.extend_from_slice(&0_u16.to_be_bytes()); // subtable version
+    table.extend_from_slice(&(body_len as u16).to_be_bytes());
+    table.extend_from_slice(&0x0001_u16.to_be_bytes()); // horizontal, format 0
+    table.extend_from_slice(&(pairs.len() as u16).to_be_bytes());
+    table.extend_from_slice(&0_u16.to_be_bytes()); // searchRange (не читается)
+    table.extend_from_slice(&0_u16.to_be_bytes()); // entrySelector
+    table.extend_from_slice(&0_u16.to_be_bytes()); // rangeShift
+    for &(left, right, value) in pairs {
+        table.extend_from_slice(&left.to_be_bytes());
+        table.extend_from_slice(&right.to_be_bytes());
+        table.extend_from_slice(&value.to_be_bytes());
+    }
+    let offset = u32::try_from(bytes.len() + 16).expect("шрифт меньше 4 ГиБ");
+    let length = u32::try_from(table.len()).expect("таблица меньше 4 ГиБ");
+    let mut entry = Vec::with_capacity(16);
+    entry.extend_from_slice(b"kern");
+    entry.extend_from_slice(&0_u32.to_be_bytes()); // checksum не проверяется
+    entry.extend_from_slice(&offset.to_be_bytes());
+    entry.extend_from_slice(&length.to_be_bytes());
+    bytes.splice(directory_end..directory_end, entry);
+    bytes.extend_from_slice(&table);
+    bytes[4..6].copy_from_slice(&((count + 1) as u16).to_be_bytes());
+    for record in 0..count {
+        let at = 12 + record * 16;
+        let old = u32::from_be_bytes(bytes[at + 8..at + 12].try_into().expect("4 байта"));
+        bytes[at + 8..at + 12].copy_from_slice(&(old + 16).to_be_bytes());
+    }
+    bytes
+}
+
+/// Без `w:kern` LibreOffice не кернит, поэтому у шрифта с `kern` строка идёт
+/// одним `Tj` — иначе ширина в PDF разошлась бы с раскладкой, которая тоже
+/// считается без поправок.
+#[test]
+fn without_w_kern_no_tj_offsets_are_emitted() {
+    let doc = document("fonts/system_font_fallback.docx");
+    let mut kerned_doc = doc.clone();
+    set_first_run_family(&mut kerned_doc, "Kerned Family");
+    let base = doc_converter_render::font::default_font_bytes();
+    let font = skrifa::FontRef::new(base).expect("Carlito разбирается");
+    let charmap = skrifa::MetadataProvider::charmap(&font);
+    let text = first_paragraph_text(&doc);
+    let glyphs: Vec<u16> = text
+        .chars()
+        .take(2)
+        .map(|ch| u16::try_from(charmap.map(ch).expect("глиф есть").to_u32()).expect("gid в u16"))
+        .collect();
+    assert_eq!(glyphs.len(), 2);
+    let renamed = rename_family(base, "Kerned Family", "KernedFamily-Regular");
+    let kerned_bytes = with_kern_table(&renamed, &[(glyphs[0], glyphs[1], -82)]);
+    let bytes = export_with(
+        &kerned_doc,
+        &[(
+            "Kerned Family".to_owned(),
+            FontFaceKey::REGULAR,
+            kerned_bytes,
+        )],
+    );
+    let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
+    let page = *pdf.get_pages().values().next().expect("страница есть");
+    let content = lopdf::content::Content::decode(&pdf.get_page_content(page))
+        .expect("операции страницы разбираются");
+    let tj_count = content
+        .operations
+        .iter()
+        .filter(|op| op.operator == "TJ")
+        .count();
+    assert_eq!(tj_count, 0, "без w:kern массивов TJ быть не должно");
+    let runs = text_runs(&pdf, page);
+    assert!(
+        runs.iter().any(|(_, run)| run.contains(text.trim_end())),
+        "текст строки сохранился: {runs:?}"
     );
 }

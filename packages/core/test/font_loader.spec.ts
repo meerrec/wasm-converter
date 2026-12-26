@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clearFontByteCache,
   loadFontsForDocument,
+  type FontFaceKind,
   type FontTarget,
 } from '../src/font_loader.js';
 
@@ -317,5 +318,329 @@ describe('loadFontsForDocument', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(firstTarget.registered).toHaveLength(1);
     expect(secondTarget.registered).toHaveLength(1);
+  });
+});
+
+describe('loadFontsForDocument с faces', () => {
+  const FOUR_FACES: readonly FontFaceKind[] = ['regular', 'bold', 'italic', 'bold-italic'];
+  const BYTES_BY_URL: Record<string, number[]> = {
+    '/fonts/Arial-regular.ttf': [10],
+    '/fonts/Arial-bold.ttf': [20],
+    '/fonts/Arial-italic.ttf': [30],
+    '/fonts/Arial-bold-italic.ttf': [40],
+    '/fonts/Times-bold.ttf': [21],
+  };
+
+  function faceTarget(missing: string[]) {
+    const calls: {
+      kind: 'regular' | 'face';
+      family: string;
+      weight?: 400 | 700;
+      style?: 'normal' | 'italic';
+      bytes: Uint8Array;
+    }[] = [];
+    const failFaces = new Set<string>();
+    let liveMissing = [...missing];
+    let beforeRegister: (() => Promise<void>) | undefined;
+
+    const runGate = async () => {
+      const gate = beforeRegister;
+      beforeRegister = undefined;
+      if (gate !== undefined) await gate();
+    };
+
+    const target: FontTarget = {
+      get missingFonts() {
+        return liveMissing;
+      },
+      registerFont: async (family, bytes) => {
+        await runGate();
+        if (failFaces.has(`${family}:regular`)) throw new Error('regular rejected');
+        const copy = bytes as Uint8Array;
+        calls.push({ kind: 'regular', family, bytes: copy });
+      },
+      registerFontFace: async (family, weight, style, bytes) => {
+        await runGate();
+        const face: FontFaceKind =
+          weight === 700 && style === 'normal'
+            ? 'bold'
+            : weight === 400 && style === 'italic'
+              ? 'italic'
+              : 'bold-italic';
+        if (failFaces.has(`${family}:${face}`)) throw new Error('face rejected');
+        const copy = bytes as Uint8Array;
+        calls.push({ kind: 'face', family, weight, style, bytes: copy });
+      },
+    };
+
+    return {
+      target,
+      calls,
+      failFaces,
+      gateNextRegistration: (gate: () => Promise<void>) => {
+        beforeRegister = gate;
+      },
+      setMissingFonts: (next: string[]) => {
+        liveMissing = next;
+      },
+    };
+  }
+
+  function stubFaceFetch() {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => {
+      urls.push(url);
+      return Promise.resolve(okResponse(BYTES_BY_URL[url] ?? [99]));
+    });
+    return urls;
+  }
+
+  it('legacy: default faces is exactly regular, registerFontFace is not touched', async () => {
+    const { target, calls } = faceTarget(['Arial']);
+    const urls = stubFaceFetch();
+    const registerFaceSpy = vi.spyOn(target, 'registerFontFace');
+    const legacyResolve = vi.fn((family: string) => `/fonts/${family}-regular.ttf`);
+
+    const result = await loadFontsForDocument(target, legacyResolve);
+
+    expect(urls).toEqual(['/fonts/Arial-regular.ttf']);
+    expect(legacyResolve).toHaveBeenCalledTimes(1);
+    expect(legacyResolve).toHaveBeenCalledWith('Arial', 'regular');
+    expect(registerFaceSpy).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      { kind: 'regular', family: 'Arial', bytes: new Uint8Array([10]) },
+    ]);
+    expect(result).toEqual({ loaded: ['Arial'], failed: [], missing: ['Arial'] });
+  });
+
+  it('explicit faces [regular] calls a one-arg resolver with (family, face) safely', async () => {
+    const { target, calls } = faceTarget(['Arial']);
+    stubFaceFetch();
+    const legacyResolve = vi.fn((family: string) => `/fonts/${family}-regular.ttf`);
+
+    const result = await loadFontsForDocument(target, legacyResolve, { faces: ['regular'] });
+
+    expect(legacyResolve).toHaveBeenCalledWith('Arial', 'regular');
+    expect(calls).toHaveLength(1);
+    expect(result.loaded).toEqual(['Arial']);
+    expect(result.failed).toEqual([]);
+  });
+
+  it('resolver with default second parameter or rest args receives all non-regular faces', async () => {
+    for (const rest of [false, true] as const) {
+      const { target, calls } = faceTarget(['Arial']);
+      stubFaceFetch();
+      const seen: [string, FontFaceKind][] = [];
+      const record = (family: string, face: FontFaceKind) => {
+        seen.push([family, face]);
+        return `/fonts/${family}-${face}.ttf`;
+      };
+      const resolver = rest
+        ? (...args: [string, FontFaceKind]) => record(args[0], args[1])
+        : (family: string, face: FontFaceKind = 'regular') => record(family, face);
+
+      const result = await loadFontsForDocument(target, resolver, { faces: FOUR_FACES });
+
+      expect(seen).toEqual([
+        ['Arial', 'regular'],
+        ['Arial', 'bold'],
+        ['Arial', 'italic'],
+        ['Arial', 'bold-italic'],
+      ]);
+      expect(calls).toHaveLength(4);
+      expect(result).toEqual({ loaded: ['Arial'], failed: [], missing: ['Arial'] });
+    }
+  });
+
+  it('4-face: resolves (family, face), fetches parallel, registers sequentially with exact params, bytes and copies', async () => {
+    const { target, calls, gateNextRegistration } = faceTarget(['Arial']);
+    const fetchDeferreds: Record<
+      string,
+      { promise: Promise<Response>; resolve: (value: Response) => void }
+    > = {};
+    for (const url of Object.keys(BYTES_BY_URL)) {
+      fetchDeferreds[url] = deferred<Response>();
+    }
+    const started: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => {
+      started.push(url);
+      return fetchDeferreds[url]!.promise;
+    });
+    const resolveSpy = vi.fn(
+      (family: string, face: FontFaceKind) => `/fonts/${family}-${face}.ttf`,
+    );
+    const firstEntered = deferred<void>();
+    const releaseFirst = deferred<void>();
+    gateNextRegistration(() => {
+      firstEntered.resolve();
+      return releaseFirst.promise;
+    });
+
+    const loading = loadFontsForDocument(target, resolveSpy, { faces: FOUR_FACES });
+    // Все 4 fetch стартуют до разрешения любого ответа и до первой регистрации.
+    expect(started.sort()).toEqual(
+      Object.keys(BYTES_BY_URL)
+        .filter((u) => u.includes('Arial'))
+        .sort(),
+    );
+    expect(calls).toEqual([]);
+
+    for (const url of started) {
+      fetchDeferreds[url]!.resolve(okResponse(BYTES_BY_URL[url]!));
+    }
+    await firstEntered.promise;
+    // Первая регистрация ещё не завершилась — остальные лица не начинались.
+    expect(calls).toEqual([]);
+    releaseFirst.resolve();
+    const result = await loading;
+
+    expect(resolveSpy.mock.calls).toEqual([
+      ['Arial', 'regular'],
+      ['Arial', 'bold'],
+      ['Arial', 'italic'],
+      ['Arial', 'bold-italic'],
+    ]);
+    expect(calls).toEqual([
+      { kind: 'regular', family: 'Arial', bytes: new Uint8Array([10]) },
+      { kind: 'face', family: 'Arial', weight: 700, style: 'normal', bytes: new Uint8Array([20]) },
+      { kind: 'face', family: 'Arial', weight: 400, style: 'italic', bytes: new Uint8Array([30]) },
+      {
+        kind: 'face',
+        family: 'Arial',
+        weight: 700,
+        style: 'italic',
+        bytes: new Uint8Array([40]),
+      },
+    ]);
+    expect(new Set(calls.map((c) => c.bytes)).size).toBe(4);
+    expect(result.loaded).toEqual(['Arial']);
+    expect(result.failed).toEqual([]);
+
+    // Повторный вызов берёт те же байты из кэша, но получает свежие копии.
+    calls[0]!.bytes[0] = 77;
+    const countBefore = calls.length;
+    const second = await loadFontsForDocument(
+      target,
+      resolveSpy,
+      { faces: FOUR_FACES },
+    );
+    expect(second.loaded).toEqual(['Arial']);
+    expect(calls.length).toBe(countBefore + 4);
+    expect(calls[countBefore]!.bytes[0]).toBe(10);
+    expect(calls[countBefore]!.bytes).not.toBe(calls[0]!.bytes);
+  });
+
+  it('missing is the actual target.missingFonts after registrations', async () => {
+    const { target, setMissingFonts } = faceTarget(['Arial']);
+    stubFaceFetch();
+    const originalRegister = target.registerFont.bind(target);
+    target.registerFont = async (family, bytes) => {
+      await originalRegister(family, bytes);
+      setMissingFonts([]);
+    };
+
+    const result = await loadFontsForDocument(target, (family, face) => `/fonts/${family}-${face}.ttf`);
+
+    expect(result.loaded).toEqual(['Arial']);
+    expect(result.missing).toEqual([]);
+  });
+
+  it('one failed face (fetch 404, null URL or registerFontFace reject) fails the family once without duplicates', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (const failure of ['fetch', 'null-url', 'register'] as const) {
+      const { target, failFaces } = faceTarget(['Arial', 'Times']);
+      vi.stubGlobal('fetch', (url: string) =>
+        failure === 'fetch' && url === '/fonts/Arial-italic.ttf'
+          ? Promise.resolve({ ok: false, status: 404, statusText: 'Not Found' } as Response)
+          : Promise.resolve(okResponse(BYTES_BY_URL[url] ?? [55, 66])),
+      );
+      if (failure === 'register') failFaces.add('Arial:bold');
+
+      const result = await loadFontsForDocument(
+        target,
+        (family, face) =>
+          failure === 'null-url' && family === 'Arial' && face === 'bold-italic'
+            ? null
+            : family === 'Arial'
+              ? `/fonts/${family}-${face}.ttf`
+              : '/fonts/Times-bold.ttf',
+        { faces: FOUR_FACES },
+      );
+
+      expect(result.failed, failure).toEqual(['Arial']);
+      expect(result.loaded, failure).toEqual(['Times']);
+      expect(new Set(result.failed).size).toBe(result.failed.length);
+    }
+  });
+
+  it('abort during 4-face registration rejects and never marks family failed', async () => {
+    const controller = new AbortController();
+    const { target, calls } = faceTarget(['Arial']);
+    stubFaceFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const originalFace = target.registerFontFace!.bind(target);
+    target.registerFontFace = async (family, weight, style, bytes) => {
+      await originalFace(family, weight, style, bytes);
+      controller.abort();
+    };
+
+    await expect(
+      loadFontsForDocument(target, (family, face) => `/fonts/${family}-${face}.ttf`, {
+        faces: FOUR_FACES,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    expect(calls).toHaveLength(2);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('without registerFontFace non-regular is an honest failure and regular bytes are never written as bold', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const registered: { family: string; bytes: Uint8Array }[] = [];
+    const target: FontTarget = {
+      missingFonts: ['Arial'],
+      registerFont: (family, bytes) => {
+        registered.push({ family, bytes: bytes as Uint8Array });
+        return Promise.resolve([]);
+      },
+    };
+    stubFaceFetch();
+
+    const result = await loadFontsForDocument(
+      target,
+      (family, face) => `/fonts/${family}-${face}.ttf`,
+      { faces: ['bold', 'regular', 'bold-italic'] },
+    );
+
+    expect(registered).toEqual([{ family: 'Arial', bytes: new Uint8Array([10]) }]);
+    expect(result.loaded).toEqual([]);
+    expect(result.failed).toEqual(['Arial']);
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it('four-face families with missingFonts snapshot are not re-entered when registerFont mutates target.missingFonts', async () => {
+    const missing = ['Arial'];
+    const seen: string[] = [];
+    const target: FontTarget = {
+      get missingFonts() {
+        return missing;
+      },
+      registerFont: () => {
+        missing.push('LateFamily');
+        return Promise.resolve([]);
+      },
+    };
+    vi.stubGlobal('fetch', () => Promise.resolve(okResponse([1])));
+
+    await loadFontsForDocument(
+      target,
+      (family) => {
+        seen.push(family);
+        return `/fonts/${family}.ttf`;
+      },
+    );
+
+    expect(seen).toEqual(['Arial']);
   });
 });

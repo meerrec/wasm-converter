@@ -1,19 +1,19 @@
-// Предпросмотр рисует браузерным canvas'ом: без зарегистрированного `FontFace`
-// строка `ctx.font = "…px Carlito"` уходит в подстановку браузера, и текст
-// разъезжается с PDF, куда те же сабсеты встроены, — это и ловим.
+// Предпросмотр гарнитур ленты — локальный CSS `font-family` по имени пункта:
+// сам preview ни `FontFace` в `document.fonts`, ни сетевых файлов не добавляет.
+// Сам документ по гибридной политике ADR-0068 уже загрузил свои шрифты до
+// взаимодействия с лентой, поэтому проверяем дельту сети/`document.fonts` на
+// открытии и выборе пунктов списка, а не нулевое состояние после open.
 //
-// Точного совпадения с метриками раскладки при этом требовать нельзя: браузер
-// применяет кернинг, а `FontRegistry::measure()` его ещё не считает — строка
-// собирается суммой advance'ов (ADR-0005), отсюда ≈0,5 % расхождения на этой
-// строке.
-//
-// Замер идёт в самом воркере: `FontFace` регистрируется в его области
-// видимости, документу не виден, а `document.fonts.check` для этой проверки
-// не годится — она отвечает `true` и при отсутствующем шрифте.
+// Замер воркера ниже относится к другому слою: вшитый сабсет Carlito
+// регистрируется в `self.fonts` воркера при инициализации (документ в этом
+// тесте не открывается, runtime-шрифты не запускаются), и canvas обязан мерить
+// текст им, а не подстановкой браузера.
 
 import { expect, test, type Page } from '@playwright/test';
 import { boot } from '../helpers/boot.js';
 import { openFixture } from '../helpers/docx_frame.js';
+import { mockLocalFonts } from '../helpers/local_fonts.js';
+import { FONT_OPTIONS } from '../../src/lib/font_options.js';
 
 /** Эталонная строка: кириллица, латиница и цифры — набор сабсета целиком. */
 const PROBE = 'Проверка шрифта Wg 123';
@@ -23,32 +23,6 @@ const SUBSET_PX = 349.05;
 
 /** Подстановка браузера на той же строке — ≈397px: промах видно сразу. */
 const FALLBACK_PX = 397.0;
-
-/** Контракт ленты: подпись — открытое лицо, значение — семейство документа. */
-const FONT_OPTIONS = [
-  { label: 'Carlito', value: 'Calibri' },
-  { label: 'Caladea', value: 'Cambria' },
-  { label: 'Tinos', value: 'Times New Roman' },
-  { label: 'Arimo', value: 'Arial' },
-  { label: 'Gelasio', value: 'Georgia' },
-  { label: 'Cascadia Mono', value: 'Consolas' },
-  { label: 'Cousine', value: 'Courier New' },
-  { label: 'Comic Neue', value: 'Comic Sans MS' },
-  { label: 'Anton', value: 'Impact' },
-  { label: 'Archivo Black', value: 'Arial Black' },
-  { label: 'Selawik', value: 'Segoe UI' },
-  { label: 'DejaVu Sans', value: 'Verdana' },
-  { label: 'EB Garamond', value: 'Garamond' },
-  { label: 'Liberation Mono', value: 'Liberation Mono' },
-  { label: 'Liberation Sans', value: 'Liberation Sans' },
-  { label: 'Liberation Serif', value: 'Liberation Serif' },
-  { label: 'DejaVu Sans', value: 'Lucida Sans' },
-  { label: 'Noto Sans SC', value: 'Microsoft YaHei' },
-  { label: 'Noto Serif SC', value: 'NSimSun' },
-  { label: 'OpenSymbol', value: 'OpenSymbol' },
-] as const;
-
-const PREVIEW_FAMILIES: string[] = [...new Set(FONT_OPTIONS.map((option) => option.label))];
 
 /**
  * Допуск замера: платформенное квантование advance'ов. FreeType на Linux
@@ -100,23 +74,31 @@ async function activeOption(page: Page) {
   return page.locator(`[id="${id ?? ''}"]`);
 }
 
-test('гарнитуры имеют точные подписи, значения и main-document preview', async ({ page }) => {
+test('гарнитуры имеют точные подписи, значения и локальный preview без сети', async ({ page }) => {
+  // Фиксируем prompt: документ детерминированно получает пакетные шрифты до
+  // замера preview, а доступ к OS-каталогу вообще не используется.
+  await mockLocalFonts(page, { permission: 'prompt', bytesByFamily: {}, specs: [] });
   const requests: string[] = [];
   page.on('request', (request) => {
-    if (request.resourceType() !== 'font') return;
-    const path = new URL(request.url()).pathname;
-    if (path.includes('/fonts/')) requests.push(path);
+    const url = new URL(request.url());
+    if (request.resourceType() === 'font' || (url.pathname.endsWith('.ttf') && !url.searchParams.has('url'))) {
+      requests.push(url.pathname);
+    }
   });
   const errors = await openFontDocument(page);
-  // До открытия popup разрешён только preview выбранного Carlito: закрытый
-  // контрол тоже рисуется настоящей гарнитурой. Остальные файлы ждут открытия.
-  expect(requests.filter((path) => path.endsWith('/carlito-subset.ttf'))).toHaveLength(1);
-  expect(requests.filter((path) => !path.endsWith('/carlito-subset.ttf'))).toEqual([]);
+  // Дожидаемся завершения документной загрузки шрифтов до baseline preview.
+  await expect(page.locator('#missing-fonts')).toHaveAttribute(
+    'data-font-source',
+    'package',
+    { timeout: 60_000 },
+  );
+  const fontFacesBaseline = await page.evaluate(() => document.fonts.size);
+  requests.length = 0;
   const combobox = page.getByRole('combobox', { name: 'Гарнитура', exact: true });
   await expect(combobox).toHaveAttribute('role', 'combobox');
   await expect(combobox).toHaveAttribute('aria-haspopup', 'listbox');
   await expect(combobox).toHaveAttribute('data-value', 'Calibri');
-  await expect(combobox).toHaveText('Carlito');
+  await expect(combobox).toHaveText('Calibri');
 
   await combobox.click();
   const listbox = page.getByRole('listbox', { name: 'Гарнитура' });
@@ -132,38 +114,23 @@ test('гарнитуры имеют точные подписи, значени�
       selected: element.getAttribute('aria-selected'),
     };
   }));
+  // Подпись, значение и CSS-гарнитура совпадают: таблицы подмен больше нет.
   expect(actual).toEqual(FONT_OPTIONS.map((option, index) => ({
     ...option,
     fontFamily: option.label,
     selected: index === 0 ? 'true' : 'false',
   })));
+  // Preview не добавляет FontFace в document.fonts и не ходит в сеть.
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => document.fonts.size)).toBe(fontFacesBaseline);
 
-  await expect.poll(() => page.evaluate((families) => families.filter((family) =>
-    !Array.from(document.fonts).some(
-      (face) => face.family.replace(/^["']|["']$/g, '') === family && face.status === 'loaded',
-    )), PREVIEW_FAMILIES), { timeout: 30_000 }).toEqual([]);
-  const loaded = await page.evaluate((families) => Array.from(document.fonts)
-    .filter((face) => families.includes(face.family.replace(/^["']|["']$/g, '')))
-    .map((face) => ({ family: face.family.replace(/^["']|["']$/g, ''), status: face.status })), PREVIEW_FAMILIES);
-  expect(loaded).toHaveLength(PREVIEW_FAMILIES.length);
-  expect(loaded.every((face) => face.status === 'loaded')).toBe(true);
-
-  // Полные CJK принадлежат runtime-документу; в popup грузятся только preview.
-  expect(requests.some((path) => path.endsWith('/notosanssc-preview.ttf'))).toBe(true);
-  expect(requests.some((path) => path.endsWith('/notoserifsc-preview.ttf'))).toBe(true);
-  expect(requests.some((path) => path.endsWith('/notosanssc-regular.ttf'))).toBe(false);
-  expect(requests.some((path) => path.endsWith('/notoserifsc-regular.ttf'))).toBe(false);
-  expect(requests.filter((path) => path.endsWith('/dejavusans-regular.ttf'))).toHaveLength(1);
-
-  const firstOpenRequests = requests.length;
   await combobox.press('Escape');
   await combobox.click();
   await expect(listbox).toBeVisible();
-  // Promise-кэш делит даже два пункта DejaVu Sans и не повторяет fetch.
-  expect(requests).toHaveLength(firstOpenRequests);
+  expect(requests).toEqual([]);
   await options.nth(1).click();
   await expect(listbox).toHaveCount(0);
-  await expect(combobox).toHaveAttribute('data-value', 'Cambria');
+  await expect(combobox).toHaveAttribute('data-value', 'Arial');
   await expect(combobox).toBeFocused();
   expect(errors).toEqual([]);
 });
@@ -200,31 +167,31 @@ test('combobox ведёт клавиатуру, typeahead, фокус и про�
   await page.keyboard.press('Enter');
   await expect(listbox).toBeVisible();
   await expect(combobox).toHaveAttribute('aria-expanded', 'true');
-  await expect(await activeOption(page)).toHaveText('Carlito');
+  await expect(await activeOption(page)).toHaveText('Calibri');
 
   await page.keyboard.press('ArrowDown');
-  await expect(await activeOption(page)).toHaveText('Caladea');
+  await expect(await activeOption(page)).toHaveText('Arial');
   await page.keyboard.press('ArrowUp');
-  await expect(await activeOption(page)).toHaveText('Carlito');
+  await expect(await activeOption(page)).toHaveText('Calibri');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(listbox).toHaveCount(0);
-  await expect(combobox).toHaveAttribute('data-value', 'Cambria');
-  await expect(combobox).toHaveText('Caladea');
+  await expect(combobox).toHaveAttribute('data-value', 'Arial');
+  await expect(combobox).toHaveText('Arial');
   await expect(combobox).toBeFocused();
 
   // Space открывает на keyup; Home/End двигают active descendant, а не выбор.
   await page.keyboard.press('Space');
   await expect(listbox).toBeVisible();
   await page.keyboard.press('Home');
-  await expect(await activeOption(page)).toHaveText('Carlito');
-  await expect(combobox).toHaveAttribute('data-value', 'Cambria');
+  await expect(await activeOption(page)).toHaveText('Calibri');
+  await expect(combobox).toHaveAttribute('data-value', 'Arial');
   await page.keyboard.press('End');
-  await expect(await activeOption(page)).toHaveText('OpenSymbol');
+  await expect(await activeOption(page)).toHaveText('SimSun');
   await expect.poll(() => listbox.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
   await page.keyboard.press('Space');
   await expect(listbox).toHaveCount(0);
-  await expect(combobox).toHaveAttribute('data-value', 'OpenSymbol');
+  await expect(combobox).toHaveAttribute('data-value', 'SimSun');
 
   await page.keyboard.press('ArrowDown');
   await page.keyboard.type('liberation ser', { delay: 30 });
@@ -232,12 +199,15 @@ test('combobox ведёт клавиатуру, typeahead, фокус и про�
   await page.keyboard.press('Escape');
   await expect(listbox).toHaveCount(0);
   await expect(combobox).toBeFocused();
-  await expect(combobox).toHaveAttribute('data-value', 'OpenSymbol');
+  await expect(combobox).toHaveAttribute('data-value', 'SimSun');
 
   await page.keyboard.press('ArrowDown');
-  await page.keyboard.type('t');
-  await expect(await activeOption(page)).toHaveText('Tinos');
-  await page.keyboard.press('Space');
+  // Многосимвольный typeahead заканчивается Enter: Space после «times» —
+  // символ имени, а не выбор (контракт контрола).
+  await page.keyboard.type('times', { delay: 30 });
+  await expect(await activeOption(page)).toHaveText('Times New Roman');
+  await page.keyboard.press('Enter');
+  await expect(listbox).toHaveCount(0);
   await expect(combobox).toHaveAttribute('data-value', 'Times New Roman');
 
   await combobox.click();
@@ -252,27 +222,4 @@ test('combobox ведёт клавиатуру, typeahead, фокус и про�
   await page.keyboard.press('Tab');
   await expect(listbox).toHaveCount(0);
   await expect(combobox).not.toBeFocused();
-});
-
-test('preview повторяет неудачную загрузку и кэширует успешную', async ({ page }) => {
-  await openFontDocument(page);
-  let attempts = 0;
-  await page.route('**/caladea-regular.ttf', async (route) => {
-    attempts += 1;
-    if (attempts === 1) await route.abort('failed');
-    else await route.continue();
-  });
-  const combobox = page.getByRole('combobox', { name: 'Гарнитура', exact: true });
-  await combobox.click();
-  await expect.poll(() => attempts).toBe(1);
-  await combobox.press('Escape');
-  await combobox.click();
-  await expect.poll(() => attempts).toBe(2);
-  await page.waitForFunction(() => Array.from(document.fonts).some(
-    (face) => face.family === 'Caladea' && face.status === 'loaded',
-  ));
-  await combobox.press('Escape');
-  await combobox.click();
-  await expect(page.getByRole('listbox', { name: 'Гарнитура' })).toBeVisible();
-  expect(attempts).toBe(2);
 });

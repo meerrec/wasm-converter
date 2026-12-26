@@ -10,7 +10,11 @@ import {
 import { createPortal } from 'react-dom';
 import { Icon } from './icons.js';
 
-/** Пункт гарнитуры: в документ уходит `value`, а рисуется подмена `label`. */
+/**
+ * Пункт гарнитуры: в документ уходит `value`, а подпись рисуется тем же
+ * семейством (`label`). Демо предлагает только системные гарнитуры, поэтому
+ * подмены «исходное имя → заменитель» здесь нет.
+ */
 export interface RibbonFontOption {
   readonly value: string;
   readonly label: string;
@@ -43,7 +47,6 @@ export function RibbonFontSelect(props: {
   readonly disabled?: boolean;
   readonly width?: number;
   readonly id?: string;
-  readonly loadPreview?: (family: string) => Promise<unknown>;
   readonly onChange: (value: string) => void;
 }): ReactElement {
   const reactId = useId();
@@ -133,8 +136,8 @@ export function RibbonFontSelect(props: {
     typeaheadTimerRef.current = window.setTimeout(() => {
       typeaheadRef.current = '';
     }, TYPEAHEAD_RESET_MS);
-    // Один символ циклит совпадения (в том числе два DejaVu Sans), а набранный
-    // префикс удерживает текущий пункт, пока следующий символ его не уточнит.
+    // Один символ циклит совпадения, а набранный префикс удерживает текущий
+    // пункт, пока следующий символ его не уточнит.
     const start = query.length === 1 && open ? activeIndex + 1 : activeIndex;
     const found = findTypeahead(query, start);
     if (found < 0) return;
@@ -172,7 +175,7 @@ export function RibbonFontSelect(props: {
         return;
       case ' ':
         // Space обычно выбирает на keyup, как у нативной кнопки. Внутри
-        // незавершённого typeahead он остаётся символом («DejaVu Sans»),
+        // незавершённого typeahead он остаётся символом («Times New Roman»),
         // иначе имена из нескольких слов невозможно набрать целиком.
         event.preventDefault();
         if (
@@ -235,24 +238,6 @@ export function RibbonFontSelect(props: {
     if (!open) return;
     optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, open]);
-
-  useEffect(() => {
-    if (props.loadPreview === undefined || selected === undefined) return;
-    const loadPreview = props.loadPreview;
-    // Закрытый контрол тоже обязан показать настоящую гарнитуру, а не ждать
-    // первого открытия popup. Полный набор по-прежнему грузится лишь по открытию.
-    void loadPreview(selected.label).catch(() => undefined);
-  }, [props.loadPreview, selected]);
-
-  useEffect(() => {
-    if (!open || props.loadPreview === undefined) return;
-    const loadPreview = props.loadPreview;
-    for (const option of props.options) {
-      // Ошибка сети не роняет список. Сам загрузчик выбрасывает неудачный
-      // Promise из кэша, поэтому следующее открытие повторит только её.
-      void loadPreview(option.label).catch(() => undefined);
-    }
-  }, [open, props.loadPreview, props.options]);
 
   useEffect(() => () => window.clearTimeout(typeaheadTimerRef.current), []);
 

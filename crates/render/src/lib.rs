@@ -9,6 +9,7 @@ pub mod chart;
 pub mod display_list;
 pub mod font;
 pub mod geometry;
+pub mod kern;
 pub mod painter;
 pub mod plugin;
 pub mod sab;

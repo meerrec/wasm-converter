@@ -63,14 +63,28 @@
   per-open книги XLSX, вызывающий передаёт байты TTF/OTF через
   `register_font_family`, а `missing_fonts` возвращает недостающие family
   (ADR-0060/0063). После open/reopen демо запускает загрузку автоматически;
-  generation + AbortController отсекают устаревшие состояния, а глобальный
-  cache по URL делит in-flight/готовые байты между вьюерами и очищается через
-  `clearFontByteCache()`. Файлы берутся из пакета `@meerrec/fonts` — Carlito,
-  Noto Arabic/CJK, Liberation, OpenSymbol и открытые заменители гарнитур
-  Microsoft (ADR-0061). Полные CJK грузятся только для документов с
-  соответствующими семействами, меню использует отдельные previews и custom
-  listbox (ADR-0062). XLSX paint/PDF получают resolved family для измерения,
-  переносов и встраивания; CLI читает только названные файлы (ADR-0063);
+  generation + AbortController отсекают устаревшие состояния. Источником
+  шрифтов демо управляет гибридная политика (ADR-0068, механизмы ADR-0064):
+  автоматически системные байты берутся через `queryLocalFonts`
+  (`loadSystemFontsForDocument`) только при `granted` и видимой вкладке — без
+  жеста и без предварительной загрузки пакета. На `prompt`/`denied`/`unsupported`
+  и на скрытой вкладке при `granted` демо сразу грузит пакет из `@meerrec/fonts`
+  (все 4 лица через `loadFontsForDocument` и `registerFont`/`registerFontFace`,
+  без вызова `queryLocalFonts`); на `prompt` системный loader стартует только по
+  кнопке синхронно внутри transient user activation клика, а при ошибке
+  системной загрузки без работающего источника срабатывает пакетный fallback
+  (`clearSystemFontCache()` сбрасывает закэшированный пустой ответ dismissal).
+  При `granted` на скрытой вкладке после пакета системные шрифты догружаются
+  автоматически на `visibilitychange` → `visible`. Previews ленты — локальный
+  CSS `font-family` без сети. Глобальный byte cache по URL общий для пакетных
+  загрузок вьюеров (и используется сетевым `loadFontsForDocument` в хостах/CLI),
+  очищается через `clearFontByteCache()`. PDF принимает
+  только single-face TrueType — CFF/OTF и TTC отклоняются с видимой ошибкой
+  (ADR-0062/0064). PPTX и прочие форматы системную раскладку не получают;
+  у XLSX системный fallback с другими метриками может менять wrapping/`#####`
+  при калибровке ширин по Calibri 11pt (ADR-0064). XLSX paint/PDF получают
+  resolved family для измерения, переносов и встраивания; CLI читает только
+  названные файлы (ADR-0063);
 - обработка переполнения ячеек `#####`;
 - постраничный SSIM-анализ.
 

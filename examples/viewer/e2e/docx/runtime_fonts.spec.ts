@@ -1,18 +1,39 @@
-// Автоматическая загрузка шрифтов после каждого открытия DOCX: список
-// `missingFonts` из ответа воркера превращается в fetch, регистрацию family и
-// перераскладку без нажатия кнопки. Кнопка `#load-fonts` остаётся ручным retry.
+// Системные и гибридные шрифты DOCX: на `granted` и видимой вкладке каталог
+// (`window.queryLocalFonts`) отдаёт байты без клика, регистрация family
+// перераскладывает документ, а на `prompt`/`denied`/`unsupported` демо сначала
+// берёт пакетные `@meerrec/fonts` без вызова `queryLocalFonts`.
 //
-// Ожидания привязаны к сети, регистрациям и списку missingFonts, а не к первому
-// кадру: он законно рисуется на Carlito, пока полные шрифты ещё загружаются.
+// Мок эмулирует и permission state, и `queryLocalFonts` (default `granted` для
+// прежних system-auto тестов). Байты читаются в Node из `packages/fonts/fonts`
+// (тестовый стенд, не runtime-источник демо).
 
 import { expect, test, type Page } from '@playwright/test';
 
 import { boot } from '../helpers/boot.js';
 import { openFixture, pageCount } from '../helpers/docx_frame.js';
 import { downloadPdf } from '../helpers/download.js';
+import {
+  allowNextLocalFontPrompt,
+  localFontStats,
+  mockLocalFonts,
+  readSystemFontBytes,
+  releaseLocalFonts,
+  type MockLocalFontPermission,
+  type SystemFontSpec,
+} from '../helpers/local_fonts.js';
 
-const CJK_FILES = ['notosanssc-regular.ttf', 'notoserifsc-regular.ttf'] as const;
-const RUNTIME_FAMILIES = ['Microsoft YaHei', 'NSimSun', 'SimSun'] as const;
+/**
+ * «Установленные» семейства теста: имена документов и их замены. Calibri нет
+ * в каталоге: замена умолчания — служебная регистрация (Arial по fallback
+ * core), поэтому шпион отфильтровывает алиасы Calibri/Carlito.
+ */
+const SYSTEM_FONTS: readonly SystemFontSpec[] = [
+  { family: 'Arial', file: 'arimo-regular.ttf' },
+  { family: 'SimSun', file: 'notoserifsc-regular.ttf' },
+  { family: 'Microsoft YaHei', file: 'notosanssc-regular.ttf' },
+  { family: 'NSimSun', file: 'notoserifsc-regular.ttf' },
+  { family: 'Noto Naskh Arabic', file: 'NotoNaskhArabic-Regular.ttf' },
+];
 
 interface FontRegistration {
   family: string;
@@ -30,18 +51,6 @@ declare global {
   interface Window {
     __docxFontSpy?: FontSpy;
   }
-}
-
-/** Полный TTF, а не служебный Vite-модуль `…ttf?url` или preview. */
-function runtimeAsset(url: string): string | null {
-  if (/[?&]url(?:[=&]|$)/.test(url) || url.includes('-preview.ttf')) return null;
-  const match = /\/(NotoNaskhArabic-Regular|arimo-regular|notosanssc-regular|notoserifsc-regular)\.ttf(?:$|\?)/.exec(url);
-  return match?.[1] ?? null;
-}
-
-function cjkAsset(url: string): (typeof CJK_FILES)[number] | null {
-  const asset = runtimeAsset(url);
-  return CJK_FILES.find((file) => file === `${asset ?? ''}.ttf`) ?? null;
 }
 
 /** Состояния запрошенных семейств в `FontFaceSet` самого docx-worker'а. */
@@ -84,7 +93,12 @@ async function installFontSpy(page: Page): Promise<void> {
     };
     const register = viewer.registerFont.bind(viewer);
     viewer.registerFont = async (family, bytes) => {
-      spy.registrations.push({ family, generation: spy.opened, byteLength: bytes.byteLength });
+      // Алиасы умолчания не считаются: core заменяет Calibri/Carlito всегда,
+      // даже при пустом missingFonts (ADR-0064), а тест следит за семействами
+      // документа.
+      if (family !== 'Calibri' && family !== 'Carlito') {
+        spy.registrations.push({ family, generation: spy.opened, byteLength: bytes.byteLength });
+      }
       return register(family, bytes);
     };
   });
@@ -122,15 +136,35 @@ async function waitForGeneration(
   expect(await generationFamilies(page, generation)).toEqual([...families].sort());
 }
 
-test.describe('DOCX: автоматические runtime-шрифты', () => {
+/** Поставить мок каталога и слушать любые сетевые TTF: их быть не должно. */
+async function installSystemFonts(
+  page: Page,
+  options: {
+    failures?: number;
+    gate?: boolean;
+    permission?: MockLocalFontPermission;
+    grantOnPrompt?: boolean;
+  } = {},
+): Promise<string[]> {
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    // `?import&url` — JS-модуль, экспортирующий строку URL, а не скачанный TTF.
+    if (url.pathname.endsWith('.ttf') && !url.searchParams.has('url')) {
+      requests.push(request.url());
+    }
+  });
+  const bytesByFamily = await readSystemFontBytes(SYSTEM_FONTS);
+  await mockLocalFonts(page, { bytesByFamily, specs: SYSTEM_FONTS, ...options });
+  return requests;
+}
+
+test.describe('DOCX: автоматические системные шрифты', () => {
   test('без click загружает Arial и SimSun, регистрирует family и обновляет missingFonts', async ({ page, browserName }) => {
     const workerPromise = page.waitForEvent('worker', {
       predicate: (candidate) => candidate.url().includes('docx_worker'),
     });
-    const requests: string[] = [];
-    page.on('request', (request) => {
-      if (runtimeAsset(request.url()) !== null) requests.push(request.url());
-    });
+    const requests = await installSystemFonts(page);
 
     const errors = await boot(page, '/docx');
     const worker = await workerPromise;
@@ -138,14 +172,13 @@ test.describe('DOCX: автоматические runtime-шрифты', () => {
     await openFixture(page, 'simple/one_paragraph.docx');
     await waitForGeneration(page, 1, ['Arial', 'SimSun']);
 
-    // Успешный auto не затирает итог открытия: сетевые и регистрационные шпионы
-    // выше доказывают завершение без клика.
+    // Успешный auto не затирает итог открытия: регистрационный шпион выше
+    // доказывает завершение без клика, сетевых запросов за TTF нет вовсе.
     await expect(page.locator('#status')).toContainText('one_paragraph.docx: 1 стр.');
     const spy = await fontSpy(page);
     expect(spy.registrations.map((registration) => registration.byteLength)).toHaveLength(2);
     expect(spy.registrations.every((registration) => registration.byteLength > 0)).toBe(true);
-    expect(requests.filter((url) => runtimeAsset(url) === 'arimo-regular')).toHaveLength(1);
-    expect(requests.filter((url) => runtimeAsset(url) === 'notoserifsc-regular')).toHaveLength(1);
+    expect(requests).toEqual([]);
     expect(await pageCount(page)).toBe(1);
 
     if (browserName === 'chromium') {
@@ -161,30 +194,21 @@ test.describe('DOCX: автоматические runtime-шрифты', () => {
     const workerPromise = page.waitForEvent('worker', {
       predicate: (candidate) => candidate.url().includes('docx_worker'),
     });
-    const cjkRequests: string[] = [];
-    page.on('request', (request) => {
-      if (cjkAsset(request.url()) !== null) cjkRequests.push(request.url());
-    });
+    const requests = await installSystemFonts(page);
 
     const errors = await boot(page, '/docx');
     const worker = await workerPromise;
     await installFontSpy(page);
-    // Меню и инициализация воркера полные Noto CJK не запрашивают.
-    expect(cjkRequests).toEqual([]);
+    // Меню и инициализация воркера системный каталог не запрашивают.
+    expect(requests).toEqual([]);
+    expect((await localFontStats(page)).queries).toBe(0);
 
-    const responsePromises = CJK_FILES.map((file) =>
-      page.waitForResponse((response) => cjkAsset(response.url()) === file),
-    );
     await openFixture(page, 'cjk/runtime_substitutes.docx');
-    const responses = await Promise.all(responsePromises);
-    for (const response of responses) expect(response.status()).toBe(200);
 
-    // NSimSun и SimSun делят один Noto Serif URL, но регистрируются отдельно.
-    await waitForGeneration(page, 1, ['Arial', ...RUNTIME_FAMILIES]);
-    for (const file of CJK_FILES) {
-      expect(cjkRequests.filter((url) => cjkAsset(url) === file)).toHaveLength(1);
-    }
-    const faceStates = await worker.evaluate(waitForRuntimeFaces, [...RUNTIME_FAMILIES]);
+    // NSimSun и SimSun — разные имена одного «файла», регистрируются отдельно.
+    await waitForGeneration(page, 1, ['Arial', 'Microsoft YaHei', 'NSimSun', 'SimSun']);
+    expect(requests).toEqual([]);
+    const faceStates = await worker.evaluate(waitForRuntimeFaces, ['Microsoft YaHei', 'NSimSun', 'SimSun']);
     expect(faceStates).toEqual({ 'Microsoft YaHei': 'loaded', NSimSun: 'loaded', SimSun: 'loaded' });
 
     // PDF использует те же зарегистрированные байты, а не Carlito fallback.
@@ -196,16 +220,13 @@ test.describe('DOCX: автоматические runtime-шрифты', () => {
   });
 
   test('editor и undo reopen регистрируют каждую family ровно раз на поколение из кэша байтов', async ({ page }) => {
-    const requests: string[] = [];
-    page.on('request', (request) => {
-      if (runtimeAsset(request.url()) !== null) requests.push(request.url());
-    });
+    const requests = await installSystemFonts(page);
     const errors = await boot(page, '/docx');
     await installFontSpy(page);
     await openFixture(page, 'simple/one_paragraph.docx');
     const families = ['Arial', 'SimSun'] as const;
     await waitForGeneration(page, 1, families);
-    const networkAfterFirstOpen = requests.length;
+    const blobsAfterFirstOpen = (await localFontStats(page)).blobs;
 
     // Команда editor-worker возвращает новый DOCX и идёт через тот же openDocument.
     page.once('dialog', (dialog) => {
@@ -225,105 +246,204 @@ test.describe('DOCX: автоматические runtime-шрифты', () => {
     for (let generation = 1; generation <= 3; generation += 1) {
       expect(await generationFamilies(page, generation)).toEqual([...families].sort());
     }
-    // Реестр воркера на reopen очищается, но байты остаются в глобальном кэше:
-    // регистрации повторяются, сетевых запросов нет.
-    expect(requests).toHaveLength(networkAfterFirstOpen);
+    // Реестр воркера на reopen очищается, но байты остаются в кэше загрузчика:
+    // регистрации повторяются, повторного чтения blob нет.
+    expect((await localFontStats(page)).blobs).toBe(blobsAfterFirstOpen);
+    expect(requests).toEqual([]);
     expect(errors).toEqual([]);
   });
 
   test('abort старого поколения молчалив и не меняет состояние нового открытия', async ({ page }) => {
-    let notifyArialSeen = (): void => {};
-    const arialSeen = new Promise<void>((resolve) => {
-      notifyArialSeen = resolve;
-    });
-    let releaseArial = (): void => {};
-    const arialGate = new Promise<void>((resolve) => {
-      releaseArial = resolve;
-    });
-    await page.route('**/arimo-regular.ttf', async (route) => {
-      notifyArialSeen();
-      await arialGate;
-      await route.continue();
-    });
-
-    let notifyNotoSeen = (): void => {};
-    const notoSeen = new Promise<void>((resolve) => {
-      notifyNotoSeen = resolve;
-    });
-    let releaseNoto = (): void => {};
-    const notoGate = new Promise<void>((resolve) => {
-      releaseNoto = resolve;
-    });
-    await page.route('**/NotoNaskhArabic-Regular.ttf', async (route) => {
-      notifyNotoSeen();
-      await notoGate;
-      await route.continue();
-    });
-
+    await installSystemFonts(page, { gate: true });
     const errors = await boot(page, '/docx');
     await installFontSpy(page);
-    const arialResponse = page.waitForResponse((response) => runtimeAsset(response.url()) === 'arimo-regular');
-    const notoResponse = page.waitForResponse((response) => runtimeAsset(response.url()) === 'NotoNaskhArabic-Regular');
     await openFixture(page, 'simple/one_paragraph.docx');
-    await arialSeen;
+    await expect.poll(() => localFontStats(page).then((stats) => stats.queries)).toBe(1);
     await expect(page.locator('#load-fonts')).toBeDisabled();
 
-    // Второй open отменяет ожидание первого, но разделяет его общий fetch Arial.
+    // Второй open отменяет ожидание первого и заводит свой запрос каталога.
     await openFixture(page, 'rtl/arabic_noto.docx');
-    await notoSeen;
+    await expect.poll(() => localFontStats(page).then((stats) => stats.queries)).toBe(2);
     expect((await fontSpy(page)).opened).toBe(2);
-    releaseArial();
-    await (await arialResponse).finished();
+    await releaseLocalFonts(page);
     // Даём promise-цепочке отменённого поколения полностью пройти catch/finally.
     await page.evaluate(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    // Новый Noto ещё удерживается: старый finally не должен освободить кнопку,
-    // а старый abort — заменить статус сообщением об ошибке.
+    // Новый каталог ещё удерживается: старый finally не должен освободить
+    // кнопку, а старый abort — заменить статус сообщением об ошибке.
     await expect(page.locator('#status')).toContainText('rtl/arabic_noto.docx:');
     await expect(page.locator('#status')).not.toContainText('AbortError');
     await expect(page.locator('#load-fonts')).toBeDisabled();
+    expect(await generationFamilies(page, 1)).toEqual([]);
     expect(await generationFamilies(page, 2)).toEqual([]);
 
-    releaseNoto();
-    await (await notoResponse).finished();
+    await releaseLocalFonts(page);
     await waitForGeneration(page, 2, ['Arial', 'Noto Naskh Arabic', 'SimSun']);
     expect(errors).toEqual([]);
   });
 
-  test('первая ошибка видима и не перезапускается сама; ручная кнопка восстанавливает шрифт', async ({ page }) => {
-    let attempts = 0;
-    await page.route('**/arimo-regular.ttf', async (route) => {
-      attempts += 1;
-      if (attempts === 1) await route.abort('failed');
-      else await route.continue();
-    });
+  test('granted system error без источника: auto package фолбэк, нет auto query-повтора, ручная кнопка — system', async ({ page }) => {
+    // На granted первый вызов queryLocalFonts падает (failures: 1, но state
+    // разрешения остаётся granted): документ не должен остаться без источника —
+    // сразу поднимается package, а system повторяется только явным кликом.
+    const requests = await installSystemFonts(page, { failures: 1 });
 
-    await boot(page, '/docx');
+    const errors = await boot(page, '/docx');
     await installFontSpy(page);
     await openFixture(page, 'simple/one_paragraph.docx');
 
     const status = page.locator('#status');
     const missing = page.locator('#missing-fonts');
-    await expect(status).toContainText('не удалось: Arial', { timeout: 30_000 });
-    await expect(status).toContainText('всё ещё нет: Arial');
-    await expect(missing).toContainText('Arial');
-    await expect(missing).not.toContainText('SimSun');
+    await expect(missing).toHaveAttribute('data-font-source', 'package', { timeout: 30_000 });
+    await expect(status).toContainText('системные шрифты не загрузились');
+    await expect(status).toContainText('использованы пакетные');
+    await expect(missing).toContainText('пакетные');
     const button = page.locator('#load-fonts');
     await expect(button).toBeEnabled();
-    expect(attempts).toBe(1);
-    expect(await generationFamilies(page, 1)).toEqual(['SimSun']);
+    await expect(button).toHaveAttribute('aria-label', 'использовать системные шрифты');
+    expect((await localFontStats(page)).queries).toBe(1);
+    expect(requests.length).toBeGreaterThan(0);
+    // Пакет реально зарегистрировал семейства документа в поколении 1.
+    expect(await generationFamilies(page, 1)).toEqual(['Arial', 'SimSun']);
 
-    // Автоматического второго запроса не было: его делает только явный retry.
+    // Автоматического повтора queryLocalFonts нет: следующий только по клику.
+    await page.waitForTimeout(400);
+    expect((await localFontStats(page)).queries).toBe(1);
     await button.click();
-    await expect.poll(() => attempts).toBe(2);
+    await expect.poll(() => localFontStats(page).then((stats) => stats.queries)).toBe(2);
+    await expect(missing).toHaveAttribute('data-font-source', 'system');
     await expect(missing).toHaveText('все шрифты на месте', { timeout: 30_000 });
-    await expect(status).toContainText('шрифты — загружено: 1');
+    await expect(status).toContainText('шрифты — загружено: 4');
     await expect(status).not.toContainText('не удалось:');
     await expect(button).toBeDisabled();
-    expect((await fontSpy(page)).registrations.map((registration) => registration.family).sort())
-      .toEqual(['Arial', 'SimSun']);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe('DOCX: гибридная политика пакетных и системных шрифтов', () => {
+  test('prompt: до open кнопка disabled; package грузится без queryLocalFonts, click — system', async ({ page }) => {
+    const requests = await installSystemFonts(page, { permission: 'prompt', grantOnPrompt: true });
+    const errors = await boot(page, '/docx');
+    const button = page.locator('#load-fonts');
+    const missing = page.locator('#missing-fonts');
+
+    await expect(button).toBeDisabled();
+    await expect(missing).not.toHaveText('все шрифты на месте');
+    expect((await localFontStats(page)).queries).toBe(0);
+
+    await openFixture(page, 'simple/one_paragraph.docx');
+    await expect(missing).toHaveAttribute('data-font-source', 'package', { timeout: 60_000 });
+    // Auto-политика prompt ни разу не обратилась к Local Font Access.
+    expect((await localFontStats(page)).queries).toBe(0);
+    expect(requests.length).toBeGreaterThan(0);
+    await expect(page.locator('#status')).toContainText('пакетные шрифты');
+    await expect(button).toBeEnabled();
+    await expect(button).toHaveAttribute('title', 'системные');
+    await expect(button).toHaveAttribute('aria-label', 'использовать системные шрифты');
+
+    await button.click();
+    await expect(missing).toHaveAttribute('data-font-source', 'system', { timeout: 60_000 });
+    expect((await localFontStats(page)).queries).toBe(1);
+    await expect(missing).toHaveText('все шрифты на месте');
+    await expect(button).toBeDisabled();
+    await expect(page.locator('#status')).toContainText('шрифты — загружено:');
+    expect(errors).toEqual([]);
+  });
+
+  test('prompt: dismiss на click оставляет package и честный retry; повторное Allow — system', async ({ page }) => {
+    const requests = await installSystemFonts(page, { permission: 'prompt' });
+    const errors = await boot(page, '/docx');
+    const button = page.locator('#load-fonts');
+    const missing = page.locator('#missing-fonts');
+
+    await openFixture(page, 'simple/one_paragraph.docx');
+    await expect(missing).toHaveAttribute('data-font-source', 'package', { timeout: 60_000 });
+    expect((await localFontStats(page)).queries).toBe(0);
+    expect(requests.length).toBeGreaterThan(0);
+    const packageRequests = requests.length;
+
+    // Первый клик эмулирует закрытие native prompt (разрешение остаётся prompt).
+    await button.click();
+    await expect(page.locator('#status')).toContainText('остаются пакетные шрифты', { timeout: 30_000 });
+    expect((await localFontStats(page)).queries).toBe(1);
+    await expect(missing).toHaveAttribute('data-font-source', 'package');
+    // Package уже был источником: dismiss не запускает повторную package-загрузку.
+    expect(requests.length).toBe(packageRequests);
+    await expect(button).toBeEnabled();
+    await expect(button).toHaveAttribute('aria-label', 'использовать системные шрифты');
+
+    // Второй клик пользователь разрешает в native prompt: источник становится system.
+    await allowNextLocalFontPrompt(page);
+    await button.click();
+    await expect(missing).toHaveAttribute('data-font-source', 'system', { timeout: 60_000 });
+    expect((await localFontStats(page)).queries).toBe(2);
+    await expect(button).toBeDisabled();
+    expect(errors).toEqual([]);
+  });
+
+  for (const mode of ['denied', 'unsupported'] as const) {
+    test(`permission ${mode}: только package без queryLocalFonts и повторов, UI объясняет причину`, async ({ page, browserName }) => {
+      const requests = await installSystemFonts(page, { permission: mode });
+      const errors = await boot(page, '/docx');
+      const button = page.locator('#load-fonts');
+      const missing = page.locator('#missing-fonts');
+
+      await openFixture(page, 'fonts/system_font_fallback.docx');
+      await expect(missing).toHaveAttribute('data-font-source', 'package', { timeout: 60_000 });
+      expect((await localFontStats(page)).queries).toBe(0);
+      expect(requests.length).toBeGreaterThan(0);
+      await expect(button).toBeDisabled();
+      if (mode === 'denied') {
+        await expect(missing).toContainText('системные запрещены');
+        await expect(page.locator('#status')).toContainText('системные шрифты запрещены');
+      } else {
+        await expect(missing).toContainText('системные недоступны');
+        await expect(page.locator('#status')).toContainText('системные шрифты недоступны');
+      }
+
+      // Без повторных автоматических попыток спросить системный каталог.
+      await page.waitForTimeout(500);
+      expect((await localFontStats(page)).queries).toBe(0);
+
+      // PDF использует те же пакетные регистрации: Times New Roman → Tinos.
+      if (browserName === 'chromium') {
+        const file = await downloadPdf(page, '#export-pdf');
+        expect(file.bytes.toString('latin1')).toMatch(/\/BaseFont\s*\/(?:[A-Z]{6}\+)?Tinos/);
+      }
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test('granted на скрытой вкладке: package, после перехода в visible — auto system без жеста', async ({ page }) => {
+    await installSystemFonts(page);
+    const errors = await boot(page, '/docx');
+    await page.evaluate(() => {
+      const scope = globalThis as unknown as { __mockVisibility: string };
+      scope.__mockVisibility = 'hidden';
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => scope.__mockVisibility,
+      });
+    });
+
+    await openFixture(page, 'simple/one_paragraph.docx');
+    const missing = page.locator('#missing-fonts');
+    await expect(missing).toHaveAttribute('data-font-source', 'package', { timeout: 60_000 });
+    expect((await localFontStats(page)).queries).toBe(0);
+
+    // Возвращаем вкладку в visible — системные грузятся сами, без клика.
+    await page.evaluate(() => {
+      const scope = globalThis as unknown as { __mockVisibility: string };
+      scope.__mockVisibility = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(missing).toHaveAttribute('data-font-source', 'system', { timeout: 60_000 });
+    expect((await localFontStats(page)).queries).toBe(1);
+    await expect(missing).toHaveText('все шрифты на месте');
+    await expect(page.locator('#load-fonts')).toBeDisabled();
+    expect(errors).toEqual([]);
   });
 });

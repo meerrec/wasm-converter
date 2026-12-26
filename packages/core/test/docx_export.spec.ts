@@ -433,11 +433,59 @@ describe('шрифты, загруженные в рантайме', () => {
     const calls = pdfCalls('export_docx_pdf_with');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.[2]).toEqual([]);
-    const fonts = calls[0]?.[3] as { family: string; bytes: Uint8Array }[];
+    const fonts = calls[0]?.[3] as {
+      family: string;
+      weight: number;
+      style: string;
+      bytes: Uint8Array;
+    }[];
     expect(fonts.map((entry) => entry.family)).toEqual(['Noto Naskh Arabic']);
+    expect(fonts[0]?.weight).toBe(400);
+    expect(fonts[0]?.style).toBe('normal');
     expect(Array.from(fonts[0]!.bytes)).toEqual(Array.from(font));
     // Путь без шрифтов остаётся прежним: старый экспорт не тронут.
     expect(pdfCalls('export_docx_pdf')).toHaveLength(0);
+  });
+
+  it('лицо шрифта доезжает до экспорта весом и начертанием', async () => {
+    await startWorker({ pdf: true, docx: true });
+    await handler({ data: openMsg(fileBytes(0x11)) });
+
+    const regular = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0xaa]);
+    const bold = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0xbb]);
+    await handler({
+      data: {
+        type: 'register-font',
+        id: 2,
+        family: 'Liberation Serif',
+        bytes: regular.buffer as ArrayBuffer,
+      },
+    });
+    await handler({
+      data: {
+        type: 'register-font',
+        id: 3,
+        family: 'Liberation Serif',
+        weight: 700,
+        style: 'italic',
+        bytes: bold.buffer as ArrayBuffer,
+      },
+    });
+    await handler({ data: exportPdfMsg(4, {}) });
+
+    // Экспортёр выбирает файл по начертанию прогона: без веса и стиля в
+    // списке полужирный курсив встроился бы regular'ом.
+    const fonts = pdfCalls('export_docx_pdf_with')[0]?.[3] as {
+      family: string;
+      weight: number;
+      style: string;
+      bytes: Uint8Array;
+    }[];
+    expect(fonts.map((entry) => [entry.family, entry.weight, entry.style])).toEqual([
+      ['Liberation Serif', 400, 'normal'],
+      ['Liberation Serif', 700, 'italic'],
+    ]);
+    expect(Array.from(fonts[1]!.bytes)).toEqual(Array.from(bold));
   });
 
   it('без зарегистрированных шрифтов экспорт идёт прежним путём', async () => {

@@ -13,12 +13,14 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
 use doc_converter_render::font;
-use doc_converter_render::font::{is_valid_font, FontRegistry};
+use doc_converter_render::font::{is_valid_font, FontFaceKey, FontRegistry};
 
 thread_local! {
-    /// Семейства, зарегистрированные до открытия XLSX: `(имя, байты)`.
-    /// Повторное имя без учёта регистра заменяет байты, порядок остаётся первым.
-    static PENDING_FONTS: RefCell<Vec<(String, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
+    /// Лица, зарегистрированные до открытия XLSX: `(имя, лицо, байты)`.
+    /// Повторное имя и лицо без учёта регистра заменяют байты, порядок остаётся
+    /// первым.
+    static PENDING_FONTS: RefCell<Vec<(String, FontFaceKey, Vec<u8>)>> =
+        const { RefCell::new(Vec::new()) };
 }
 
 /// Байты сабсета Carlito для лица `face` — копией в JS.
@@ -59,6 +61,34 @@ pub fn font_bytes(face: u32) -> Result<js_sys::Uint8Array, JsValue> {
 /// Если имя после `trim` пусто или байты не являются TTF/OTF.
 #[wasm_bindgen]
 pub fn register_font_family(family: String, bytes: Vec<u8>) -> Result<(), JsValue> {
+    register_face(family, 400, "normal".to_owned(), bytes)
+}
+
+/// Зарегистрировать лицо семейства XLSX: regular, полужирное, курсив или оба.
+///
+/// `weight` — 400 или 700 (иное значение прижимается к ближайшему), `style` —
+/// `normal` или `italic`. Все лица семейства делят один `FontId`: раскладка и
+/// картинка выбирают лицо по начертанию ячейки. Лицо без своего файла меряется
+/// и рисуется regular'ом семейства.
+///
+/// # Errors
+/// Как у [`register_font_family`], плюс неизвестный `style`.
+#[wasm_bindgen]
+pub fn register_font_face(
+    family: String,
+    weight: u16,
+    style: String,
+    bytes: Vec<u8>,
+) -> Result<(), JsValue> {
+    register_face(family, weight, style, bytes)
+}
+
+fn register_face(
+    family: String,
+    weight: u16,
+    style: String,
+    bytes: Vec<u8>,
+) -> Result<(), JsValue> {
     if !is_valid_font(&bytes) {
         return Err(JsValue::from_str("invalid font data: not a TTF/OTF font"));
     }
@@ -66,10 +96,13 @@ pub fn register_font_family(family: String, bytes: Vec<u8>) -> Result<(), JsValu
     if family.is_empty() {
         return Err(JsValue::from_str("font family name is empty"));
     }
+    let style = font::FontStyle::parse(&style)
+        .ok_or_else(|| JsValue::from_str("font style must be normal or italic"))?;
+    let key = FontFaceKey::new(weight, style);
 
     let applied = crate::xlsx_api::with_open_fonts(|fonts| {
         fonts
-            .register_family(&family, bytes.clone())
+            .register_face(&family, key, bytes.clone())
             .map(|_| ())
             .map_err(|err| JsValue::from_str(&err.to_string()))
     });
@@ -84,10 +117,10 @@ pub fn register_font_family(family: String, bytes: Vec<u8>) -> Result<(), JsValu
         let mut pending = pending.borrow_mut();
         match pending
             .iter_mut()
-            .find(|(name, _)| name.eq_ignore_ascii_case(&family))
+            .find(|(name, face, _)| name.eq_ignore_ascii_case(&family) && *face == key)
         {
-            Some(entry) => entry.1 = bytes,
-            None => pending.push((family, bytes)),
+            Some(entry) => entry.2 = bytes,
+            None => pending.push((family, key, bytes)),
         }
     });
     Ok(())
@@ -142,28 +175,41 @@ pub fn xlsx_relayout() -> Result<JsValue, JsValue> {
     .unwrap_or_else(|| Err(JsValue::from_str("no workbook is open")))
 }
 
-/// Снимок дополнительных гарнитур открытой книги: `{ family, bytes }`.
+/// Снимок дополнительных гарнитур открытой книги: `{ family, weight, style,
+/// bytes }`.
 ///
-/// `bytes` — независимый `Uint8Array`; Carlito по умолчанию в список не входит.
+/// `bytes` — независимый `Uint8Array`; вшитый Carlito по умолчанию в список не
+/// входит, явно заменённое умолчание (системная подстановка) входит одной
+/// записью под каноническим именем.
 /// Без открытой книги возвращается пустой массив.
 #[wasm_bindgen]
 pub fn xlsx_fonts() -> js_sys::Array {
     let list = js_sys::Array::new();
     let Some(families) = crate::xlsx_api::with_open_fonts(|fonts| {
         fonts
-            .extra_families()
+            .extra_faces()
             .into_iter()
-            .map(|(family, bytes)| (family.to_owned(), bytes.to_vec()))
+            .map(|(family, key, bytes)| (family.to_owned(), key, bytes.to_vec()))
             .collect::<Vec<_>>()
     }) else {
         return list;
     };
-    for (family, bytes) in families {
+    for (family, key, bytes) in families {
         let entry = js_sys::Object::new();
         let _ = js_sys::Reflect::set(
             &entry,
             &JsValue::from_str("family"),
             &JsValue::from_str(&family),
+        );
+        let _ = js_sys::Reflect::set(
+            &entry,
+            &JsValue::from_str("weight"),
+            &JsValue::from_f64(f64::from(key.weight)),
+        );
+        let _ = js_sys::Reflect::set(
+            &entry,
+            &JsValue::from_str("style"),
+            &JsValue::from_str(key.style.as_str()),
         );
         let _ = js_sys::Reflect::set(
             &entry,
@@ -179,8 +225,8 @@ pub fn xlsx_fonts() -> js_sys::Array {
 /// Байты уже проверены в [`register_font_family`].
 pub(crate) fn apply_pending(fonts: &mut FontRegistry) {
     PENDING_FONTS.with(|pending| {
-        for (family, bytes) in pending.borrow_mut().drain(..) {
-            let _ = fonts.register_family(&family, bytes);
+        for (family, key, bytes) in pending.borrow_mut().drain(..) {
+            let _ = fonts.register_face(&family, key, bytes);
         }
     });
 }

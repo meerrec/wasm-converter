@@ -8,7 +8,7 @@ use std::io::{Cursor, Write};
 
 use doc_converter_render::chart::{ChartData, ChartKind};
 use doc_converter_render::display_list::{DisplayList, DrawCommand};
-use doc_converter_xlsx::{open, paint_sheet, PaintOptions, Viewport};
+use doc_converter_xlsx::{layout::height_to_px, open, paint_sheet, PaintOptions, Viewport};
 
 const DRAWING: &str = "xl/drawings/drawing1.xml";
 
@@ -145,7 +145,8 @@ fn chart_reaches_the_frame_as_a_command() {
     });
     let (x, y, w, h, data) = chart.expect("в кадре есть команда диаграммы");
     // Якорь B2:F7 со заголовками: 44 + 1 столбец и 20 + 1 строка.
-    assert_eq!((x, y, w, h), (108.0, 40.0, 256.0, 100.0));
+    let row = height_to_px(15.0);
+    assert_eq!((x, y, w, h), (108.0, 20.0 + row, 256.0, 6.0 * row - row));
     let decoded = ChartData::from_blob(dl.bytes(data)).expect("блоб разбирается");
     assert_eq!(decoded.series[0].values, vec![10.0, 20.0]);
 }

@@ -35,6 +35,45 @@ pub struct Table {
     /// Таблица читается справа налево (`w:bidiVisual`): колонки зеркалятся.
     #[serde(default)]
     pub bidi_visual: bool,
+    /// Плавающее положение таблицы (`w:tblPr/w:tblpPr`).
+    pub position: Option<TablePosition>,
+}
+
+/// Абсолютное положение плавающей таблицы (`w:tblpPr`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TablePosition {
+    /// Горизонтальная база (`w:horzAnchor`).
+    pub horizontal: TableHorizontalAnchor,
+    /// Вертикальная база (`w:vertAnchor`).
+    pub vertical: TableVerticalAnchor,
+    /// Смещение по X (`w:tblpX`), в twips.
+    pub x: Option<Twips>,
+    /// Смещение по Y (`w:tblpY`), в twips.
+    pub y: Option<Twips>,
+}
+
+/// Горизонтальная база плавающей таблицы (`w:tblpPr/@w:horzAnchor`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TableHorizontalAnchor {
+    /// Поля страницы.
+    Margin,
+    /// Колонка текста.
+    Column,
+    /// Страница.
+    Page,
+}
+
+/// Вертикальная база плавающей таблицы (`w:tblpPr/@w:vertAnchor`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TableVerticalAnchor {
+    /// Поля страницы.
+    Margin,
+    /// Страница.
+    Page,
+    /// Текущая позиция текста.
+    Text,
 }
 
 /// Столбец сетки таблицы (`w:gridCol`).
@@ -57,6 +96,8 @@ pub struct Row {
     pub cant_split: bool,
     /// Повторять строку как заголовок на каждой странице (`w:tblHeader`).
     pub header: bool,
+    /// Пустые колонки сетки перед первой ячейкой (`w:gridBefore`).
+    pub grid_before: u32,
 }
 
 /// Ячейка таблицы (`w:tc`).

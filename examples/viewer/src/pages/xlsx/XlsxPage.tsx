@@ -21,7 +21,6 @@ import {
 } from '../../components/office/index.js';
 import { useXlsxPage, type XlsxPageApi } from './use_xlsx_page.js';
 import { FONT_OPTIONS } from '../../lib/font_options.js';
-import { loadFontPreview } from '../../lib/font_previews.js';
 
 /**
  * Страница XLSX («ДваИксель»): каркас Office вокруг вьюера книги.
@@ -246,7 +245,6 @@ function HomeRibbon({ page }: RibbonProps): ReactElement {
               ariaLabel="Гарнитура"
               width={144}
               disabled={!editing}
-              loadPreview={loadFontPreview}
               onChange={(value) => {
                 setFontFamily(value);
                 run('font-family', { value });
@@ -323,21 +321,27 @@ function HomeRibbon({ page }: RibbonProps): ReactElement {
           </div>
         </div>
       </RibbonGroup>
+      {/* Гибридные шрифты по общей с DOCX политике: пакетные по умолчанию на
+          prompt/denied/unsupported, системные автоматически только на granted
+          видимой вкладке либо по явному клику в transient activation. */}
       <RibbonGroup label="Шрифты">
         <div className="ofc-stack">
           <div className="ofc-row">
             <RibbonButton
               icon="font"
-              label={page.fontsBusy ? 'загрузка…' : 'догрузить'}
+              label={page.fontButtonLabel}
+              ariaLabel={page.fontButtonAriaLabel}
               id="load-fonts"
-              disabled={page.loadableFonts.length === 0 || page.fontsBusy}
+              disabled={page.fontButtonDisabled}
               onClick={page.onLoadFonts}
             />
           </div>
-          <span className="ofc-edit-cell" id="missing-fonts">
-            {page.missingFonts.length === 0
-              ? 'все шрифты на месте'
-              : `нет: ${page.missingFonts.join(', ')}`}
+          <span
+            className="ofc-edit-cell"
+            id="missing-fonts"
+            data-font-source={page.fontSource ?? 'none'}
+          >
+            {page.fontBadgeText}
           </span>
         </div>
       </RibbonGroup>

@@ -127,8 +127,8 @@ fn drawing_hash(bytes: &[u8]) -> u64 {
 const PAGE_COUNTS: &[(&str, usize)] = &[
     ("scale-ten-pages.xlsx", 13),
     ("edge-many-rows.xlsx", 105),
-    ("content-dense.xlsx", 9),
-    ("size-20x100x1.xlsx", 12),
+    ("content-dense.xlsx", 6),
+    ("size-20x100x1.xlsx", 10),
     ("content-empty-sheet.xlsx", 1),
 ];
 
@@ -198,7 +198,7 @@ fn all_cells_survive_column_split() {
     );
     let doc = lopdf::Document::load_mem(&bytes).expect("PDF разбирается lopdf");
     let pages = doc.get_pages();
-    assert_eq!(pages.len(), 4, "30 столбцов — четыре полосы по девять");
+    assert_eq!(pages.len(), 3, "30 столбцов — три полосы по десять");
 
     let mut drawn = 0;
     let mut ranges: Vec<(f32, f32)> = Vec::new();
@@ -212,25 +212,19 @@ fn all_cells_survive_column_split() {
     assert_eq!(drawn, cells, "часть ячеек листа не дошла до страниц");
 
     // Каждая полоса начинается от левого края области содержимого: offset_x
-    // вычтен, а не потерян или вычтен дважды. Первые три полосы полные;
-    // последняя содержит только три столбца и потому закономерно уже.
+    // вычтен, а не потерян или вычтен дважды. Все три полосы полные: 30
+    // столбцов по 64 px делятся по десять.
     let (left, right) = ranges[0];
     for (index, (page_left, page_right)) in ranges.iter().enumerate() {
         assert!(
             (page_left - left).abs() < 0.01,
             "страница {index} нарисована со сдвигом: левый край {page_left} против {left}"
         );
-        if index < 3 {
-            assert!(
-                (page_right - right).abs() < 0.01,
-                "полная полоса {index} имеет другой правый край: {page_right} против {right}"
-            );
-        }
+        assert!(
+            (page_right - right).abs() < 0.01,
+            "полная полоса {index} имеет другой правый край: {page_right} против {right}"
+        );
     }
-    assert!(
-        ranges[3].1 < right,
-        "короткая последняя полоса сохранила свою ширину"
-    );
 }
 
 #[test]
@@ -289,15 +283,19 @@ fn page_counts_are_pinned() {
 /// (чейнджлог: «insert newline between concatenated content streams»),
 /// поэтому хеш вырос на один байт на страницу. Сам экспортируемый файл не
 /// изменился — сверено побайтово против сборки с lopdf 0.35.
+/// Отступ текста 4/3 px, вертикальные формулы по em-боксу, LO-квантование
+/// кегля и trunc glyph advances пересчитали текстовые эталоны; пустой лист не изменился.
+/// Точный unscaled hmtx advance (`Size::unscaled()` × `size_px/upem` вместо
+/// 26.6 fixed-point `Size::new`) пересчитал текстовые эталоны повторно.
 const DRAWING: &[(&str, u64)] = &[
-    ("scale-ten-pages.xlsx", 0xe233_2911_3e62_97be),
-    ("edge-many-rows.xlsx", 0x27fb_c0c3_edfd_973f),
-    ("content-dense.xlsx", 0x5e68_4dbd_7839_cd18),
-    ("size-20x100x1.xlsx", 0x717e_bae6_ee5d_09c0),
+    ("scale-ten-pages.xlsx", 0xbccd_9e3f_85cd_1a6a),
+    ("edge-many-rows.xlsx", 0x10a5_ff02_cbee_c638),
+    ("content-dense.xlsx", 0x619a_8f64_d1ee_9fbb),
+    ("size-20x100x1.xlsx", 0x4916_ed48_9d11_34e0),
     // Overflow теперь клиппуется текущей полосой страницы (регрессия #76).
-    ("values-strings.xlsx", 0x8796_02a5_c480_4434),
-    ("layout-column-widths.xlsx", 0x436a_cb59_0045_91fb),
-    ("edge-merged-styled.xlsx", 0x9e48_ea52_a89f_c5df),
+    ("values-strings.xlsx", 0x4e2c_667e_a0a3_9bc8),
+    ("layout-column-widths.xlsx", 0x813f_3e86_06ac_4130),
+    ("edge-merged-styled.xlsx", 0x83a0_f21f_3dfa_24fc),
     ("content-empty-sheet.xlsx", 0x0a06_e1e5_c37a_af6d),
 ];
 
@@ -455,7 +453,8 @@ fn page_text(doc: &lopdf::Document, page_id: ObjectId) -> String {
 fn long_cell_export_stops_at_1024_characters() {
     let book = open("values-long-text.xlsx");
     let sheet = &book.sheets()[0];
-    let expected: String = sheet
+    // Ячейки листа в порядке обхода: срез в 1024 символа берётся у каждой.
+    let cells: Vec<String> = sheet
         .cells
         .rows()
         .flat_map(|(row, cells)| cells.iter().map(move |cell| (row, cell)))
@@ -467,19 +466,27 @@ fn long_cell_export_stops_at_1024_characters() {
                 .take(1024)
                 .collect::<String>()
         })
-        .collect::<Vec<_>>()
-        .join("");
-    assert_eq!(expected.chars().count(), 2048);
+        .collect();
+    assert_eq!(cells.len(), 2);
+    assert!(cells.iter().all(|cell| cell.chars().count() == 1024));
+    let expected: String = cells.concat();
 
     let bytes = export("values-long-text.xlsx");
     let doc = lopdf::Document::load_mem(&bytes).expect("PDF разбирается lopdf");
-    for (number, page) in doc.get_pages() {
-        let actual = page_text(&doc, page);
-        assert_eq!(
-            actual, expected,
-            "страница {number}: экспортирован лишний хвост ячейки"
-        );
+    // Первая ячейка переполняет полосы столбцов: на каждой странице полосы
+    // печатаются обе ячейки срезом по 1024 символа; последняя полоса несёт
+    // только вторую ячейку — она одна в своём столбце.
+    let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
+    for (index, page) in doc.get_pages() {
+        let text = page_text(&doc, page);
+        let expected = if index == *pages.last().expect("страницы есть") {
+            cells[1].clone()
+        } else {
+            expected.clone()
+        };
+        assert_eq!(text, expected, "страница {index}: неверный срез ячеек");
     }
+    assert_eq!(pages.len(), 12, "число страниц-полос изменилось");
 }
 
 /// DoD A3: текст шапки присутствует на каждой странице ровно один раз.
@@ -570,13 +577,13 @@ fn first_columns_repeat_on_every_page() {
     );
     let doc = lopdf::Document::load_mem(&bytes).expect("PDF разбирается lopdf");
     let pages = doc.get_pages();
-    // Область содержимого A4 — 680,3 px, печатный столбец — 68,1 px. Повтор
-    // отнимает 68,1 px, в полосу влезает 8 столбцов из 29 неповторяемых:
-    // полосы 8 + 8 + 8 + 5, то есть четыре страницы.
+    // Область содержимого A4 — 680,3 px, столбец — 64 px. Повтор отнимает
+    // 64 px, в полосу влезает 9 столбцов из 29 неповторяемых: полосы
+    // 9 + 9 + 9 + 2, то есть четыре страницы.
     assert_eq!(pages.len(), 4, "повтор столбца не отнял место у полосы");
 
     // На каждой странице — все 30 ячеек повторяемого столбца плюс её полоса.
-    let expected = [270, 270, 270, 180];
+    let expected = [300, 300, 300, 90];
     for ((number, page_id), expected) in pages.iter().zip(expected) {
         let content = doc.get_page_content(*page_id);
         assert_eq!(
@@ -1027,10 +1034,10 @@ fn merged_cell_survives_column_bands() {
     );
     let doc = lopdf::Document::load_mem(&bytes).expect("PDF разбирается lopdf");
     let pages = doc.get_pages();
-    assert_eq!(pages.len(), 4, "30 столбцов — четыре полосы");
-    // Полосы идут в порядке страниц: объединение нужно первой и второй, двум
-    // последующим (за границей 13-го столбца) — нет.
-    let expected = [1, 1, 0, 0];
+    assert_eq!(pages.len(), 3, "30 столбцов — три полосы");
+    // Полосы идут в порядке страниц: объединение нужно первой и второй,
+    // последней (за границей 13-го столбца) — нет.
+    let expected = [1, 1, 0];
     for ((number, page_id), expected) in pages.iter().zip(expected) {
         assert_eq!(
             text_count(&doc, *page_id, TEXT),
@@ -1075,7 +1082,7 @@ fn merged_cell_inside_one_band_prints_once() {
     );
     let doc = lopdf::Document::load_mem(&bytes).expect("PDF разбирается lopdf");
     let pages = doc.get_pages();
-    assert_eq!(pages.len(), 4, "30 столбцов — четыре полосы");
+    assert_eq!(pages.len(), 3, "30 столбцов — три полосы");
     let total: usize = pages
         .values()
         .map(|page_id| text_count(&doc, *page_id, TEXT))

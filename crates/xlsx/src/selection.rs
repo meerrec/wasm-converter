@@ -537,7 +537,9 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(target, CellRef::new(9, 0));
+        // При 15 pt → 19,9937 px в окно 220 px помещается 11 строк;
+        // PageDown от первой строки ведёт на строку 10.
+        assert_eq!(target, CellRef::new(10, 0));
     }
 
     #[test]

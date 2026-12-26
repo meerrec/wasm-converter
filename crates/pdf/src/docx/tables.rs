@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use doc_converter_docx::layout::{LayoutItem, Rect, TableCellLayout, VAlign};
+use doc_converter_docx::layout::{Rect, TableCellLayout};
 use doc_converter_docx::{Border, BorderStyle, Color as ModelColor, Shading, ShadingPattern};
 use doc_converter_render::display_list::Color;
 use doc_converter_render::font::FontRegistry;
@@ -66,9 +66,10 @@ const fn dash(lengths: &[i64; 6]) -> LineDashPattern {
 /// Нарисовать таблицу: заливки, границы и содержимое ячеек.
 ///
 /// `offset_y` — сдвиг всей таблицы по вертикали в пикселях раскладки: он не
-/// ноль, когда таблица лежит в ячейке другой таблицы, содержимое которой
-/// сдвинуто [`v_align_shift`]-ом. Ячейки приходят в координатах страницы
+/// ноль, когда таблица лежит внутри уже сдвинутого содержимого другой таблицы.
+/// Ячейки приходят в координатах страницы
 /// (`TableCellLayout::rect`), поэтому больше сдвигать их не нужно.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     ops: &mut Vec<Op>,
     cells: &[TableCellLayout],
@@ -77,6 +78,11 @@ pub(crate) fn draw(
     registry: &mut FontRegistry,
     images: &Images,
     offset_y: f32,
+    paragraph_justify: &std::collections::BTreeMap<
+        doc_converter_core::NodeId,
+        super::ParagraphJustify,
+    >,
+    cell_right_margins: &std::collections::BTreeMap<doc_converter_core::NodeId, f32>,
 ) {
     // Заливка — под содержимым, границы — над ней, поэтому ячейки обходятся
     // трижды: так же устроен canvas-путь и ячейки XLSX (`painter::draw_page`).
@@ -98,7 +104,9 @@ pub(crate) fn draw(
         .map(|cell| Bounds::of(cell, page, offset_y))
         .collect();
     edges.retain(|_, edge| !bounds.iter().any(|bounds| bounds.covers(edge.midpoint())));
-    for edge in edges.values() {
+    let mut merged = merge_edges(&edges);
+    align_horizontal_edges(&mut merged, page);
+    for edge in &merged {
         draw_edge(ops, edge);
     }
     for cell in cells {
@@ -107,8 +115,27 @@ pub(crate) fn draw(
         if cell.v_merge_continue {
             continue;
         }
-        let dy = offset_y + v_align_shift(cell);
-        super::draw_items(&cell.content, ops, page, embedded, registry, images, dy);
+        // `w:vAlign` уже размещён раскладкой (`layout_cell_blocks` ставит
+        // содержимое с учётом inset границ): повторный сдвиг здесь прижимал
+        // `Bottom` к `cell.rect.bottom` и добавлял лишние 5 twips к baseline.
+        let dy = offset_y;
+        let cell_right = cell.rect.x + cell.rect.width
+            - cell_right_margins
+                .get(&cell.cell_id)
+                .copied()
+                .unwrap_or(7.2 * 96.0 / 72.0);
+        super::draw_items(
+            &cell.content,
+            ops,
+            page,
+            embedded,
+            registry,
+            images,
+            dy,
+            cell_right,
+            paragraph_justify,
+            cell_right_margins,
+        );
     }
     // Штрих — состояние кисти потока: последняя граница могла быть пунктирной,
     // а следующий за таблицей элемент обязан рисоваться сплошной линией.
@@ -155,12 +182,32 @@ fn collect_edges(
     let y_top = page.height_pt() - pdf.y;
     let y_bottom = page.height_pt() - (pdf.y + pdf.h);
     let sides = [
-        (cell.borders.top.as_ref(), (x0, y_top), (x1, y_top)),
-        (cell.borders.bottom.as_ref(), (x0, y_bottom), (x1, y_bottom)),
-        (cell.borders.left.as_ref(), (x0, y_bottom), (x0, y_top)),
-        (cell.borders.right.as_ref(), (x1, y_bottom), (x1, y_top)),
+        (
+            cell.borders.top.as_ref(),
+            (x0, y_top),
+            (x1, y_top),
+            Some((cell.row, false)),
+        ),
+        (
+            cell.borders.bottom.as_ref(),
+            (x0, y_bottom),
+            (x1, y_bottom),
+            Some((cell.row, true)),
+        ),
+        (
+            cell.borders.left.as_ref(),
+            (x0, y_bottom),
+            (x0, y_top),
+            None,
+        ),
+        (
+            cell.borders.right.as_ref(),
+            (x1, y_bottom),
+            (x1, y_top),
+            None,
+        ),
     ];
-    for (border, from, to) in sides {
+    for (border, from, to, horizontal) in sides {
         let Some(border) = border else { continue };
         let key = EdgeKey::new(from, to);
         match edges.get_mut(&key) {
@@ -169,6 +216,7 @@ fn collect_edges(
             Some(edge) => {
                 if width_pt(&edge.border) < width_pt(border) {
                     edge.border = border.clone();
+                    edge.horizontal = horizontal;
                 }
             }
             None => {
@@ -178,6 +226,7 @@ fn collect_edges(
                         from,
                         to,
                         border: border.clone(),
+                        horizontal,
                     },
                 );
             }
@@ -190,6 +239,9 @@ struct Edge {
     from: (f32, f32),
     to: (f32, f32),
     border: Border,
+    /// Горизонтальное ребро: `(row, is_bottom)` для выравнивания по внутренней
+    /// кромке; у вертикальных рёбер `None`.
+    horizontal: Option<(u32, bool)>,
 }
 
 impl Edge {
@@ -265,6 +317,126 @@ impl EdgeKey {
     }
 }
 
+/// Склеивает коллинеарные перекрывающиеся и касающиеся горизонтальные рёбра
+/// одного стиля (interval union).
+///
+/// При объединениях ячеек одна линия встречается поверх своих же частей
+/// (`[a, c]` поверх двух половин `[a, b]` и `[b, c]`), а рёбра соседних ячеек
+/// одного стиля идут стык в стык — `LibreOffice` пишет их одной непрерывной
+/// линией. Разные стили (`w:val`, `w:sz`, `w:color`) на стыке остаются отдельными
+/// линиями. Вертикальные рёбра `vMerge` не сливаются: они несут смысловые
+/// сегменты строк.
+fn merge_edges(edges: &BTreeMap<EdgeKey, Edge>) -> Vec<Edge> {
+    let mut horizontal: Vec<&Edge> = Vec::new();
+    let mut other: Vec<Edge> = Vec::new();
+    for edge in edges.values() {
+        let (dx, dy) = (edge.to.0 - edge.from.0, edge.to.1 - edge.from.1);
+        if dy.abs() < 0.01 {
+            horizontal.push(edge);
+        } else if dx.abs() < 0.01 {
+            // Вертикальные рёбра при `vMerge` несут смысловые сегменты строк —
+            // их не объединяем, чтобы не стереть границы продолжений.
+            other.push(Edge {
+                from: edge.from,
+                to: edge.to,
+                border: edge.border.clone(),
+                horizontal: edge.horizontal,
+            });
+        } else {
+            other.push(Edge {
+                from: edge.from,
+                to: edge.to,
+                border: edge.border.clone(),
+                horizontal: edge.horizontal,
+            });
+        }
+    }
+
+    let mut out = other;
+    merge_axis(&mut horizontal, true, &mut out);
+    out
+}
+
+fn merge_axis(items: &mut [&Edge], horizontal: bool, out: &mut Vec<Edge>) {
+    items.sort_by(|a, b| {
+        let fixed_a = if horizontal { a.from.1 } else { a.from.0 };
+        let fixed_b = if horizontal { b.from.1 } else { b.from.0 };
+        fixed_a
+            .partial_cmp(&fixed_b)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                let start_a = if horizontal { a.from.0 } else { a.from.1 };
+                let start_b = if horizontal { b.from.0 } else { b.from.1 };
+                start_a
+                    .partial_cmp(&start_b)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+
+    let mut i = 0;
+    while i < items.len() {
+        let fixed = if horizontal {
+            items[i].from.1
+        } else {
+            items[i].from.0
+        };
+        let mut j = i + 1;
+        while j < items.len() {
+            let fixed_j = if horizontal {
+                items[j].from.1
+            } else {
+                items[j].from.0
+            };
+            if (fixed_j - fixed).abs() > 0.05 {
+                break;
+            }
+            j += 1;
+        }
+
+        let mut intervals: Vec<(f32, f32, &Edge)> = items[i..j]
+            .iter()
+            .map(|edge| {
+                let (a, b) = if horizontal {
+                    (edge.from.0.min(edge.to.0), edge.from.0.max(edge.to.0))
+                } else {
+                    (edge.from.1.min(edge.to.1), edge.from.1.max(edge.to.1))
+                };
+                (a, b, *edge)
+            })
+            .collect();
+        intervals.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        let mut merged: Vec<(f32, f32, &Edge)> = Vec::new();
+        for (start, end, edge) in intervals {
+            if let Some(last) = merged.last_mut() {
+                if last.1 + 0.05 >= start && same_border(&last.2.border, &edge.border) {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
+            }
+            merged.push((start, end, edge));
+        }
+        for (start, end, edge) in merged {
+            let (from, to) = if horizontal {
+                ((start, fixed), (end, fixed))
+            } else {
+                ((fixed, start), (fixed, end))
+            };
+            out.push(Edge {
+                from,
+                to,
+                border: edge.border.clone(),
+                horizontal: edge.horizontal,
+            });
+        }
+        i = j;
+    }
+}
+
+fn same_border(a: &Border, b: &Border) -> bool {
+    a.val == b.val && a.color == b.color && (width_pt(a) - width_pt(b)).abs() < 0.01
+}
+
 /// Нарисовать ребро: толщина — `w:sz`/8 pt, штрих — по `w:val`.
 ///
 /// `double` рисуется двумя линиями по краям полосы шириной `w:sz` — так же
@@ -328,6 +500,31 @@ const fn solid_dash() -> LineDashPattern {
 
 /// Толщина границы в точках: `w:sz` хранится в восьмых долях пункта.
 // `w:sz` — восьмые доли пункта, заведомо меньше 2^24: точность не теряется.
+/// Горизонтальная граница LO `SwTabFramePainter` при `cell.rect = FrameArea`
+/// рисуется от опорной кромки ряда `B` ВНИЗ: полоса `[B, B + W]`, центр
+/// `B + W/2` (top-down). Применяется уже после `merge_edges`, чтобы выигравшая
+/// толщина была окончательной и склейка соседних рёбер не разводилась сдвигом.
+fn align_horizontal_edges(edges: &mut [Edge], page: &PageGeometry) {
+    for edge in edges {
+        if edge.horizontal.is_none() {
+            continue;
+        }
+        // LO `LogicToPixel` на PDF reference device 720 dpi: один пиксель =
+        // два twips, опорная кромка снапится half-up перед `+W/2`.
+        let top_down_pt = page.height_pt() - edge.from.1;
+        #[allow(clippy::cast_possible_truncation)]
+        let border_twips = (top_down_pt * 20.0).round() as i64;
+        let snapped_twips = 2 * ((border_twips + 1) / 2);
+        #[allow(clippy::cast_possible_truncation)]
+        let width_twips = (width_pt(&edge.border) * 20.0).round() as i64;
+        #[allow(clippy::cast_precision_loss)]
+        let line_top_twips = snapped_twips as f32 + width_twips as f32 / 2.0;
+        let y = page.height_pt() - line_top_twips / 20.0;
+        edge.from.1 = y;
+        edge.to.1 = y;
+    }
+}
+
 #[allow(clippy::cast_precision_loss)]
 fn width_pt(border: &Border) -> f32 {
     match border.sz {
@@ -346,47 +543,6 @@ fn border_color(color: Option<&ModelColor>) -> Option<Color> {
         Some(ModelColor::Rgb(rgb)) => Some(Color(((rgb & 0x00FF_FFFF) << 8) | 0xFF)),
         _ => None,
     }
-}
-
-/// Сдвиг содержимого ячейки по `w:vAlign`, в пикселях раскладки.
-///
-/// Свободное место ячейки делится по вертикали: `Top` оставляет его снизу,
-/// `Center` — поровну, `Bottom` — сверху. Отступ содержимого от верхней кромки
-/// (`w:tcMar top`) сохраняется и снизу — так же кладёт текст Word, а поля ячейки
-/// до PDF не доезжают.
-fn v_align_shift(cell: &TableCellLayout) -> f32 {
-    if matches!(cell.v_align, VAlign::Top) {
-        return 0.0;
-    }
-    let Some((top, bottom)) = content_bounds(&cell.content) else {
-        return 0.0;
-    };
-    let free = (cell.rect.y + cell.rect.height) - bottom - (top - cell.rect.y);
-    match cell.v_align {
-        VAlign::Top => 0.0,
-        VAlign::Center => (free / 2.0).max(0.0),
-        VAlign::Bottom => free.max(0.0),
-    }
-}
-
-/// Верх и низ содержимого: объединение прямоугольников его элементов.
-fn content_bounds(items: &[LayoutItem]) -> Option<(f32, f32)> {
-    let mut bounds: Option<(f32, f32)> = None;
-    for item in items {
-        let rect = match item {
-            LayoutItem::Paragraph { rect, .. }
-            | LayoutItem::Table { rect, .. }
-            | LayoutItem::Image { rect, .. } => rect,
-            LayoutItem::Float(float) => &float.rect,
-            LayoutItem::PageBreak | LayoutItem::ColumnBreak => continue,
-        };
-        let bottom = rect.y + rect.height;
-        bounds = Some(match bounds {
-            Some((top, low)) => (top.min(rect.y), low.max(bottom)),
-            None => (rect.y, bottom),
-        });
-    }
-    bounds
 }
 
 /// Прямоугольник, сдвинутый по вертикали на `dy` пикселей раскладки.
@@ -421,6 +577,7 @@ fn segment(from: (f32, f32), to: (f32, f32)) -> Line {
 mod tests {
     use super::*;
     use doc_converter_core::NodeId;
+    use doc_converter_docx::layout::{LayoutItem, VAlign};
     use doc_converter_docx::CellBorders;
 
     /// Геометрия страницы, как её собрал бы экспорт: без полей и масштаба.
@@ -454,25 +611,6 @@ mod tests {
             row_span: 1,
             is_header: false,
             header_repeat: false,
-        }
-    }
-
-    fn paragraph(y: f32, height: f32) -> LayoutItem {
-        LayoutItem::Paragraph {
-            node_id: NodeId::new(1),
-            rect: Rect::new(0.0, y, 100.0, height),
-            text: "x".to_owned(),
-            line_height: height,
-            color: None,
-            font_family: None,
-            size: doc_converter_docx::HalfPoint::new(24),
-            bold: false,
-            italic: false,
-            underline: false,
-            fragments: Vec::new(),
-            align: doc_converter_docx::layout::paragraph::LineAlign::Left,
-            rtl: false,
-            heading_level: None,
         }
     }
 
@@ -521,6 +659,7 @@ mod tests {
             from: (10.0, 20.0),
             to: (110.0, 20.0),
             border: border(BorderStyle::Double, 8),
+            horizontal: None,
         };
         let mut ops = Vec::new();
         draw_edge(&mut ops, &edge);
@@ -571,25 +710,107 @@ mod tests {
         assert_eq!(edge.border.sz, Some(16), "осталась более толстая граница");
     }
 
-    /// Продолжение вертикального объединения приходит без содержимого.
+    /// `FrameArea` + PDF 720 dpi snap: нечётная кромка `B=2287` снапится в
+    /// `2288`, центр `sz=4` (10 twips) = `2293`; вертикальная не двигается.
     #[test]
-    fn v_align_shift_divides_the_free_space() {
-        let mut cell = cell(
-            Rect::new(0.0, 0.0, 100.0, 100.0),
-            CellBorders::default(),
-            vec![paragraph(10.0, 20.0)],
+    fn horizontal_borders_start_at_frame_area_edge() {
+        let page = page();
+        let edge_y = page.height_pt() - 2287.0 / 20.0;
+        let horizontal = Edge {
+            from: (10.0, edge_y),
+            to: (110.0, edge_y),
+            border: border(BorderStyle::Single, 4),
+            horizontal: Some((0, true)),
+        };
+        let vertical = Edge {
+            from: (10.0, 20.0),
+            to: (10.0, 100.0),
+            border: border(BorderStyle::Single, 12),
+            horizontal: None,
+        };
+        let mut edges = vec![horizontal, vertical];
+        align_horizontal_edges(&mut edges, &page);
+        let expected = page.height_pt() - 2293.0 / 20.0;
+        assert!((edges[0].from.1 - expected).abs() < 1e-4);
+        assert!((edges[0].to.1 - expected).abs() < 1e-4);
+        assert!((edges[1].from.1 - 20.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn merge_edges_unions_overlapping_and_touching_intervals() {
+        let border = Border {
+            val: BorderStyle::Single,
+            sz: Some(4),
+            space: None,
+            color: None,
+        };
+        let mk = |a: f32, b: f32, border: &Border| Edge {
+            from: (a, 100.0),
+            to: (b, 100.0),
+            border: border.clone(),
+            horizontal: None,
+        };
+        let mut map = BTreeMap::new();
+        for (i, (a, b)) in [(10.0, 50.0), (20.0, 70.0), (70.0, 90.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let key = EdgeKey {
+                from: ((i64::try_from(i).unwrap_or_default()) * 1000, 10000),
+                to: ((i64::try_from(i).unwrap_or_default()) * 1000 + 1, 10000),
+            };
+            map.insert(key, mk(a, b, &border));
+        }
+        let merged = merge_edges(&map);
+        assert_eq!(
+            merged.len(),
+            1,
+            "перекрытие и касание объединяются в одну линию"
         );
-        // Свободно 100 - 20 текста - 10 поля сверху = 70; снизу остаётся столько
-        // же, сколько сверху, поэтому сдвиг максимум 70 - 10 = 60.
-        cell.v_align = VAlign::Top;
-        assert!(v_align_shift(&cell).abs() < 1e-6);
-        cell.v_align = VAlign::Center;
-        assert!((v_align_shift(&cell) - 30.0).abs() < 1e-6);
-        cell.v_align = VAlign::Bottom;
-        assert!((v_align_shift(&cell) - 60.0).abs() < 1e-6);
-        // Содержимое выше ячейки не поднимается.
-        cell.v_align = VAlign::Bottom;
-        cell.content = vec![paragraph(0.0, 200.0)];
-        assert!(v_align_shift(&cell).abs() < 1e-6);
+        assert!((merged[0].from.0 - 10.0).abs() < 1e-6);
+        assert!((merged[0].to.0 - 90.0).abs() < 1e-6);
+
+        // Стык разных стилей/толщин/цветов не исчезает: каждая линия остаётся.
+        let dashed = Border {
+            val: BorderStyle::Dashed,
+            sz: Some(4),
+            space: None,
+            color: None,
+        };
+        let thick = Border {
+            val: BorderStyle::Single,
+            sz: Some(12),
+            space: None,
+            color: None,
+        };
+        let colored = Border {
+            val: BorderStyle::Single,
+            sz: Some(4),
+            space: None,
+            color: Some(doc_converter_docx::Color::Rgb(0x0012_3456)),
+        };
+        let mut map = BTreeMap::new();
+        for (i, edge) in [
+            mk(10.0, 50.0, &border),
+            mk(50.0, 70.0, &dashed),
+            mk(70.0, 90.0, &thick),
+            mk(90.0, 110.0, &colored),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let key = EdgeKey {
+                from: ((i64::try_from(i).unwrap_or_default()) * 1000, 10000),
+                to: ((i64::try_from(i).unwrap_or_default()) * 1000 + 1, 10000),
+            };
+            map.insert(key, edge);
+        }
+        let merged = merge_edges(&map);
+        assert_eq!(merged.len(), 4, "стыки разных стилей остаются раздельными");
+        let spans: Vec<(f32, f32)> = merged.iter().map(|e| (e.from.0, e.to.0)).collect();
+        assert!(spans.contains(&(10.0, 50.0)));
+        assert!(spans.contains(&(50.0, 70.0)));
+        assert!(spans.contains(&(70.0, 90.0)));
+        assert!(spans.contains(&(90.0, 110.0)));
     }
 }

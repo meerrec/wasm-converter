@@ -20,6 +20,9 @@ doc-converter-docx = { workspace = true }
 # свой экспортёр в `doc-converter-pptx-pdf-wasm`.
 doc-converter-odf = { workspace = true, features = ["ods", "odt"] }
 doc-converter-pdf = { workspace = true }
+# Ключ лица шрифта (`FontFaceKey`) приходит из `doc-converter-render`: без него
+# `register_font_face` не разобрать вес и начертание.
+doc-converter-render = { workspace = true }
 doc-converter-xlsb = { workspace = true }
 doc-converter-xlsx = { workspace = true }
 wasm-bindgen = "0.2"
@@ -30,7 +33,6 @@ serde-wasm-bindgen = "0.6"
 [dev-dependencies]
 # Байты настоящего TTF для проверки списка шрифтов: тест не должен нести
 # собственную копию шрифта.
-doc-converter-render = { workspace = true }
 wasm-bindgen-test = "0.3"
 
 # rustc эмитит bulk-memory, а bundled wasm-opt в wasm-pack его не понимает.

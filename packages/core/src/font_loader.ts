@@ -1,8 +1,9 @@
 // Загрузка шрифтов, которых нет в движке.
 //
-// В `doc-converter-render` вшиты только сабсеты Carlito: документ, назвавший
-// другую гарнитуру, меряется и рисуется Carlito — ширины и глифы расходятся
-// молча. Вшивать все шрифты мира нельзя (бюджеты `.size-limit.mjs`), поэтому
+// В `FontRegistry` по умолчанию вшит только regular-сабсет Carlito: документ,
+// назвавший другую гарнитуру (или non-regular лицо Carlito до регистрации),
+// меряется и рисуется этим regular — ширины и глифы расходятся молча.
+// Вшивать все шрифты мира нельзя (бюджеты `.size-limit.mjs`), поэтому
 // шрифт приходит из сети: вьюер отдаёт список недостающих семейств
 // (`missingFonts`), вызывающий решает, откуда их взять, а эта функция
 // скачивает, регистрирует и перераскладывает документ.
@@ -20,7 +21,21 @@ export interface FontTarget {
    * размеры страниц; неверные байты отклоняют промис.
    */
   registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<unknown>;
+  /**
+   * Зарегистрировать лицо семейства: `weight` — 400 или 700, `style` —
+   * `normal` или `italic`. Необязателен: без него загрузчик регистрирует
+   * только regular через {@link FontTarget.registerFont}.
+   */
+  registerFontFace?(
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<unknown>;
 }
+
+/** Начертание семейства, запрашиваемое у {@link loadFontsForDocument}. */
+export type FontFaceKind = 'regular' | 'bold' | 'italic' | 'bold-italic';
 
 /** Настройки загрузки. */
 export interface LoadFontsOptions {
@@ -37,6 +52,14 @@ export interface LoadFontsOptions {
    * должен ронять остальные. `throw` — отклонить промис первой ошибкой.
    */
   onError?: 'warn' | 'throw';
+  /**
+   * Начертания, которые нужно загрузить для каждого недостающего семейства.
+   * По умолчанию — ровно `['regular']` (поведение до введения `faces`).
+   * Non-regular начертания регистрируются через `target.registerFontFace`;
+   * если у цели его нет, семейство считается неудачно загруженным, а regular
+   * не записывается под видом bold/italic.
+   */
+  faces?: readonly FontFaceKind[];
 }
 
 /** Итог загрузки: что зарегистрировано и что осталось недоступным. */
@@ -126,34 +149,59 @@ function waitForFontBytes(
   });
 }
 
+const NON_REGULAR_FACE_PARAMS: Record<
+  Exclude<FontFaceKind, 'regular'>,
+  { weight: 400 | 700; style: 'normal' | 'italic' }
+> = {
+  bold: { weight: 700, style: 'normal' },
+  italic: { weight: 400, style: 'italic' },
+  'bold-italic': { weight: 700, style: 'italic' },
+};
+
 /**
  * Скачать и зарегистрировать шрифты для недостающих семейств документа.
  *
- * Для каждого имени из `target.missingFonts` вызывается `resolve(family)` —
- * он отдаёт URL шрифта либо `null`, если шрифта для этого семейства нет
- * (тогда имя попадает в `failed` без сетевого запроса). Загрузка идёт
- * параллельно; регистрация — по одному шрифту, потому что каждая
- * перераскладывает документ. Одинаковые resolved URL используют общий запрос и
- * байты даже для разных семейств и вьюеров, но регистрируются независимо.
- * Перед каждой регистрацией байты копируются, чтобы transfer или мутация в
- * `registerFont` не повредили кэш и других получателей.
+ * Для каждого имени из снимка `target.missingFonts` (без дублей, снятого до
+ * начала регистраций) вызывается `resolve(family, face)` для каждого начертания
+ * из `options.faces` (по умолчанию — ровно `['regular']`). Старые
+ * одноаргументные `resolve(family)` компилируются и работают без изменений:
+ * второй аргумент они игнорируют. `null`/`undefined`/`''` от resolver означают,
+ * что шрифта нет: имя попадает в `failed` без запроса.
  *
- * Ошибка одного шрифта не отменяет остальные: документ остаётся читаемым на
- * Carlito, а имя возвращается в `failed` и снова в `missing`. Отмена не считается
- * ошибкой шрифта и не сопровождается предупреждением.
+ * Загрузка всех URL идёт параллельно; регистрация — последовательно по одному
+ * лицу, потому что каждая перераскладывает документ. `regular` идёт через
+ * `registerFont`, остальные — через `registerFontFace` с соответствующими
+ * `weight`/`style`. Одинаковые resolved URL используют общий запрос и байты,
+ * но регистрируются независимо. Перед каждой регистрацией байты копируются,
+ * чтобы transfer или мутация не повредили кэш и других получателей.
  *
- * @param target — вьюер: `missingFonts` и `registerFont`
- * @param resolve — имя семейства → URL шрифта (или `null`)
- * @param options — отмена и политика ошибок
- * @returns что загружено, что не удалось и что документ всё ещё требует
+ * Семейство попадает в `loaded` только если все запрошенные начертания
+ * зарегистрированы; если хотя бы одно не удалось или не найдено, семейство
+ * попадает в `failed` (один раз), даже если остальные лица успели зарегистрироваться.
+ * Отмена не считается ошибкой шрифта и не маскируется в `failed`/`warn`.
+ *
+ * @param target — вьюер: `missingFonts`, `registerFont` и (для non-regular) `registerFontFace`
+ * @param resolve — (семейство, начертание) → URL шрифта (или `null`); legacy — `(family) => URL`
+ * @param options — начертания, отмена и политика ошибок
+ * @returns что загружено целиком, что не удалось и что документ всё ещё требует
  */
 export async function loadFontsForDocument(
   target: FontTarget,
-  resolve: (family: string) => string | null | undefined,
+  resolve: (family: string, face: FontFaceKind) => string | null | undefined,
   options: LoadFontsOptions = {},
 ): Promise<LoadFontsResult> {
   throwIfFontLoadAborted(options.signal);
   const families = [...new Set(target.missingFonts)];
+  // Отсутствие options.faces — признак старого вызова: запрашивается только
+  // regular, одноаргументный resolver игнорирует второй аргумент 'regular'.
+  const requestedFaces = options.faces;
+  const faces: readonly FontFaceKind[] =
+    requestedFaces === undefined
+      ? ['regular']
+      : requestedFaces.length > 0
+        ? [...new Set(requestedFaces)]
+        : ['regular'];
+
   const loaded: string[] = [];
   const failed: string[] = [];
   const onError = options.onError ?? 'warn';
@@ -161,37 +209,67 @@ export async function loadFontsForDocument(
   const fetched = await Promise.all(
     families.map(async (family) => {
       throwIfFontLoadAborted(options.signal);
-      const url = resolve(family);
-      if (url === null || url === undefined || url === '') return { family, bytes: null };
-      try {
-        const bytes = await waitForFontBytes(getSharedFontBytes(url), options.signal);
-        throwIfFontLoadAborted(options.signal);
-        return { family, bytes };
-      } catch (error) {
-        if (options.signal?.aborted === true) throwIfFontLoadAborted(options.signal);
-        if (onError === 'throw') throw error;
-        console.warn(`[fonts] ${family} не загружен: ${String(error)}`);
-        return { family, bytes: null };
-      }
+      const faceResults = await Promise.all(
+        faces.map(async (face) => {
+          const url = resolve(family, face);
+          if (url === null || url === undefined || url === '') return { face, bytes: null };
+          try {
+            const bytes = await waitForFontBytes(getSharedFontBytes(url), options.signal);
+            throwIfFontLoadAborted(options.signal);
+            return { face, bytes };
+          } catch (error) {
+            if (options.signal?.aborted === true) throwIfFontLoadAborted(options.signal);
+            if (onError === 'throw') throw error;
+            return { face, bytes: null, error };
+          }
+        }),
+      );
+      return { family, faceResults };
     }),
   );
 
-  for (const { family, bytes } of fetched) {
+  for (const { family, faceResults } of fetched) {
     throwIfFontLoadAborted(options.signal);
-    if (bytes === null) {
-      failed.push(family);
-      continue;
+    let familyFailed = false;
+    let firstError: unknown;
+
+    for (const { face, bytes, error } of faceResults) {
+      throwIfFontLoadAborted(options.signal);
+      if (bytes === null) {
+        familyFailed = true;
+        if (error !== undefined && firstError === undefined) firstError = error;
+        continue;
+      }
+      try {
+        throwIfFontLoadAborted(options.signal);
+        if (face === 'regular') {
+          await target.registerFont(family, bytes.slice());
+        } else {
+          const registerFace = target.registerFontFace;
+          if (registerFace === undefined) {
+            throw new Error(
+              `registerFontFace is required for non-regular face "${face}" of ${family}`,
+            );
+          }
+          const { weight, style } = NON_REGULAR_FACE_PARAMS[face];
+          await registerFace.call(target, family, weight, style, bytes.slice());
+        }
+        throwIfFontLoadAborted(options.signal);
+      } catch (error) {
+        if (options.signal?.aborted === true) throwIfFontLoadAborted(options.signal);
+        if (onError === 'throw') throw error;
+        familyFailed = true;
+        if (firstError === undefined) firstError = error;
+      }
     }
-    try {
-      throwIfFontLoadAborted(options.signal);
-      await target.registerFont(family, bytes.slice());
-      throwIfFontLoadAborted(options.signal);
-      loaded.push(family);
-    } catch (error) {
-      if (options.signal?.aborted === true) throwIfFontLoadAborted(options.signal);
-      if (onError === 'throw') throw error;
-      console.warn(`[fonts] ${family} не зарегистрирован: ${String(error)}`);
+
+    if (familyFailed) {
       failed.push(family);
+      if (onError === 'warn' && firstError !== undefined) {
+        console.warn(`[fonts] ${family} не загружен целиком: ${String(firstError)}`);
+      }
+    } else {
+      loaded.push(family);
     }
   }
 

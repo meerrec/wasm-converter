@@ -5,7 +5,8 @@
 //! `w:tblW` и **сжимаются пропорционально**, если сумма шире полосы набора:
 //! таблица обязана помещаться на странице. Отклонение от Word (он допускает
 //! выход за правое поле) сделано по требованию заказчика. `w:jc` выравнивает
-//! таблицу в полосе, `w:tblInd` отступает слева, упираясь в правую границу.
+//! таблицу в полосе, а `w:tblInd` задаёт её левый край, в том числе для таблицы
+//! шириной во всю полосу.
 //!
 //! Высота строки, не заданной `w:trHeight`, считается по содержимому: текст
 //! ячеек переносится тем же [`LineBreaker`]-ом, что и абзацы тела (ADR-0005),
@@ -78,18 +79,6 @@ fn quantize_twips(px: f32) -> f32 {
     (px * 15.0 + 1e-3).floor() / 15.0
 }
 
-fn quantize_row_height(px: f32) -> f32 {
-    const UNITS_PER_POINT: f32 = 2.0;
-    (px * PX_PER_POINT.recip() * UNITS_PER_POINT - 1e-3).ceil()
-        / (UNITS_PER_POINT * PX_PER_POINT.recip())
-}
-
-/// Минимальная высота строки таблицы в пикселях.
-///
-/// Применяется к готовой высоте строки, а не к `w:trHeight`: там `0.0` означает
-/// «считать по содержимому», и пол, наложенный раньше, стёр бы это отличие.
-const MIN_ROW_HEIGHT: f32 = 20.0;
-
 /// Поля ячейки по умолчанию по бокам: 108 twips (0.075″) — умолчание Word.
 ///
 /// Берётся, когда ни `w:tcMar`, ни `w:tblCellMar` поле не задают; сверху и
@@ -123,6 +112,9 @@ pub struct TableFrame {
     pub col_widths: Vec<f32>,
     /// `w:bidiVisual`: логическая колонка 0 стоит справа.
     pub bidi_visual: bool,
+    /// Табличные поля вставки `LeftBorderDistance`/`RightBorderDistance` по модели LO
+    /// `DomainMapperTableHandler` для верхнеуровневых таблиц при `compatibilityMode >= 15`.
+    pub(crate) compat_c15_insets: Option<TableCellInsetDefaults>,
 }
 
 impl TableFrame {
@@ -145,10 +137,33 @@ impl TableFrame {
         }
     }
 
+    fn edge_x(&self, col: usize) -> f32 {
+        self.x + self.col_widths.iter().take(col).sum::<f32>()
+    }
+
     /// Ширина ячейки, начинающейся в колонке `col` и занимающей `span` колонок.
     #[must_use]
     pub fn cell_width(&self, col: usize, span: usize) -> f32 {
-        self.col_widths.iter().skip(col).take(span.max(1)).sum()
+        self.edge_x(col + span.max(1)) - self.edge_x(col)
+    }
+
+    /// Левый край и ширина ячейки в целых twips (переведённые в пиксели).
+    ///
+    /// В `Writer` позиции и размеры фреймов хранятся в целых `SwTwips`: общий
+    /// край соседних ячеек берётся из одной целотвипной сетки, а не из двух
+    /// разных сумм `f32` колонок. Кроме того, граница на целом twip не лежит
+    /// на полушаге ключей квантования (`v * 100` кратно 5), поэтому соседние
+    /// ребра не расщепляются в два почти совпадающих штриха.
+    pub(crate) fn cell_box_xw(&self, col: usize, span: usize) -> (f32, f32) {
+        if self.bidi_visual {
+            return (self.column_x(col), self.cell_width(col, span));
+        }
+        let l_tw = px_to_twips_round(self.edge_x(col));
+        let r_tw = px_to_twips_round(self.edge_x(col + span.max(1)));
+        (
+            twips_to_px(Twips::new(l_tw)),
+            twips_to_px(Twips::new(r_tw - l_tw)),
+        )
     }
 }
 
@@ -278,7 +293,7 @@ fn base_column_widths(table: &Table, available: f32) -> Vec<f32> {
     let mut widths = vec![0.0_f32; count];
     let mut defined = false;
     if let Some(row) = table.rows.first() {
-        let mut col = 0usize;
+        let mut col = row_start(table, row);
         for cell in &row.cells {
             let span = grid_span(cell);
             if let Some(width) = cell_width_px(cell, available) {
@@ -316,12 +331,23 @@ fn cell_width_px(cell: &Cell, available: f32) -> Option<f32> {
 }
 
 /// Ширина таблицы из `w:tblW`; `auto` и отсутствие — `None`.
+///
+/// `LibreOffice` хранит относительную ширину таблицы целым процентом: значения
+/// 4901–4949 (`w:pct` в пятидесятых долях) дают 98%, а 4950–4999 — 99%.
+/// Дробная часть поэтому отбрасывается до умножения на полосу, а не после.
 fn table_width_px(table: &Table, available: f32) -> Option<f32> {
     match table.width.as_ref()? {
         TableWidth::Dxa(twips) => Some(twips_to_px(*twips)),
-        TableWidth::Pct(pct) => Some(available * pct / 100.0),
+        TableWidth::Pct(pct) => Some(available * pct.floor() / 100.0),
         TableWidth::Auto => None,
     }
+}
+
+/// Первая занятая колонка строки (`w:gridBefore`), ограниченная сеткой.
+fn row_start(table: &Table, row: &Row) -> usize {
+    usize::try_from(row.grid_before)
+        .unwrap_or(usize::MAX)
+        .min(table.grid.len())
 }
 
 /// Число колонок сетки, которое требует самая широкая строка таблицы.
@@ -329,7 +355,7 @@ fn column_count(table: &Table) -> usize {
     table
         .rows
         .iter()
-        .map(|row| row.cells.iter().map(grid_span).sum::<usize>())
+        .map(|row| row_start(table, row) + row.cells.iter().map(grid_span).sum::<usize>())
         .max()
         .unwrap_or(0)
 }
@@ -353,7 +379,10 @@ pub fn compute_table_frame(table: &Table, x: f32, available_width: f32) -> Table
     let col_widths = compute_column_widths(table, available_width);
     let width: f32 = col_widths.iter().sum();
     let offset = table_offset(table, available_width.max(0.0), width);
-    let default_text_inset = if table.jc.is_none() && table.indent.is_none() {
+    let default_text_inset = if table.jc.is_none()
+        && table.indent.is_none()
+        && matches!(table.width, None | Some(TableWidth::Auto))
+    {
         twips_to_px(
             table
                 .cell_margins
@@ -367,13 +396,11 @@ pub fn compute_table_frame(table: &Table, x: f32, available_width: f32) -> Table
         x: x + offset - default_text_inset,
         col_widths,
         bidi_visual: table.bidi_visual,
+        compat_c15_insets: None,
     }
 }
 
 /// Сдвиг таблицы в полосе: `w:jc` выравнивает, `w:tblInd` отступает слева.
-///
-/// Итог не выводит таблицу за правую границу полосы: `w:tblInd` сверх
-/// свободного места упирается в границу, а не выносит таблицу за поле.
 fn table_offset(table: &Table, available: f32, table_width: f32) -> f32 {
     let free = (available - table_width).max(0.0);
     let aligned = match table.jc {
@@ -382,7 +409,9 @@ fn table_offset(table: &Table, available: f32, table_width: f32) -> f32 {
         _ => 0.0,
     };
     let indent = table.indent.map_or(0.0, twips_to_px).max(0.0);
-    (aligned + indent).min(free)
+    // `w:tblInd` — положение левого края, а не распределение свободного места:
+    // LibreOffice сохраняет его даже у таблицы шириной во всю полосу.
+    aligned + indent
 }
 
 /// Вычислить заданные высоты строк таблицы.
@@ -393,8 +422,7 @@ fn table_offset(table: &Table, available: f32, table_width: f32) -> f32 {
 /// # Returns
 /// Вектор высот строк в пикселях. `0.0` означает «высота по содержимому» —
 /// `w:trHeight` у строки нет: содержимого эта функция не видит, высоту считает
-/// [`measure_row_heights`], там же применяется и минимум высоты строки
-/// (`MIN_ROW_HEIGHT`; приватен, поэтому без ссылки).
+/// [`measure_row_heights`].
 ///
 /// Заданная высота возвращается и при умолчании `w:hRule` (`auto`): и Word, и
 /// `LibreOffice` читают её как «не ниже» (см. `measure_rows`).
@@ -408,7 +436,7 @@ pub fn compute_row_heights(rows: &[Row]) -> Vec<f32> {
         .collect()
 }
 
-/// Высоты строк таблицы: `w:trHeight` либо по содержимому, не ниже `MIN_ROW_HEIGHT`.
+/// Высоты строк таблицы: `w:trHeight` либо по содержимому.
 ///
 /// `w:hRule="exact"` держит высоту ровно заданной (содержимое может её
 /// перерасти — так же в Word), `atLeast` и умолчание `auto` — не ниже её,
@@ -423,6 +451,7 @@ pub fn measure_row_heights(
         x: 0.0,
         col_widths: col_widths.to_vec(),
         bidi_visual: table.bidi_visual,
+        compat_c15_insets: None,
     };
     // Стилей у вызывающего нет: содержимое меряется умолчаниями движка, а не
     // каскадом документа (абзац со стилем может оказаться другого кегля).
@@ -464,8 +493,8 @@ pub fn layout_table(
 ) -> TableLayoutResult {
     let frame = compute_table_frame(table, x, available_width);
     let measured = measure_rows(table, &frame, fonts, MAX_TABLE_DEPTH, styles);
-    let ctx = StyleContext::new(styles, table);
-    layout_whole(table, &frame, &measured, y, fonts, MAX_TABLE_DEPTH, &ctx)
+    let ctx = StyleContext::new(styles, table, MAX_TABLE_DEPTH);
+    layout_whole(table, &frame, &measured, y, fonts, &ctx)
 }
 
 /// Разложить таблицу по страницам: строки режутся полосой набора.
@@ -498,7 +527,7 @@ pub fn layout_table_fragments(
     fonts: &mut FontRegistry,
     styles: &StyleTable,
 ) -> Vec<TableFragment> {
-    let ctx = StyleContext::new(styles, table);
+    let ctx = StyleContext::new(styles, table, MAX_TABLE_DEPTH);
     let measured = measure_rows(table, frame, fonts, MAX_TABLE_DEPTH, styles);
     let header_rows = header_row_count(table);
     let mut fragments = Vec::new();
@@ -664,15 +693,7 @@ pub fn layout_table_fragments(
                 y: band.top,
                 height: pieces.iter().map(|piece| piece.height).sum(),
                 starts_new_page,
-                rows: layout_pieces(
-                    table,
-                    frame,
-                    &pieces,
-                    &measured,
-                    fonts,
-                    MAX_TABLE_DEPTH,
-                    &ctx,
-                ),
+                rows: layout_pieces(table, frame, &pieces, &measured, fonts, &ctx),
             });
         }
         if row >= table.rows.len() {
@@ -692,7 +713,6 @@ fn layout_whole(
     measured: &[MeasuredRow<'_>],
     y: f32,
     fonts: &mut FontRegistry,
-    depth: usize,
     ctx: &StyleContext<'_>,
 ) -> TableLayoutResult {
     let mut pieces = Vec::with_capacity(measured.len());
@@ -715,7 +735,7 @@ fn layout_whole(
     TableLayoutResult {
         height,
         width: frame.width(),
-        rows: layout_pieces(table, frame, &pieces, measured, fonts, depth, ctx),
+        rows: layout_pieces(table, frame, &pieces, measured, fonts, ctx),
     }
 }
 
@@ -732,8 +752,8 @@ fn layout_nested(
     let frame = compute_table_frame(table, x, width);
     let measured = measure_rows(table, &frame, fonts, depth, styles);
     // У вложенной таблицы свой `w:tblStyle` — разрешается тем же набором стилей.
-    let ctx = StyleContext::new(styles, table);
-    let result = layout_whole(table, &frame, &measured, y, fonts, depth, &ctx);
+    let ctx = StyleContext::new(styles, table, depth);
+    let result = layout_whole(table, &frame, &measured, y, fonts, &ctx);
     let fragment = TableFragment {
         y,
         height: result.height,
@@ -875,7 +895,7 @@ fn row_rest_height(measure: &MeasuredRow<'_>, start: &[usize]) -> f32 {
                     .map(MeasuredBlock::height)
                     .sum::<f32>()
             })
-            .fold(MIN_ROW_HEIGHT, f32::max)
+            .fold(0.0_f32, f32::max)
             + measure.margin_bottom,
     )
 }
@@ -988,15 +1008,14 @@ fn force_blocks(
 /// поля самой высокой ячейки), и на этом стоит фикстура
 /// `tables/cell_margins_valign.docx`.
 struct MeasuredRow<'a> {
-    /// Высота строки: `w:trHeight` либо по содержимому, не ниже [`MIN_ROW_HEIGHT`],
-    /// плюс толщина верхней горизонтальной границы (см. `measure_rows`).
+    /// Высота `Row.FrameArea` строки в пикселях (целые twips в LO).
     height: f32,
-    /// Верхнее поле ряда — максимум `padding_top` его ячеек.
+    /// `TopMarginForLowers` ряда: отступ `PrtTop` ячейки от `Row.FrameArea.Top`.
     margin_top: f32,
-    /// Нижнее поле ряда — максимум `padding_bottom` его ячеек.
+    /// `BottomMarginForLowers` ряда: максимальный нижний `tcMar` padding ячеек
+    /// (без ширины нижней линии границы).
     margin_bottom: f32,
-    /// Толщина верхней границы ряда: она вдавлена в высоту строки и в полосу
-    /// содержимого, как у `LibreOffice`.
+    /// Толщина верхней границы ряда (используется при разрезании ряда по блокам).
     border_top: f32,
     /// Содержимое ячеек — по одной записи на ячейку.
     cells: Vec<MeasuredCell<'a>>,
@@ -1025,7 +1044,10 @@ impl MeasuredCell<'_> {
 /// переносится вовсе, поэтому разрез проходит только по границам блоков.
 enum MeasuredBlock<'a> {
     /// Строка текста абзаца.
-    Line(CellLine),
+    ///
+    /// `Box` — бюджет памяти: `CellLine` несёт фрагменты и рамку абзаца, а
+    /// вложенная таблица — три поля.
+    Line(Box<CellLine>),
     /// Вложенная таблица — уходит на следующую страницу целиком.
     Nested {
         table: &'a Table,
@@ -1100,9 +1122,169 @@ struct CellLine {
     align: LineAlign,
     /// База строки по UAX #9.
     rtl: bool,
+    /// Границы абзаца (`w:pBdr`) и его полоса набора — только у крайних строк
+    /// абзаца (см. `layout_cell_blocks`).
+    borders: Option<CellParagraphBorders>,
+}
+
+/// Границы абзаца ячейки: спецификация плюс место строки в абзаце.
+#[derive(Debug, Clone)]
+struct CellParagraphBorders {
+    spec: crate::layout::paragraph::ParagraphBordersSpec,
+    /// Строка — первая в абзаце: над ней рисуется `w:top`.
+    first: bool,
+    /// Строка — последняя в абзаце: под ней рисуются `w:bottom` и `w:bar`.
+    last: bool,
+}
+
+/// Пиксели раскладки в целые twips (округление half away from zero).
+#[allow(clippy::cast_possible_truncation)]
+fn px_to_twips_round(px: f32) -> i32 {
+    (px * 15.0).round() as i32
+}
+
+/// Агрегаты ширин границ и `tcMar` дистанций ряда в целых twips (`SwRowFrame`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RowSpaceTwips {
+    /// `lcl_GetTopSpace`: максимум `W_top_c + D_top_c` по ячейкам.
+    top_space: i32,
+    /// `lcl_GetTopLineDist`: максимум `D_top_c` по ячейкам.
+    top_dist: i32,
+    /// `lcl_GetBottomLineSize`: максимум ширины нижней линии `W_bot_c` (без дистанций).
+    bottom_line_size: i32,
+    /// `lcl_GetBottomLineDist` (`BottomMarginForLowers`): максимум `D_bot_c`.
+    bottom_dist: i32,
+}
+
+/// `TopMarginForLowers` строки: у первой строки таблицы — `lcl_GetTopSpace`, у
+/// внутренней — `max(lcl_GetTopSpace, prev.BottomLineSize + lcl_GetTopLineDist)`.
+fn row_top_margin_for_lowers_twips(prev: Option<RowSpaceTwips>, cur: RowSpaceTwips) -> i32 {
+    match prev {
+        None => cur.top_space,
+        Some(prev) => cur.top_space.max(prev.bottom_line_size + cur.top_dist),
+    }
+}
+
+/// Высота `Row.FrameArea` в целых twips по модели `lcl_CalcMinRowHeight` LO.
+fn row_frame_height_twips(
+    rule: Option<HeightRule>,
+    declared_twips: i32,
+    content_max_twips: i32,
+    spaces: RowSpaceTwips,
+    top_margin_lowers: i32,
+) -> i32 {
+    let cell_min = content_max_twips + top_margin_lowers + spaces.bottom_dist;
+    match rule {
+        None => cell_min,
+        Some(HeightRule::Exact) => declared_twips + spaces.bottom_dist,
+        Some(HeightRule::AtLeast | HeightRule::Auto) => {
+            (declared_twips + spaces.top_space + spaces.bottom_dist).max(cell_min)
+        }
+    }
+}
+
+/// Целочисленный `o3tl::detail::MulDiv`: округление half away from zero с
+/// усечением частного к нулю (совпадает с C++ делением целых).
+fn mul_div_round_twips(n: i32, m: i64, d: i64) -> i32 {
+    let prod = i64::from(n) * m;
+    let rounded = if prod >= 0 {
+        prod + d / 2
+    } else {
+        prod - d / 2
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let result = (rounded / d) as i32;
+    result
+}
+
+/// `ConversionHelper::convertTwipToMm100` (`o3tl` `twip -> mm100` множитель `127/72`).
+fn tw2mm100(twips: i32) -> i32 {
+    mul_div_round_twips(twips, 127, 72)
+}
+
+/// `o3tl::toTwips` для `Length::mm100` (`72/127`).
+fn mm2tw(mm100: i32) -> i32 {
+    mul_div_round_twips(mm100, 72, 127)
+}
+
+/// Умолчание `nLeftBorderDistance` dmapper (`DEF_BORDER_DIST = 190` mm100 = 0,19 cm).
+const DEF_BORDER_DIST_MM100: i32 = 190;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TableCellInsetDefaults {
+    pub left_tw: i32,
+    pub right_tw: i32,
+}
+
+/// Правило позиционирования таблицы верхнего уровня LO `compatibilityMode >= 15`
+/// (`DomainMapperTableHandler.cxx:318-348, 595-656`, `SwCellFrame::Format` `tabfrm.cxx:6093-6115`):
+/// - `nActualL`/`nActualR` (`lcl_adjustBorderDistance`) в целых mm100;
+/// - `LeftMargin` таблицы в UNO mm100 = `tblInd_mm100 + LineWidth_left_mm100/2`, переведённый
+///   в twips через `o3tl::toTwips` — относительно левого края `Page.PrtArea`;
+/// - поле вставки текста ячейки `D_cell_left` = явный `tcMar` слева (в mm100->twips),
+///   иначе табличное `nActualL` (по `Insert(..., bOverwrite=false)` в dmapper).
+pub(crate) fn table_c15_inset_defaults(
+    table: &Table,
+    last_col: usize,
+    styles: &StyleTable,
+) -> (i32, TableCellInsetDefaults) {
+    let ctx = StyleContext::new(styles, table, 0);
+    let style = ctx.table_style();
+    let (lw_left_tw, lw_right_tw) = match table
+        .rows
+        .first()
+        .and_then(|row| row.cells.first().map(|cell| (row, cell)))
+    {
+        Some((first_row, first_cell)) => {
+            let span = grid_span(first_cell);
+            let borders = cell_borders(
+                table,
+                style,
+                0,
+                row_start(table, first_row),
+                span,
+                last_col,
+                table.rows.len() == 1,
+                CellCut::default(),
+            );
+            let l = borders
+                .left
+                .as_ref()
+                .map_or(0, |b| px_to_twips_round(border_thickness(b)));
+            let r = borders
+                .right
+                .as_ref()
+                .map_or(0, |b| px_to_twips_round(border_thickness(b)));
+            (l, r)
+        }
+        None => (0, 0),
+    };
+    let lw_left_mm = tw2mm100(lw_left_tw);
+    let lw_right_mm = tw2mm100(lw_right_tw);
+    let raw_left_mm = table
+        .cell_margins
+        .left
+        .map_or(DEF_BORDER_DIST_MM100, |t| tw2mm100(t.value()));
+    let raw_right_mm = table
+        .cell_margins
+        .right
+        .map_or(DEF_BORDER_DIST_MM100, |t| tw2mm100(t.value()));
+    let actual_left_mm = (lw_left_mm / 2).max(raw_left_mm);
+    let actual_right_mm =
+        (actual_left_mm + lw_right_mm / 2).max(raw_left_mm + raw_right_mm) - actual_left_mm;
+    let tbl_ind_mm = tw2mm100(table.indent.map_or(0, Twips::value));
+    let left_margin_mm = tbl_ind_mm + lw_left_mm / 2;
+    (
+        mm2tw(left_margin_mm),
+        TableCellInsetDefaults {
+            left_tw: mm2tw(actual_left_mm),
+            right_tw: mm2tw(actual_right_mm),
+        },
+    )
 }
 
 /// Измерить строки таблицы: высоты и блоки содержимого.
+#[allow(clippy::too_many_lines)]
 fn measure_rows<'a>(
     table: &'a Table,
     frame: &TableFrame,
@@ -1116,74 +1298,163 @@ fn measure_rows<'a>(
     let mut cache = StyleCache::new();
     // Стиль таблицы нужен и измерению: верхняя граница строки входит в её
     // высоту, а границы резолвятся с условными форматами стиля.
-    let ctx = StyleContext::new(styles, table);
+    let ctx = StyleContext::new(styles, table, 0);
     let style = ctx.table_style();
     let last_col = frame.col_widths.len().saturating_sub(1);
     let mut measured = Vec::with_capacity(table.rows.len());
+    // Содержимое `vMerge=restart` принадлежит всему диапазону, а не только
+    // первой строке: LibreOffice и Word сначала измеряют собственное содержимое
+    // остальных строк, и лишь недостающая высота добавляется в конец диапазона.
+    // Иначе длинный текст restart-ячейки раздувает первую строку и сдвигает
+    // вниз как соседние ячейки с `vAlign=bottom`, так и весь текст после таблицы.
+    // Корзины по индексу строки конца диапазона: индексы рядов монотонны, поэтому
+    // вместо BTreeMap с remove/перебалансировкой достаточно Vec корзин O(1).
+    let mut deferred_merges: Vec<Vec<(usize, f32, f32, f32)>> = vec![Vec::new(); table.rows.len()];
 
-    for (index, row) in table.rows.iter().enumerate() {
-        let value = declared.get(index).copied().unwrap_or(0.0);
-        let mut cells = Vec::with_capacity(row.cells.len());
-        let mut content_height = 0.0_f32;
-        let mut margin_top = 0.0_f32;
-        let mut margin_bottom = 0.0_f32;
-        let mut col = 0usize;
-        for cell in &row.cells {
-            let span = grid_span(cell);
-            let width = frame.cell_width(col, span);
-            col += span;
-            let measured_cell = measure_cell(cell, table, width, fonts, depth, styles, &mut cache);
-            content_height = content_height.max(measured_cell.content_height());
-            margin_top = margin_top.max(measured_cell.padding_top);
-            margin_bottom = margin_bottom.max(measured_cell.padding_bottom);
-            cells.push(measured_cell);
-        }
-
-        // Верхняя горизонтальная граница ряда входит в его высоту: эталон
-        // (LibreOffice) держит строку из строки текста 11 pt, `w:after` 8 pt и
-        // границы `single sz=4` высотой ровно 22.95 pt = 14.45 + 8 + 0.5, и
-        // первая строка фикстуры `tables/long_table.docx` расходилась с нами
-        // ровно на эти 0.5 pt на строку. Толщина — максимум верхних границ
-        // ячеек ряда, резолвленных тем же путём, что и при отрисовке
-        // ([`cell_borders`]).
-        let last_row = index + 1 == table.rows.len();
-        let mut border_top = 0.0_f32;
-        let mut col = 0usize;
-        for cell in &row.cells {
+    let mut own_top = Vec::with_capacity(table.rows.len());
+    let mut own_bottom = Vec::with_capacity(table.rows.len());
+    let mut row_border_twips: Vec<Vec<(i32, i32)>> = Vec::with_capacity(table.rows.len());
+    for (own_index, own_row) in table.rows.iter().enumerate() {
+        let last_row = own_index + 1 == table.rows.len();
+        let mut top_w = 0.0_f32;
+        let mut bottom_w = 0.0_f32;
+        let mut cell_w = Vec::with_capacity(own_row.cells.len());
+        let mut own_col = row_start(table, own_row);
+        for cell in &own_row.cells {
             let span = grid_span(cell);
             let borders = cell_borders(
                 table,
                 style,
-                index,
-                col,
+                own_index,
+                own_col,
                 span,
                 last_col,
                 last_row,
                 CellCut::default(),
             );
+            let mut wt = 0;
+            let mut wb = 0;
             if let Some(border) = borders.top {
-                border_top = border_top.max(border_thickness(&border));
+                top_w = top_w.max(border_thickness(&border));
+                wt = px_to_twips_round(border_thickness(&border));
             }
+            if let Some(border) = borders.bottom {
+                bottom_w = bottom_w.max(border_thickness(&border));
+                wb = px_to_twips_round(border_thickness(&border));
+            }
+            cell_w.push((wt, wb));
+            own_col += span;
+        }
+        own_top.push(top_w);
+        own_bottom.push(bottom_w);
+        row_border_twips.push(cell_w);
+    }
+
+    let mut prev_spaces: Option<RowSpaceTwips> = None;
+    for (index, row) in table.rows.iter().enumerate() {
+        let value = declared.get(index).copied().unwrap_or(0.0);
+        let declared_twips = px_to_twips_round(value);
+        let mut cells = Vec::with_capacity(row.cells.len());
+        let mut content_height = 0.0_f32;
+        let mut spaces = RowSpaceTwips::default();
+        let mut col = row_start(table, row);
+        for (cell_index, cell) in row.cells.iter().enumerate() {
+            let span = grid_span(cell);
+            let (_, width) = frame.cell_box_xw(col, span);
             col += span;
+            let measured_cell = measure_cell(
+                cell,
+                table,
+                width,
+                fonts,
+                depth,
+                styles,
+                &mut cache,
+                frame.compat_c15_insets,
+            );
+            let (w_top_c, w_bot_c) = row_border_twips[index][cell_index];
+            let d_top_c = px_to_twips_round(measured_cell.padding_top);
+            let d_bot_c = px_to_twips_round(measured_cell.padding_bottom);
+            spaces.top_space = spaces.top_space.max(w_top_c + d_top_c);
+            spaces.top_dist = spaces.top_dist.max(d_top_c);
+            spaces.bottom_line_size = spaces.bottom_line_size.max(w_bot_c);
+            spaces.bottom_dist = spaces.bottom_dist.max(d_bot_c);
+            let merge_end = if cell.v_merge == Some(VMerge::Restart) {
+                v_merge_bounds(table, index, cell_index).1
+            } else {
+                index
+            };
+            if merge_end > index {
+                deferred_merges[merge_end].push((
+                    index,
+                    measured_cell.content_height(),
+                    measured_cell.padding_top,
+                    measured_cell.padding_bottom,
+                ));
+            } else {
+                content_height = content_height.max(measured_cell.content_height());
+            }
+            cells.push(measured_cell);
+        }
+        let merges = std::mem::take(&mut deferred_merges[index]);
+        for &(start, height, _top, _bottom) in &merges {
+            if table.rows[start..=index]
+                .iter()
+                .all(|row| row.height.is_some())
+            {
+                content_height = content_height.max(height);
+            }
         }
 
-        // Ряд резервирует максимум полей своих ячеек, а не поля самой высокой:
-        // ячейка с большими `w:tcMar` поднимает текст соседей (см. [`MeasuredRow`]).
-        let content_height = margin_top + content_height + margin_bottom + border_top;
-        let height = match row.height.as_ref().map(|height| height.rule) {
-            Some(HeightRule::Exact) => value,
-            // `w:hRule` по умолчанию — `auto`, и его `w:val`, если он есть,
-            // резервируется под содержимое: Word и LibreOffice держат строку не
-            // ниже заданной (так эталон отводит строке `w:trHeight w:val="970"`
-            // без `w:hRule` ровно 970 twips). Буква ECMA-376 «auto — высота по
-            // содержимому» — не то, по чему строят обе программы.
-            Some(HeightRule::AtLeast | HeightRule::Auto) => value.max(content_height),
-            None => content_height,
-        };
+        let border_top = own_top[index].max(if index > 0 {
+            own_bottom[index - 1]
+        } else {
+            0.0
+        });
+        // Модель `SwRowFrame`/`lcl_CalcMinRowHeight` из LO (DOCX: collapsing borders,
+        // `MinRowHeightInclBorder=true`): все величины — целые twips, без
+        // половинных ширин и `midpoint`. Высота ячейки по содержимому — сумма
+        // высот блоков (`FrameArea`) плюс поля потомков ряда
+        // (`TopMarginForLowers` + `BottomMarginForLowers`); у `Minimum`
+        // (`atLeast`/`auto`/без `hRule`) добавляются `w:trHeight`, полный
+        // `lcl_GetTopSpace` и только нижняя дистанция padding; у `Variable`
+        // (без `w:trHeight`) берётся максимум высот содержимого; у `Fixed`
+        // (`exact`) — `w:trHeight` плюс нижняя дистанция padding.
+        let tml_tw = row_top_margin_for_lowers_twips(prev_spaces, spaces);
+        let content_max_tw = px_to_twips_round(content_height);
+        let rule = row.height.as_ref().map(|height| height.rule);
+        let base_height = twips_to_px(Twips::new(row_frame_height_twips(
+            rule,
+            declared_twips,
+            content_max_tw,
+            spaces,
+            tml_tw,
+        )));
+        let mut extra = 0.0_f32;
+        if !matches!(
+            row.height.as_ref().map(|height| height.rule),
+            Some(HeightRule::Exact)
+        ) {
+            for &(start, merged, top, bottom) in &merges {
+                if table.rows[start..=index]
+                    .iter()
+                    .all(|row| row.height.is_some())
+                {
+                    continue;
+                }
+                let previous: f32 = measured[start..index]
+                    .iter()
+                    .map(|row: &MeasuredRow| row.height)
+                    .sum();
+                extra = extra.max((top + merged + bottom - previous - base_height).max(0.0));
+            }
+        }
+        let height = base_height + extra;
+        prev_spaces = Some(spaces);
         measured.push(MeasuredRow {
-            height: quantize_row_height(height.max(MIN_ROW_HEIGHT)),
-            margin_top,
-            margin_bottom,
+            height: (height * 15.0).round() / 15.0,
+            margin_top: twips_to_px(Twips::new(tml_tw)),
+            margin_bottom: twips_to_px(Twips::new(spaces.bottom_dist)),
             border_top,
             cells,
         });
@@ -1193,6 +1464,7 @@ fn measure_rows<'a>(
 }
 
 /// Измерить содержимое ячейки: блоки строк текста и вложенных таблиц.
+#[allow(clippy::too_many_arguments)]
 fn measure_cell<'a>(
     cell: &'a Cell,
     table: &Table,
@@ -1201,12 +1473,26 @@ fn measure_cell<'a>(
     depth: usize,
     styles: &StyleTable,
     cache: &mut StyleCache,
+    inset_defaults: Option<TableCellInsetDefaults>,
 ) -> MeasuredCell<'a> {
     let padding = cell_padding(cell, table);
+    let (left_inset, right_inset) = match inset_defaults {
+        Some(def) => (
+            cell.margins.left.map_or_else(
+                || twips_to_px(Twips::new(def.left_tw)),
+                |t| twips_to_px(Twips::new(mm2tw(tw2mm100(t.value())))),
+            ),
+            cell.margins.right.map_or_else(
+                || twips_to_px(Twips::new(def.right_tw)),
+                |t| twips_to_px(Twips::new(mm2tw(tw2mm100(t.value())))),
+            ),
+        ),
+        None => (padding.left, padding.right),
+    };
     // Узкая колонка с широкими полями даёт нулевую (и отрицательную) ширину:
     // разбивка на такой ширине возвращает пустой список, высота остаётся
     // конечной — одной строкой на абзац.
-    let inner_width = (width - padding.left - padding.right).max(0.0);
+    let inner_width = (width - left_inset - right_inset).max(0.0);
 
     let mut blocks = Vec::new();
     // Хвостовой интервал последнего абзаца ячейку растягивает: LibreOffice
@@ -1215,6 +1501,7 @@ fn measure_cell<'a>(
     // где свободного места от `after` не остаётся, `w:vAlign` сдвига нет — так
     // нарисована первая строка `tables/cell_margins_valign.docx`. Word считает
     // так же: интервал — часть высоты строки, а не то, что остаётся за ней.
+    let mut previous_para_after: Option<f32> = None;
     for item in &cell.items {
         match item {
             BlockItem::Paragraph(paragraph) => {
@@ -1239,6 +1526,7 @@ fn measure_cell<'a>(
                         true,
                         None,
                         None,
+                        None,
                     )
                 };
                 // Интервалы достаются крайним строкам абзаца: `before` — первой,
@@ -1246,21 +1534,37 @@ fn measure_cell<'a>(
                 // высота блока и позиция текста считаются по ним одной арифметикой
                 // (см. [`MeasuredBlock::height`] и `layout_cell_blocks`).
                 let space_after = layout.space_after;
+                // Соседние абзацы в ячейке схлопывают вертикальный интервал до
+                // большего из `after` и `before`, а не складывают их (пробник LO:
+                // after=120 и before=120 дают шаг 11.55 + 6 = 17.55 pt).
+                let space_before = previous_para_after
+                    .take()
+                    .map_or(layout.space_before, |after| {
+                        (layout.space_before - after).max(0.0)
+                    });
+                previous_para_after = Some(space_after);
                 let last_line = layout.lines.len().saturating_sub(1);
                 // Пустой абзац — одна строка нулевой ширины, как и в абзацах тела.
+                let borders = layout.borders.clone();
+                let line_count = layout.lines.len();
                 for (number, line) in layout.lines.into_iter().enumerate() {
-                    blocks.push(MeasuredBlock::Line(CellLine {
+                    let border_spec = if borders.borders.is_some() {
+                        Some(CellParagraphBorders {
+                            spec: borders.clone(),
+                            first: number == 0,
+                            last: number + 1 == line_count,
+                        })
+                    } else {
+                        None
+                    };
+                    blocks.push(MeasuredBlock::Line(Box::new(CellLine {
                         node_id: paragraph.id,
                         text: line.text,
                         x: line.x,
                         width: line.width,
                         height: line.height,
                         line_rule_excess: line.line_rule_excess,
-                        space_before: if number == 0 {
-                            layout.space_before
-                        } else {
-                            0.0
-                        },
+                        space_before: if number == 0 { space_before } else { 0.0 },
                         space_after: if number == last_line {
                             space_after
                         } else {
@@ -1275,10 +1579,12 @@ fn measure_cell<'a>(
                         fragments: line.fragments,
                         align: line.align,
                         rtl: line.rtl,
-                    }));
+                        borders: border_spec,
+                    })));
                 }
             }
             BlockItem::Table(nested) if depth > 0 => {
+                previous_para_after = None;
                 let height = nested_table_height(nested, inner_width, fonts, depth - 1, styles);
                 blocks.push(MeasuredBlock::Nested {
                     table: nested,
@@ -1293,7 +1599,7 @@ fn measure_cell<'a>(
     MeasuredCell {
         padding_top: padding.top,
         padding_bottom: padding.bottom,
-        padding_left: padding.left,
+        padding_left: left_inset,
         blocks,
     }
 }
@@ -1432,14 +1738,17 @@ struct TableStyleResolution<'a> {
 struct StyleContext<'a> {
     styles: &'a StyleTable,
     resolved: Option<TableStyleResolution<'a>>,
+    /// Глубина вложенности таблицы: 0 — таблица тела, дальше — вложенные.
+    depth: usize,
 }
 
 impl<'a> StyleContext<'a> {
     /// Разрешить стиль таблицы `table` в таблице стилей `styles`.
-    fn new(styles: &'a StyleTable, table: &Table) -> Self {
+    fn new(styles: &'a StyleTable, table: &Table, depth: usize) -> Self {
         Self {
             styles,
             resolved: resolve_table_style(styles, table),
+            depth,
         }
     }
 
@@ -1704,7 +2013,6 @@ fn layout_pieces(
     pieces: &[RowPiece],
     measured: &[MeasuredRow<'_>],
     fonts: &mut FontRegistry,
-    depth: usize,
     ctx: &StyleContext<'_>,
 ) -> Vec<TableRowLayout> {
     let style = ctx.table_style();
@@ -1723,7 +2031,7 @@ fn layout_pieces(
         let last_row = piece.row + 1 == table.rows.len();
 
         let mut cells = Vec::with_capacity(row.cells.len());
-        let mut col = 0usize;
+        let mut col = row_start(table, row);
         for (cell_index, cell) in row.cells.iter().enumerate() {
             let span = grid_span(cell);
             let slot = slots_row
@@ -1758,27 +2066,14 @@ fn layout_pieces(
                 .get(cell_index)
                 .cloned()
                 .unwrap_or(0..cell_measure.blocks.len());
-            let rect = Rect::new(
-                frame.column_x(col),
-                piece.y,
-                frame.cell_width(col, span),
-                height,
-            );
+            let (cell_x, cell_w) = frame.cell_box_xw(col, span);
+            let rect = Rect::new(cell_x, piece.y, cell_w, height);
             // Содержимое продолжения объединения не рисуется: в Word текст
             // объединённой ячейки живёт только в её начале.
             let content = if matches!(slot, MergeSlot::Continue { .. }) {
                 Vec::new()
             } else {
-                layout_cell_blocks(
-                    cell,
-                    cell_measure,
-                    measure,
-                    &part,
-                    &rect,
-                    fonts,
-                    depth,
-                    ctx.styles,
-                )
+                layout_cell_blocks(cell, cell_measure, measure, &part, &rect, fonts, ctx)
             };
 
             // Прямая заливка ячейки старше стиля таблицы; условный формат
@@ -1829,6 +2124,56 @@ fn layout_pieces(
 /// `row` — измеренная строка: её поля задают полосу содержимого, в которой
 /// выравнивается `w:vAlign` (см. [`MeasuredRow`]).
 #[allow(clippy::too_many_arguments)]
+/// Рамка абзаца (`w:pBdr`) внутри ячейки: верхняя линия — над первой строкой
+/// абзаца, нижняя и `w:bar` — под последней. Внутри абзаца линий нет.
+///
+/// `top` и `bottom` — верх и низ полосы строки в координатах ячейки, `left` —
+/// левый край полосы набора ячейки: отступы абзаца (`w:ind`) отсчитываются от
+/// него.
+fn push_cell_paragraph_borders(
+    line: &CellLine,
+    top: f32,
+    bottom: f32,
+    left: f32,
+    items: &mut Vec<LayoutItem>,
+) {
+    let Some(border) = line.borders.as_ref() else {
+        return;
+    };
+    let spec = &border.spec;
+    let layout = crate::layout::borders::layout_paragraph_borders(
+        spec.borders.as_ref(),
+        top,
+        bottom,
+        left + spec.left,
+        left + spec.right,
+        false,
+    );
+    if border.first {
+        let top_only = crate::layout::borders::ParagraphBorderLayout {
+            lines: layout.lines.iter().copied().take(1).collect(),
+            bar: None,
+        };
+        if !top_only.lines.is_empty() {
+            items.push(LayoutItem::Borders(top_only));
+        }
+    }
+    if border.last {
+        let bottom_and_bar = crate::layout::borders::ParagraphBorderLayout {
+            lines: layout
+                .lines
+                .iter()
+                .copied()
+                .filter(|line| line.y >= bottom)
+                .collect(),
+            bar: layout.bar,
+        };
+        if !bottom_and_bar.is_empty() {
+            items.push(LayoutItem::Borders(bottom_and_bar));
+        }
+    }
+}
+
 fn layout_cell_blocks(
     cell: &Cell,
     measure: &MeasuredCell<'_>,
@@ -1836,8 +2181,7 @@ fn layout_cell_blocks(
     part: &Range<usize>,
     rect: &Rect,
     fonts: &mut FontRegistry,
-    depth: usize,
-    styles: &StyleTable,
+    ctx: &StyleContext<'_>,
 ) -> Vec<LayoutItem> {
     let blocks: Vec<&MeasuredBlock<'_>> = measure
         .blocks
@@ -1847,17 +2191,22 @@ fn layout_cell_blocks(
         .collect();
     let content_height: f32 = blocks.iter().map(|block| block.height()).sum();
 
-    // Верхнее поле и верхняя граница остались на прошлой странице вместе с
-    // началом строки: у продолжения (разрезанной строки) их нет.
-    let top = if part.start == 0 {
-        row.margin_top + row.border_top
-    } else {
-        0.0
-    };
-    let room = (rect.height - top - row.margin_bottom).max(0.0);
+    // Поля потомков `PrtArea` ячейки — ровно `TopMarginForLowers` и
+    // `BottomMarginForLowers` из `SwRowFrame::Format` (при collapsing borders в
+    // них не входит половина штриха: `TopMarginForLowers` учитывает полную линию
+    // сверху/предыдущего ряда, `BottomMarginForLowers` — только нижний padding).
+    let top = if part.start == 0 { row.margin_top } else { 0.0 };
+    let bottom_inset = row.margin_bottom;
+    let room = (rect.height - top - bottom_inset).max(0.0);
+    // Свободное место в ячейке в целых twips, как в целочисленной арифметике
+    // метрик `Writer`; половина для `Center` делится целочисленно (trunc).
+    // Высота ряда много меньше 2^24 twips, поэтому обратный перевод в f32 точен.
+    #[allow(clippy::cast_possible_truncation)]
+    let free_twips = (((room - content_height).max(0.0)) * 15.0).round() as i32;
+    #[allow(clippy::cast_precision_loss)]
     let shift = match cell.v_align {
-        CellVAlign::Center => ((room - content_height) / 2.0).max(0.0),
-        CellVAlign::Bottom => (room - content_height).max(0.0),
+        CellVAlign::Center => (free_twips / 2) as f32 / 15.0,
+        CellVAlign::Bottom => free_twips as f32 / 15.0,
         CellVAlign::Top => 0.0,
     };
 
@@ -1894,6 +2243,13 @@ fn layout_cell_blocks(
                     heading_level: None,
                 });
                 cursor += line.height + line.space_after;
+                push_cell_paragraph_borders(
+                    line,
+                    cursor - line.height - line.space_after,
+                    cursor - line.space_after,
+                    left,
+                    &mut items,
+                );
             }
             MeasuredBlock::Nested {
                 table,
@@ -1906,8 +2262,8 @@ fn layout_cell_blocks(
                     cursor,
                     *nested_width,
                     fonts,
-                    depth.saturating_sub(1),
-                    styles,
+                    ctx.depth.saturating_sub(1),
+                    ctx.styles,
                 );
                 items.push(item);
                 cursor += height;
@@ -1954,7 +2310,11 @@ fn cell_borders(
         .get(row)
         .and_then(|row| {
             row.cells.iter().find(|cell| {
-                let mut start = 0usize;
+                // `col` — абсолютная колонка сетки, поэтому отсчёт диапазона
+                // ячейки начинается с `row_start` (`w:gridBefore`), иначе при
+                // непустом `gridBefore` границы ячейки подменялись границами
+                // другой ячейки правее на число пропущенных колонок.
+                let mut start = row_start(table, row);
                 for other in &row.cells {
                     if std::ptr::eq(other, *cell) {
                         break;
@@ -2051,6 +2411,22 @@ fn border_thickness(border: &Border) -> f32 {
     #[allow(clippy::cast_precision_loss)]
     let eighth = border.sz.unwrap_or(4) as f32;
     eighth / 8.0 * PX_PER_POINT
+}
+
+/// Полная ширина нижней границы последнего ряда фрагмента в пикселях (`GetBottomLineSize`).
+///
+/// В модели `SwTabFrame::Format` у LO нижнее поле `Table.PrtArea` (`nLower_tab`)
+/// при collapsing borders равно полной ширине нижних линий последнего ряда: сам
+/// штрих рисуется ниже `Row.FrameArea.Bottom` в полосе этой ширины, и следующий
+/// блок потока начинается ниже неё (`Table.FrameArea.Bottom`).
+pub(crate) fn fragment_bottom_line_size(rows: &[TableRowLayout]) -> f32 {
+    rows.last().map_or(0.0, |row| {
+        row.cells
+            .iter()
+            .filter_map(|cell| cell.borders.bottom.as_ref())
+            .map(border_thickness)
+            .fold(0.0_f32, f32::max)
+    })
 }
 
 /// Выравнивание содержимого ячейки по вертикали (`w:vAlign`).
@@ -2205,6 +2581,7 @@ mod tests {
                     height: None,
                     cant_split: false,
                     header: false,
+                    grid_before: 0,
                 }
             })
             .collect();
@@ -2225,6 +2602,7 @@ mod tests {
             indent: None,
             cell_margins: CellMargins::default(),
             bidi_visual: false,
+            position: None,
         }
     }
 
@@ -2232,6 +2610,272 @@ mod tests {
     fn layout(table: &Table, styles: &StyleTable) -> TableLayoutResult {
         let mut fonts = FontRegistry::new(64);
         layout_table(table, 0.0, 0.0, 600.0, &mut fonts, styles)
+    }
+
+    #[test]
+    fn explicit_width_table_without_indent_starts_at_the_content_origin() {
+        let mut table = table(1, 1, None, TableLook::default());
+        table.width = Some(TableWidth::Pct(100.0));
+
+        let frame = compute_table_frame(&table, 85.0, 600.0);
+
+        assert!((frame.x - 85.0).abs() < EPS);
+    }
+
+    #[test]
+    fn table_percent_width_is_truncated_to_a_whole_percent() {
+        for (pct, whole) in [
+            (98.02, 98.0),
+            (98.88, 98.0),
+            (98.98, 98.0),
+            (99.0, 99.0),
+            (99.76, 99.0),
+            (99.98, 99.0),
+        ] {
+            let mut table = table(1, 1, None, TableLook::default());
+            table.width = Some(TableWidth::Pct(pct));
+            let widths = compute_column_widths(&table, 500.0);
+            let total: f32 = widths.iter().sum();
+            assert!(
+                (total - whole * 5.0).abs() < EPS,
+                "w:tblW {pct}%: получено {total}px при полосе 500px"
+            );
+        }
+    }
+
+    #[test]
+    fn grid_before_places_the_first_cell_after_empty_grid_columns() {
+        let mut table = table(1, 2, None, TableLook::default());
+        table.indent = Some(Twips::new(0));
+        table.rows[0].grid_before = 1;
+        table.rows[0].cells.truncate(1);
+
+        let laid = layout(&table, &StyleTable::default());
+
+        assert!((laid.rows[0].cells[0].rect.x - twips_to_px(Twips::new(3000))).abs() < EPS);
+        assert_eq!(laid.rows[0].cells[0].col, 1);
+    }
+
+    #[test]
+    fn grid_before_looks_up_own_cell_borders_by_grid_column() {
+        let mut table = table(1, 5, None, TableLook::default());
+        table.indent = Some(Twips::new(0));
+        table.rows[0].grid_before = 2;
+        table.rows[0].cells.truncate(3);
+        table.borders.bottom = Some(single(6));
+
+        let mut nil_border = single(4);
+        nil_border.val = BorderStyle::Nil;
+        table.rows[0].cells[0].borders.bottom = Some(single(4));
+        table.rows[0].cells[1].borders.bottom = Some(nil_border);
+        table.rows[0].cells[2].borders.bottom = Some(single(12));
+
+        let laid = layout(&table, &StyleTable::default());
+        let cells = &laid.rows[0].cells;
+        assert_eq!(cells[0].col, 2);
+        assert_eq!(cells[0].borders.bottom.as_ref().and_then(|b| b.sz), Some(4));
+        assert!(cells[1].borders.bottom.is_none());
+        assert_eq!(
+            cells[2].borders.bottom.as_ref().and_then(|b| b.sz),
+            Some(12)
+        );
+    }
+
+    #[test]
+    fn full_width_table_keeps_its_left_indent() {
+        let mut table = table(1, 1, None, TableLook::default());
+        table.width = Some(TableWidth::Pct(100.0));
+        table.indent = Some(Twips::new(108));
+
+        let frame = compute_table_frame(&table, 85.0, 600.0);
+
+        assert!((frame.x - 85.0 - twips_to_px(Twips::new(108))).abs() < EPS);
+        assert!((frame.width() - 600.0).abs() < EPS);
+    }
+
+    #[test]
+    fn exact_row_height_uses_declared_twips_plus_bottom_padding_without_half_point_rounding() {
+        let mut table = table(1, 1, None, TableLook::default());
+        table.rows[0].height = Some(crate::model::RowHeight {
+            value: Twips::new(255),
+            rule: HeightRule::Exact,
+        });
+
+        let laid = layout(&table, &StyleTable::default());
+
+        // В LO `lcl_GetFixedRowHeight` при нулевом нижнем padding даёт ровно
+        // `255` twips = 12.75 pt = 17 px без округления до полупункта.
+        assert!((laid.rows[0].height - 17.0).abs() < EPS);
+    }
+
+    #[test]
+    fn lo_row_space_minimum_and_variable_heights_use_full_top_and_integer_twips() {
+        // Пробник LO `v_top_bot4_min255` (`top=nil`, `bottom=sz4` = 10 twips,
+        // `trHeight=255` Minimum): `lcl_GetTopSpace` = 0, высота ряда = 255 twips.
+        let bot4 = RowSpaceTwips {
+            top_space: 0,
+            top_dist: 0,
+            bottom_line_size: 10,
+            bottom_dist: 0,
+        };
+        assert_eq!(row_top_margin_for_lowers_twips(None, bot4), 0);
+        assert_eq!(row_frame_height_twips(None, 0, 231, bot4, 0), 231);
+        assert_eq!(
+            row_frame_height_twips(Some(HeightRule::AtLeast), 255, 231, bot4, 0),
+            255
+        );
+
+        // Внутренняя строка `bot4`: `TopMarginForLowers` = `prev.BottomLineSize`
+        // (`10`), а `H_tr` для Minimum по-прежнему берёт свой `top_space` (`0`).
+        assert_eq!(
+            row_top_margin_for_lowers_twips(Some(bot4), bot4),
+            10,
+            "внутренняя строка без своей верхней линии получает отступ под полную нижнюю линию предыдущего ряда"
+        );
+        assert_eq!(
+            row_frame_height_twips(Some(HeightRule::AtLeast), 255, 231, bot4, 10),
+            255
+        );
+
+        // Пробник `v_top_bot4top6_min255` (`top=sz6` = 15 twips): `TopSpace` = 15
+        // и высота Minimum = `255 + 15 = 270` twips (не половина границы).
+        let top6 = RowSpaceTwips {
+            top_space: 15,
+            ..bot4
+        };
+        assert_eq!(
+            row_frame_height_twips(Some(HeightRule::Auto), 255, 231, top6, 15),
+            270
+        );
+        // Пробник `v_top_bot4top6_fix255`: `Exact` игнорирует верхнюю линию и
+        // прибавляет только нижнюю дистанцию (`0`).
+        assert_eq!(
+            row_frame_height_twips(Some(HeightRule::Exact), 255, 231, top6, 15),
+            255
+        );
+    }
+
+    #[test]
+    fn inner_row_without_own_top_border_still_steps_row_frame_and_top_margin_by_lo_twips() {
+        // Пробник LO `v_top_bot4_min255`: `top=nil`, `bottom=single sz=4` (10 twips),
+        // `trHeight=255` Minimum на двух строках. Обе строки имеют `Row.FrameArea`
+        // высоту `255` twips, а вторая строка получает `TopMarginForLowers` = полная
+        // ширина нижней линии предыдущего ряда (`10` twips), не половину и не 0.
+        let mut table = table(2, 1, None, TableLook::default());
+        table.borders = TableBorders::default();
+        for row in &mut table.rows {
+            row.height = Some(crate::model::RowHeight {
+                value: Twips::new(255),
+                rule: HeightRule::AtLeast,
+            });
+            row.cells[0].borders.top = Some(Border {
+                val: BorderStyle::Nil,
+                sz: None,
+                space: Some(0),
+                color: None,
+            });
+            row.cells[0].borders.bottom = Some(single(4));
+            row.cells[0].margins.top = Some(Twips::new(0));
+            row.cells[0].margins.bottom = Some(Twips::new(0));
+        }
+
+        let laid = layout(&table, &StyleTable::default());
+        let r0 = &laid.rows[0].cells[0];
+        let r1 = &laid.rows[1].cells[0];
+        let tw = twips_to_px(Twips::new(1));
+        assert!((r0.rect.height - 255.0 * tw).abs() < EPS);
+        assert!((r1.rect.height - 255.0 * tw).abs() < EPS);
+        assert!(((r1.rect.y - r0.rect.y) - 255.0 * tw).abs() < EPS);
+
+        let first_para_y = r1
+            .content
+            .iter()
+            .find_map(|item| match item {
+                LayoutItem::Paragraph { rect, .. } => Some(rect.y),
+                _ => None,
+            })
+            .expect("строка ячейки разложена в абзац");
+        assert!(
+            ((first_para_y - r1.rect.y) - 10.0 * tw).abs() < EPS,
+            "PrtTop внутренней строки без своей верхней границы отстоит на W предыдущей нижней линии (10 twips)"
+        );
+    }
+
+    #[test]
+    fn exact_row_height_includes_bottom_cell_padding_twips() {
+        // Пробник LO `fix_cellb_bot_dist`: `trHeight=255 exact` и `tcMar bottom=40`
+        // дают высоту `Row.FrameArea` = `255 + 40 = 295` twips.
+        let spaces = RowSpaceTwips {
+            top_space: 10,
+            top_dist: 0,
+            bottom_line_size: 10,
+            bottom_dist: 40,
+        };
+        assert_eq!(
+            row_frame_height_twips(Some(HeightRule::Exact), 255, 231, spaces, 10),
+            295
+        );
+        // У Minimum нижняя линия в `H_tr` не добавляется, только `bottom_dist`.
+        assert_eq!(
+            row_frame_height_twips(Some(HeightRule::AtLeast), 255, 231, spaces, 10),
+            305
+        );
+    }
+
+    #[test]
+    fn auto_height_merged_content_uses_the_whole_span() {
+        let mut table = table(2, 2, None, TableLook::default());
+        table.rows[0].cells[0].v_merge = Some(VMerge::Restart);
+        for id in 900..903 {
+            table.rows[0].cells[0]
+                .items
+                .push(plain_cell(id, "merged line").items.remove(0));
+        }
+        table.rows[1].cells[0].v_merge = Some(VMerge::Continue);
+
+        let laid = layout(&table, &StyleTable::default());
+
+        // Четыре строки объединённого содержимого не раздувают restart-строку:
+        // её собственная высота — одна строка, а остаток диапазона уходит в
+        // нижние строки. Не-exact высоты строк квантуются до целого twip, а в
+        // высоту входят половины линий границ — сравниваем с точностью до twip.
+        let line = 16.276_041;
+        let twip = twips_to_px(Twips::new(1));
+        assert!(
+            (laid.rows[0].height - line).abs() < twip,
+            "row0={}",
+            laid.rows[0].height
+        );
+        let total: f32 = laid.rows.iter().map(|row| row.height).sum();
+        assert!(
+            (total - 4.0 * line).abs() < 2.0 * twip,
+            "объединённое содержимое сохраняет суммарную высоту диапазона: {total}"
+        );
+    }
+
+    #[test]
+    fn merged_span_keeps_declared_heights_of_every_row() {
+        let mut table = table(3, 2, None, TableLook::default());
+        table.rows[0].cells[0].v_merge = Some(VMerge::Restart);
+        table.rows[0].cells[0]
+            .items
+            .push(plain_cell(900, "second merged line").items.remove(0));
+        table.rows[1].cells[0].v_merge = Some(VMerge::Continue);
+        table.rows[2].cells[0].v_merge = Some(VMerge::Continue);
+        for (index, value) in [192, 500, 192].into_iter().enumerate() {
+            table.rows[index].height = Some(crate::model::RowHeight {
+                value: Twips::new(value),
+                rule: HeightRule::Auto,
+            });
+        }
+
+        let laid = layout(&table, &StyleTable::default());
+
+        let line = 16.276_041;
+        let twip = twips_to_px(Twips::new(1));
+        assert!((laid.rows[0].height - line).abs() < twip);
+        assert!((laid.rows[1].height - twips_to_px(Twips::new(500))).abs() < twip);
+        assert!((laid.rows[2].height - 2.0 * line).abs() < twip);
     }
 
     /// Границы ячеек разложенной таблицы построчно.
@@ -2263,6 +2907,78 @@ mod tests {
             Color::Rgb(value) => Some(value),
             Color::Auto | Color::None => None,
         }
+    }
+
+    #[test]
+    fn compat15_tw_mm100_conversions_and_inset_defaults_match_lo() {
+        assert_eq!(tw2mm100(28), 49);
+        assert_eq!(mm2tw(49), 28);
+        assert_eq!(tw2mm100(10), 18);
+        assert_eq!(mm2tw(9), 5);
+
+        let mut t = table(1, 2, None, TableLook::default());
+        t.indent = Some(Twips::new(28));
+        t.borders = all_single(4);
+        t.cell_margins = CellMargins {
+            left: Some(Twips::new(28)),
+            right: Some(Twips::new(28)),
+            ..CellMargins::default()
+        };
+        // tblInd 28 -> 49 mm100, left LineWidth 10 twips -> 18 mm100, /2 = 9 mm100:
+        // UNO LeftMargin = 58 mm100 -> 33 twips; nActualL = max(9,49)=49 mm100 -> 28 twips.
+        let (margin_tw, insets) = table_c15_inset_defaults(&t, 1, &styles(Vec::new()));
+        assert_eq!(margin_tw, 33);
+        assert_eq!(insets.left_tw, 28);
+        assert_eq!(insets.right_tw, 28);
+
+        // Пробник LO `c15_tcm0_ind28`: явный tcMar left=0 на ячейке обходит nActualL,
+        // поэтому её PrtLeft стоит на левом крае FrameArea (без +28 twips).
+        t.rows[0].cells[0].margins.left = Some(Twips::new(0));
+        let insets_explicit = table_c15_inset_defaults(&t, 1, &styles(Vec::new())).1;
+        let own_inset_tw = t.rows[0].cells[0]
+            .margins
+            .left
+            .map_or(insets_explicit.left_tw, |m| mm2tw(tw2mm100(m.value())));
+        assert_eq!(own_inset_tw, 0);
+    }
+
+    #[test]
+    fn compat15_cell_frame_and_prt_left_match_lo_probe_twips() {
+        let mut t = table(1, 2, None, TableLook::default());
+        t.indent = Some(Twips::new(28));
+        t.borders = all_single(4);
+        t.cell_margins = CellMargins {
+            left: Some(Twips::new(28)),
+            right: Some(Twips::new(28)),
+            ..CellMargins::default()
+        };
+        // Page.PrtLeft = 1703 twips (pgMar.left 1701 + 2): пробник LO `c15_ind28_cm28_sz4`
+        // дал PrtLeft = 1764 twips (FrameArea.Left = 1736).
+        let page_prt_left_tw = 1703i32;
+        let (margin_tw, insets) = table_c15_inset_defaults(&t, 1, &styles(Vec::new()));
+        let mut frame = compute_table_frame(&t, twips_to_px(Twips::new(page_prt_left_tw)), 600.0);
+        frame.x = twips_to_px(Twips::new(page_prt_left_tw + margin_tw));
+        frame.compat_c15_insets = Some(insets);
+        let band = PageBand {
+            top: 0.0,
+            height: 1000.0,
+        };
+        let mut fonts = FontRegistry::new(64);
+        let fragments =
+            layout_table_fragments(&t, &frame, band, band, &mut fonts, &styles(Vec::new()));
+        let cell0 = &fragments[0].rows[0].cells[0];
+        let fa_left_tw = px_to_twips_round(cell0.rect.x);
+        assert_eq!(fa_left_tw, 1736);
+        let mut para_x = None;
+        for item in &cell0.content {
+            if let LayoutItem::Paragraph { rect, .. } = item {
+                para_x = Some(rect.x);
+                break;
+            }
+        }
+        let px = para_x.expect("абзац в первой ячейке");
+        let prt_left_tw = px_to_twips_round(px);
+        assert_eq!(prt_left_tw, 1764);
     }
 
     /// Таблица без прямых границ берёт их из `w:tblPr` стиля — случай «Table Grid».
@@ -2853,7 +3569,7 @@ mod tests {
         );
         assert_eq!(fragments[0].rows.len(), 1);
         assert_eq!(fragments[1].rows.len(), 1);
-        assert!((fragments[1].rows[0].height - quantize_row_height(row)).abs() < EPS);
+        assert!((fragments[1].rows[0].height - (row * 15.0).round() / 15.0).abs() < EPS);
         assert!(!fragments[1].rows[0].continued_above);
     }
 
@@ -2873,7 +3589,7 @@ mod tests {
         let line = base * 259.0 / 240.0;
         let after = twips_to_px(Twips::new(160));
         let border = twips_to_px(Twips::new(10));
-        let row = quantize_row_height(line + after + border);
+        let row = ((line + after + border) * 15.0).round() / 15.0;
         let first = PageBand {
             top: 0.0,
             height: row * 2.0,

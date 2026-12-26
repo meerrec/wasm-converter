@@ -83,6 +83,7 @@ export function RibbonButton(props: {
   disabled?: boolean;
   active?: boolean;
   title?: string;
+  ariaLabel?: string;
   id?: string;
   onClick?: () => void;
 }): ReactElement {
@@ -97,7 +98,7 @@ export function RibbonButton(props: {
       id={props.id}
       // Подсказка по умолчанию — сама подпись: у мелкой кнопки другого текста нет.
       title={props.title ?? props.label}
-      aria-label={props.label}
+      aria-label={props.ariaLabel ?? props.label}
       aria-pressed={props.active}
       disabled={props.disabled === true}
       onClick={props.onClick}

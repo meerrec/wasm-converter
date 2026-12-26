@@ -22,8 +22,9 @@ use std::cell::Cell as CancelCell;
 use doc_converter_render::display_list::{
     Color, DisplayList, DrawCommand, LineStyle, StringRef, TextAlign, TextBaseline,
 };
+use doc_converter_render::font::FontFaceKey;
 use doc_converter_render::font::{FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_FAMILY};
-use doc_converter_render::text_measure::{break_lines, measure_text};
+use doc_converter_render::text_measure::{break_lines_face, measure_text_face};
 use doc_converter_render::viewport::Viewport;
 
 use crate::cellref::{column_name, row_name, CellRef, Range, MAX_COL, MAX_ROW};
@@ -42,12 +43,22 @@ use crate::XlsxError;
 pub const ROW_HEADER_WIDTH: f32 = 44.0;
 /// Высота полосы заголовков столбцов.
 pub const COL_HEADER_HEIGHT: f32 = 20.0;
-/// Поля текста внутри ячейки, пиксели раскладки: точка (4/3 px при 96 dpi).
+/// Поля текста внутри ячейки, пиксели раскладки: 4/3 px (1 pt при 96 dpi).
 ///
-/// Столько намерено у эталонной печати (LibreOffice): текст начинается в
-/// 0.992 pt от кромки ячейки. Прежние 3 px уводили весь текст листа от эталона
-/// на ~3 px при 150 dpi — на плотных сетках это стоило половины SSIM.
+/// Probe `LibreOffice`: page origin 50,400 pt, text x 51,392 pt, то есть поле
+/// 0,992 pt = 0,35 mm = 35 mm100. Старые 4/3 px дают 51,400 pt (Δ +0,008 pt);
+/// ошибочные 1 px давали 51,150 pt (Δ −0,242 pt). Дополнительный origin offset
+/// не нужен.
 const TEXT_PADDING: f32 = 4.0 / 3.0;
+
+/// Кегль, который `LibreOffice` выводит в PDF: округление до 0.1 pt, затем до
+/// целого 1/100 мм. Canvas использует тот же базовый кегль до zoom/print scale,
+/// поэтому метрики и переносы совпадают с shared PDF.
+fn quantize_font_size_pt(size_pt: f32) -> f32 {
+    const PT_PER_MM100: f32 = 72.0 / 2540.0;
+    let tenth_pt = (size_pt * 10.0).round() / 10.0;
+    (tenth_pt / PT_PER_MM100).round() * PT_PER_MM100
+}
 /// Индекс слота `hlink` в палитре темы (`SpreadsheetML`): на него ссылается
 /// встроенный стиль Excel «Hyperlink».
 const HLINK_THEME_INDEX: u32 = 10;
@@ -2028,11 +2039,14 @@ fn draw_text(
     }
 
     let mut font = style.font(book.styles());
-    let size = font.size * PX_PER_POINT * scale;
+    let size = quantize_font_size_pt(font.size) * PX_PER_POINT * scale;
     // EffectiveStyle уже сложил базовый шрифт и conditional DXF: этот же
     // resolved id обязан вести измерение, переносы и проверку ширины числа.
     let family = (!font.name.is_empty()).then_some(font.name.as_str());
     let font_id = fonts.resolve_family(family);
+    // Полужирный и курсив — отдельные файлы: ими же меряется ширина, иначе
+    // полужирная строка переносится по regular и влезает лишнее слово.
+    let face = FontFaceKey::of(font.bold, font.italic);
     let mut color = resolve_themed(book.theme(), font.color, options.dark)
         .unwrap_or_else(|| options.default_text());
     let padding = TEXT_PADDING * scale;
@@ -2079,7 +2093,7 @@ fn draw_text(
     // Правка — текст: она следует поведению строк.
     let text = if !edited
         && matches!(cell.value, CellValue::Number(_))
-        && measure_text(fonts, font_id, size, &text) > w - padding * 2.0
+        && measure_text_face(fonts, font_id, face, size, &text) > w - padding * 2.0
     {
         HASHES.to_owned()
     } else {
@@ -2108,9 +2122,10 @@ fn draw_text(
     if style.base().alignment.wrap_text {
         let inner_w = (w - padding * 2.0).max(0.0);
         let vertical = style.base().alignment.vertical;
-        let Some((lines, mut ty, line_height)) = wrap_layout(
+        let Some((lines, mut ty, line_step)) = wrap_layout(
             fonts,
             font_id,
+            face,
             &text,
             size,
             inner_w,
@@ -2137,16 +2152,21 @@ fn draw_text(
                 italic: font.italic,
                 underline: font.underline,
             });
-            ty += line_height;
+            ty += line_step;
         }
         out.push(DrawCommand::PopClip);
         return;
     }
 
-    let (baseline, ty) = match style.base().alignment.vertical {
-        VerticalAlign::Top => (TextBaseline::Top, y + padding),
-        VerticalAlign::Center => (TextBaseline::Middle, y + h / 2.0),
-        _ => (TextBaseline::Bottom, y + h - padding),
+    // Все вертикальные выравнивания передаём через верх em-бокса: canvas
+    // `TextBaseline::Top` не включает lineGap, и LibreOffice не добавляет его
+    // к внешним Top/Bottom-якорям. Межстрочный шаг — `ascent - descent`.
+    let metrics = fonts.measure_face(font_id, face, size, "");
+    let em_height = metrics.ascent - metrics.descent;
+    let ty = match style.base().alignment.vertical {
+        VerticalAlign::Top => y + padding,
+        VerticalAlign::Center => y + (h - em_height) / 2.0,
+        _ => y + h - padding - em_height,
     };
 
     if matches!(clip, TextClip::Rect) {
@@ -2161,7 +2181,7 @@ fn draw_text(
         size,
         color,
         align,
-        baseline,
+        baseline: TextBaseline::Top,
         bold: font.bold,
         italic: font.italic,
         underline: font.underline,
@@ -2173,13 +2193,14 @@ fn draw_text(
 
 /// Разложить текст по строкам внутри ячейки.
 ///
-/// Возвращает строки (байтовые диапазоны), `y` первой строки и межстрочный
-/// интервал из метрик шрифта. `None` — `break_lines` не дал ни строки, рисовать
-/// нечего.
+/// Возвращает строки (байтовые диапазоны), `y` верха em-бокса первой строки
+/// и межстрочный шаг `ascent - descent`. Внешние Top/Bottom-якоря используют
+/// только padding; `lineGap` не добавляется. `None` — рисовать нечего.
 #[allow(clippy::too_many_arguments)]
 fn wrap_layout(
     fonts: &mut FontRegistry,
     font_id: doc_converter_render::font::FontId,
+    face: FontFaceKey,
     text: &str,
     size: f32,
     inner_w: f32,
@@ -2187,21 +2208,22 @@ fn wrap_layout(
     padding: f32,
     vertical: VerticalAlign,
 ) -> Option<(Vec<std::ops::Range<usize>>, f32, f32)> {
-    let line_height = fonts.measure(font_id, size, "").line_height;
-    let lines = break_lines(fonts, font_id, size, text, inner_w);
+    let metrics = fonts.measure_face(font_id, face, size, "");
+    let line_step = metrics.ascent - metrics.descent;
+    let lines = break_lines_face(fonts, font_id, face, size, text, inner_w);
     if lines.is_empty() {
         return None;
     }
     // Длина списка строк много меньше 2^23 — точность f32 достаточна.
     #[allow(clippy::cast_precision_loss)]
-    let block_h = line_height * lines.len() as f32;
+    let block_h = line_step * lines.len() as f32;
     let (_, y, _, h) = rect;
     let ty = match vertical {
         VerticalAlign::Top => y + padding,
         VerticalAlign::Center => y + (h - block_h) / 2.0,
         _ => y + h - padding - block_h,
     };
-    Some((lines, ty, line_height))
+    Some((lines, ty, line_step))
 }
 
 /// Что Excel показывает вместо числа, которое не помещается в столбец.
@@ -2574,6 +2596,12 @@ mod tests {
             .count()
     }
 
+    /// Верхняя граница строки при `defaultRowHeight=15` и строках без `<row ht>`.
+    #[allow(clippy::cast_precision_loss)] // В тестах не больше восьми строк.
+    fn default_row_y(row: u32) -> f32 {
+        row as f32 * crate::layout::height_to_px(15.0)
+    }
+
     /// Кадр только с содержимым: сетка и заголовки не мешают искать текст.
     fn content_only() -> PaintOptions {
         PaintOptions {
@@ -2791,10 +2819,10 @@ mod tests {
     #[test]
     fn paints_only_visible_cells() {
         let book = book_with(numbers(), StyleTable::default());
-        // Окно ровно на две строки и два столбца: 128×40 пикселей.
+        // Окно ровно на две строки и два столбца.
         let viewport = Viewport {
             w: 128.0,
-            h: 40.0,
+            h: default_row_y(2),
             ..Viewport::default()
         };
         let options = PaintOptions {
@@ -2817,7 +2845,7 @@ mod tests {
         let scrolled = painted(
             &book,
             Viewport {
-                y: 20.0,
+                y: default_row_y(1),
                 ..viewport
             },
             &options,
@@ -2984,7 +3012,7 @@ mod tests {
             let Some(DrawCommand::Rect { x, y, w, h, .. }) = dl.cmd(i) else {
                 continue;
             };
-            if *x == 0.0 && *y == 0.0 && *w == 128.0 && *h == 40.0 {
+            if *x == 0.0 && *y == 0.0 && *w == 128.0 && *h == default_row_y(2) {
                 seen_merge_rect = true;
             }
         }
@@ -3004,7 +3032,7 @@ mod tests {
         let book = book_with(content, StyleTable::default());
 
         let viewport = Viewport {
-            y: 20.0,
+            y: default_row_y(1),
             w: 128.0,
             h: 60.0,
             ..Viewport::default()
@@ -3028,7 +3056,21 @@ mod tests {
             })
             .collect();
         let first = texts.iter().find(|(text, _)| text == "0").unwrap();
-        assert_eq!(first.1, 20.0 - TEXT_PADDING, "закреплённая строка уехала");
+        let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
+        let font_id = fonts.resolve_family(None);
+        let metrics = fonts.measure_face(
+            font_id,
+            FontFaceKey::REGULAR,
+            quantize_font_size_pt(11.0) * crate::layout::PX_PER_POINT,
+            "",
+        );
+        let em_height = metrics.ascent - metrics.descent;
+        let want = default_row_y(1) - TEXT_PADDING - em_height;
+        assert!(
+            (first.1 - want).abs() < 1e-3,
+            "закреплённая строка уехала: {} вместо {want}",
+            first.1
+        );
 
         // Прокрутка отсчитывается от низа закреплённой части: сдвиг на строку
         // показывает третью строку листа, а не вторую.
@@ -4162,10 +4204,13 @@ mod tests {
         let lines = lines(&dl);
         assert_eq!(lines.len(), 4, "контур объединения: {lines:?}");
         assert!(lines.iter().all(|line| line.4 == RED && line.5 == 3.0));
-        // Внутренние рёбра диапазона (x = 64 и y = 20) не нарисованы.
-        assert!(lines
-            .iter()
-            .all(|line| line.0 != 64.0 && line.2 != 64.0 && line.1 != 20.0 && line.3 != 20.0));
+        // Внутренние рёбра диапазона (x = 64 и низ первой строки) не нарисованы.
+        assert!(lines.iter().all(|line| {
+            line.0 != 64.0
+                && line.2 != 64.0
+                && line.1 != default_row_y(1)
+                && line.3 != default_row_y(1)
+        }));
     }
 
     /// Книга из общего каталога фикстур (`test-fixtures/xlsx`).
@@ -4193,14 +4238,14 @@ mod tests {
         // нижняя синяя, а общее ребро соседей берёт более тяжёлая сторона.
         // Отсюда линии кадра: (y, сколько раз, цвет, рисунок, толщина).
         let expected: [(f32, usize, Color, LineStyle, f32); 8] = [
-            (0.0, 1, Color::BLACK, LineStyle::Solid, 1.0), // thin, верх A1
-            (20.0, 2, Color::BLACK, LineStyle::Solid, 2.0), // medium побеждает thin
-            (40.0, 2, Color::BLACK, LineStyle::Solid, 3.0), // thick побеждает medium
-            (60.0, 2, BLUE, LineStyle::Solid, 3.0),        // thick побеждает dashed
-            (80.0, 2, BLUE, LineStyle::Dashed, 1.0),       // dashed побеждает dotted
-            (100.0, 2, Color::BLACK, LineStyle::Double, 3.0), // double побеждает dotted
-            (120.0, 2, BLUE, LineStyle::Double, 3.0),      // double побеждает hair
-            (140.0, 1, BLUE, LineStyle::Solid, 0.5),       // hair, низ A7
+            (default_row_y(0), 1, Color::BLACK, LineStyle::Solid, 1.0), // thin, верх A1
+            (default_row_y(1), 2, Color::BLACK, LineStyle::Solid, 2.0), // medium побеждает thin
+            (default_row_y(2), 2, Color::BLACK, LineStyle::Solid, 3.0), // thick побеждает medium
+            (default_row_y(3), 2, BLUE, LineStyle::Solid, 3.0),         // thick побеждает dashed
+            (default_row_y(4), 2, BLUE, LineStyle::Dashed, 1.0),        // dashed побеждает dotted
+            (default_row_y(5), 2, Color::BLACK, LineStyle::Double, 3.0), // double побеждает dotted
+            (default_row_y(6), 2, BLUE, LineStyle::Double, 3.0),        // double побеждает hair
+            (default_row_y(7), 1, BLUE, LineStyle::Solid, 0.5),         // hair, низ A7
         ];
         let mut total = 0;
         for (y, count, color, style, width) in expected {
@@ -4225,7 +4270,7 @@ mod tests {
 
         // A1:E5 — тонкая чёрная рамка у каждой из 25 ячеек, поэтому рёбра
         // ложатся сеткой: сторона клетки — отрезок в одну клетку (64 px в
-        // ширину, 20 px в высоту).
+        // ширину, квантованная высота строки).
         let columns = [
             (0.0, 64.0),
             (64.0, 128.0),
@@ -4234,11 +4279,11 @@ mod tests {
             (256.0, 320.0),
         ];
         let rows = [
-            (0.0, 20.0),
-            (20.0, 40.0),
-            (40.0, 60.0),
-            (60.0, 80.0),
-            (80.0, 100.0),
+            (default_row_y(0), default_row_y(1)),
+            (default_row_y(1), default_row_y(2)),
+            (default_row_y(2), default_row_y(3)),
+            (default_row_y(3), default_row_y(4)),
+            (default_row_y(4), default_row_y(5)),
         ];
         let (mut horizontal_ys, mut vertical_xs) = (Vec::new(), Vec::new());
         let (mut horizontal, mut vertical) = (0usize, 0usize);
@@ -4272,7 +4317,17 @@ mod tests {
         horizontal_ys.dedup();
         vertical_xs.sort_by(f32::total_cmp);
         vertical_xs.dedup();
-        assert_eq!(horizontal_ys, [0.0, 20.0, 40.0, 60.0, 80.0, 100.0]);
+        assert_eq!(
+            horizontal_ys,
+            [
+                default_row_y(0),
+                default_row_y(1),
+                default_row_y(2),
+                default_row_y(3),
+                default_row_y(4),
+                default_row_y(5),
+            ]
+        );
         assert_eq!(vertical_xs, [0.0, 64.0, 128.0, 192.0, 256.0, 320.0]);
     }
 
@@ -4361,9 +4416,9 @@ mod tests {
             })
             .collect();
         assert_eq!(charts.len(), 1, "кадр: {charts:?}");
-        // One-cell B2: столбец 1 (64) и строка 1 (20) плюс 96×72 пикселя.
+        // One-cell B2: столбец 1 (64) и строка 1 плюс 96×72 пикселя.
         assert_eq!(charts[0].0, 64.0);
-        assert_eq!(charts[0].1, 20.0);
+        assert_eq!(charts[0].1, default_row_y(1));
         assert_eq!(charts[0].2, 96.0);
         assert_eq!(charts[0].3, 72.0);
 
@@ -4379,18 +4434,27 @@ mod tests {
 
         let images = image_commands(&dl);
         assert_eq!(images.len(), 2, "кадр: {images:?}");
-        // One-cell B2: столбец 1 (64) и строка 1 (20) плюс 96×72 пикселя.
-        assert_eq!(images[0], (64.0, 20.0, 96.0, 72.0, 0));
-        // Two-cell E3:H8 — 4 столбца по 64 и 6 строк по 20; обе картинки
+        // One-cell B2: столбец 1 (64) и строка 1 плюс 96×72 пикселя.
+        assert_eq!(images[0], (64.0, default_row_y(1), 96.0, 72.0, 0));
+        // Two-cell E3:H8 — 4 столбца по 64 и 6 строк; обе картинки
         // ссылаются на одну media, поэтому id у них общий.
-        assert_eq!(images[1], (256.0, 40.0, 256.0, 120.0, 0));
+        assert_eq!(
+            images[1],
+            (
+                256.0,
+                default_row_y(2),
+                256.0,
+                default_row_y(8) - default_row_y(2),
+                0,
+            )
+        );
 
         // С заголовками картинка сдвигается вместе с листом: 44 пикселя
         // полосы строк и 20 — столбцов.
         let with_headers = painted(&book, Viewport::default(), &PaintOptions::default());
         assert_eq!(
             image_commands(&with_headers)[0],
-            (108.0, 40.0, 96.0, 72.0, 0)
+            (108.0, 20.0 + default_row_y(1), 96.0, 72.0, 0)
         );
     }
 
@@ -4404,13 +4468,14 @@ mod tests {
         // One-cell C4: 2 столбца и 3 строки плюс 320000 и 90000 EMU смещения.
         let (x, y, w, h, id) = images[0];
         assert!(near(x, 2.0 * 64.0 + 320_000.0 / 9525.0), "x = {x}");
-        assert!(near(y, 3.0 * 20.0 + 90_000.0 / 9525.0), "y = {y}");
-        assert_eq!((w, h, id), (120.0, 80.0, 0));
+        assert!(near(y, default_row_y(3) + 90_000.0 / 9525.0), "y = {y}");
+        assert_eq!((w, id), (120.0, 0));
+        assert!(near(h, 80.0), "h = {h}");
         // Two-cell A1:D5 — правый нижний угол тоже со смещением 320000 EMU.
         let (x, y, w, h, id) = images[1];
         assert_eq!((x, y, id), (0.0, 0.0, 0));
         assert!(near(w, 3.0 * 64.0 + 320_000.0 / 9525.0), "w = {w}");
-        assert!(near(h, 4.0 * 20.0), "h = {h}");
+        assert!(near(h, default_row_y(4)), "h = {h}");
     }
 
     #[test]
@@ -4421,11 +4486,20 @@ mod tests {
         // Третья картинка приколота к столбцу 16382 — это далеко за окном.
         let images = image_commands(&dl);
         assert_eq!(images.len(), 2, "кадр: {images:?}");
-        // Two-cell B2:E6 лежит поверх данных: 3 столбца по 64, 4 строки по 20.
-        assert_eq!(images[0], (64.0, 20.0, 192.0, 80.0, 0));
+        // Two-cell B2:E6 лежит поверх данных: 3 столбца по 64, 4 строки.
+        assert_eq!(
+            images[0],
+            (
+                64.0,
+                default_row_y(1),
+                192.0,
+                default_row_y(5) - default_row_y(1),
+                0,
+            )
+        );
         // One-cell F2 с размером 140×100 накрывает первую: команды идут в
         // порядке документа, то есть в порядке наложения.
-        assert_eq!(images[1], (320.0, 20.0, 140.0, 100.0, 1));
+        assert_eq!(images[1], (320.0, default_row_y(1), 140.0, 100.0, 1));
     }
 
     #[test]
@@ -4505,7 +4579,10 @@ mod tests {
         let dl = painted(&book, Viewport::default(), &content_only());
         assert_eq!(
             image_commands(&dl),
-            [(0.0, 0.0, 64.0, 20.0, 0), (64.0, 0.0, 64.0, 20.0, 0)]
+            [
+                (0.0, 0.0, 64.0, default_row_y(1), 0),
+                (64.0, 0.0, 64.0, default_row_y(1), 0),
+            ]
         );
     }
 
@@ -4522,8 +4599,17 @@ mod tests {
 
         let images = image_commands(&dl);
         assert_eq!(images.len(), 2, "кадр: {images:?}");
-        assert_eq!(images[0], (128.0, 40.0, 192.0, 144.0, 0));
-        assert_eq!(images[1], (512.0, 80.0, 512.0, 240.0, 0));
+        assert_eq!(images[0], (128.0, 2.0 * default_row_y(1), 192.0, 144.0, 0));
+        assert_eq!(
+            images[1],
+            (
+                512.0,
+                2.0 * default_row_y(2),
+                512.0,
+                2.0 * (default_row_y(8) - default_row_y(2)),
+                0,
+            )
+        );
     }
 
     #[test]
@@ -4672,6 +4758,11 @@ mod tests {
         "/../../packages/fonts/fonts/liberationmono-regular.ttf"
     ));
     const MONO_FAMILY: &str = "Library Mono";
+    const SERIF_FONT: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packages/fonts/fonts/liberationserif-regular.ttf"
+    ));
+    const SERIF_FAMILY: &str = "Library Serif";
 
     fn painted_with_fonts(book: &Workbook, fonts: &mut FontRegistry) -> DisplayList {
         let mut dl = DisplayList::new();
@@ -4853,5 +4944,186 @@ mod tests {
             vec![(HASHES.into(), MONO_FAMILY.into())],
             "DXF перекрывает семейство и для метрик, и для DisplayList"
         );
+    }
+
+    #[test]
+    fn font_size_quantization_matches_lo_pdf() {
+        for (input, expected) in [
+            (10.0, 10.006_299),
+            (11.0, 10.998_425),
+            (12.0, 11.990_551),
+            (12.75, 12.812_598),
+        ] {
+            assert!(
+                (quantize_font_size_pt(input) - expected).abs() < 1e-4,
+                "{input} pt"
+            );
+        }
+    }
+
+    /// Нижнее выравнивание перенесённого текста: базовая линия последней строки
+    /// — `bottom − padding + descent`; lineGap не участвует. Межстрочный шаг —
+    /// `ascent − descent`. Кегль Serif 12 pt со значительным lineGap.
+    #[test]
+    fn wrapped_bottom_places_last_baseline_at_cell_bottom_minus_padding() {
+        let styles = StyleTable::new(
+            vec![CellFormat {
+                alignment: Alignment {
+                    wrap_text: true,
+                    vertical: VerticalAlign::Bottom,
+                    ..Alignment::default()
+                },
+                ..CellFormat::default()
+            }],
+            vec![Font {
+                name: SERIF_FAMILY.into(),
+                size: 12.0,
+                ..Font::default()
+            }],
+            vec![Fill::default()],
+            vec![Border::default()],
+            BTreeMap::new(),
+        );
+        let mut builder = WorksheetBuilder::new(PART);
+        builder
+            .push(
+                0,
+                Cell::new(0, 0, CellValue::InlineString("один\nдва".into())),
+            )
+            .unwrap();
+        let mut content = SheetContent {
+            cells: builder.finish(),
+            ..SheetContent::default()
+        };
+        content.dims.rows.push(RowHeight {
+            row: 0,
+            height: 15.0,
+            custom: true,
+            hidden: false,
+            outline_level: 0,
+        });
+        content.dims.rows.sort();
+        let book = book_with(content, styles);
+        let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
+        fonts
+            .register_family(SERIF_FAMILY, SERIF_FONT.to_vec())
+            .expect("Serif TTF регистрируется");
+        let dl = painted_with_fonts(&book, &mut fonts);
+
+        let size = quantize_font_size_pt(12.0) * crate::layout::PX_PER_POINT;
+        let font_id = fonts.resolve_family(Some(SERIF_FAMILY));
+        let metrics = fonts.measure_face(font_id, FontFaceKey::REGULAR, size, "");
+        let lines: Vec<(f32, TextBaseline)> = (0..dl.len())
+            .filter_map(|i| dl.cmd(i))
+            .filter_map(|cmd| match cmd {
+                DrawCommand::Text { y, baseline, .. } => Some((*y, *baseline)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 2, "кадр: {lines:?}");
+        let (last_top, last_baseline) = lines[1];
+        assert_eq!(last_baseline, TextBaseline::Top);
+        let cell_bottom = crate::layout::height_to_px(15.0);
+        let line_step = metrics.ascent - metrics.descent;
+        assert!(
+            metrics.line_height - line_step > 0.5,
+            "lineGap Serif 12 ненулевой"
+        );
+        let want = cell_bottom - TEXT_PADDING + metrics.descent;
+        let got = last_top + metrics.ascent;
+        assert!(
+            (got - want).abs() < 1e-3,
+            "базовая линия последней строки {got} вместо {want}; метрики {metrics:?}"
+        );
+        let (first_top, _) = lines[0];
+        assert!(
+            (last_top - first_top - line_step).abs() < 1e-3,
+            "шаг строк {last_top} − {first_top} ≠ ascent − descent {line_step}"
+        );
+    }
+
+    /// Non-wrapped Top/Center/Bottom используют тот же em-бокс, что wrapped:
+    /// Top и Bottom зависят только от padding, Center центрирует `ascent − descent`.
+    #[test]
+    fn non_wrapped_vertical_alignment_uses_em_box_without_outer_line_gap() {
+        let formats = [
+            VerticalAlign::Top,
+            VerticalAlign::Center,
+            VerticalAlign::Bottom,
+        ]
+        .map(|vertical| CellFormat {
+            alignment: Alignment {
+                vertical,
+                ..Alignment::default()
+            },
+            ..CellFormat::default()
+        })
+        .to_vec();
+        let styles = StyleTable::new(
+            formats,
+            vec![Font {
+                name: SERIF_FAMILY.into(),
+                size: 12.0,
+                ..Font::default()
+            }],
+            vec![Fill::default()],
+            vec![Border::default()],
+            BTreeMap::new(),
+        );
+        let mut builder = WorksheetBuilder::new(PART);
+        for (col, text) in (0_u32..).zip(["top", "center", "bottom"]) {
+            builder
+                .push(0, Cell::new(col, col, CellValue::InlineString(text.into())))
+                .unwrap();
+        }
+        let mut content = SheetContent {
+            cells: builder.finish(),
+            ..SheetContent::default()
+        };
+        content.dims.rows.push(RowHeight {
+            row: 0,
+            height: 62.25,
+            custom: true,
+            hidden: false,
+            outline_level: 0,
+        });
+        content.dims.rows.sort();
+        let book = book_with(content, styles);
+        let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
+        fonts
+            .register_family(SERIF_FAMILY, SERIF_FONT.to_vec())
+            .expect("Serif TTF регистрируется");
+        let dl = painted_with_fonts(&book, &mut fonts);
+
+        let size = quantize_font_size_pt(12.0) * crate::layout::PX_PER_POINT;
+        let font_id = fonts.resolve_family(Some(SERIF_FAMILY));
+        let metrics = fonts.measure_face(font_id, FontFaceKey::REGULAR, size, "");
+        let em_height = metrics.ascent - metrics.descent;
+        assert!(
+            metrics.line_height - em_height > 0.5,
+            "lineGap Serif 12 ненулевой"
+        );
+        let h = crate::layout::height_to_px(62.25);
+        let expected = [
+            ("top", TEXT_PADDING),
+            ("center", (h - em_height) / 2.0),
+            ("bottom", h - TEXT_PADDING - em_height),
+        ];
+        for (text, want) in expected {
+            let (y, baseline) = (0..dl.len())
+                .filter_map(|i| dl.cmd(i))
+                .find_map(|cmd| match cmd {
+                    DrawCommand::Text {
+                        text: reference,
+                        y,
+                        baseline,
+                        ..
+                    } if dl.string(*reference) == text => Some((*y, *baseline)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("нет текста {text}"));
+            assert_eq!(baseline, TextBaseline::Top);
+            assert!((y - want).abs() < 1e-3, "{text}: y={y}, ожидался {want}");
+        }
     }
 }

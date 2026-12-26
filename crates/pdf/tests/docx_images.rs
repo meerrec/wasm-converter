@@ -216,7 +216,10 @@ fn layout_images(layout: &PageLayout) -> (Vec<(Option<u32>, Rect)>, Vec<&FloatEl
                     }
                 }
                 LayoutItem::Float(float) => floats.push(float),
-                LayoutItem::Paragraph { .. } | LayoutItem::PageBreak | LayoutItem::ColumnBreak => {}
+                LayoutItem::Paragraph { .. }
+                | LayoutItem::Borders(_)
+                | LayoutItem::PageBreak
+                | LayoutItem::ColumnBreak => {}
             }
         }
     }
@@ -491,6 +494,7 @@ fn a_table(items: Vec<BlockItem>) -> Table {
             height: None,
             cant_split: false,
             header: false,
+            grid_before: 0,
         }],
         layout: TableLayout::Autofit,
         width: None,
@@ -500,6 +504,7 @@ fn a_table(items: Vec<BlockItem>) -> Table {
         indent: None,
         cell_margins: CellMargins::default(),
         bidi_visual: false,
+        position: None,
     }
 }
 
