@@ -23,7 +23,6 @@ import {
   type StatusZoomOption,
 } from '../../components/office/index.js';
 import { FONT_OPTIONS } from '../../lib/font_options.js';
-import { loadFontPreview } from '../../lib/font_previews.js';
 import { useDocxPage, type ExportKind } from './use_docx_page.js';
 
 /**
@@ -190,11 +189,14 @@ interface HomeRibbonProps {
   editTarget: string | null;
   onEditText: (text: string) => void;
   onEditRun: () => void;
-  /** Семейства, которых документ требует, а движок не знает. */
-  missingFonts: string[];
-  /** Из них те, для которых в демо есть файл: только их и можно догрузить. */
-  loadableFonts: string[];
-  fontsBusy: boolean;
+  /** Текущий источник шрифтов документа (`null` до загрузки/при ошибке). */
+  fontSource: 'package' | 'system' | null;
+  /** Подпись, aria и доступность `#load-fonts` вычислены общей политикой. */
+  fontButtonLabel: string;
+  fontButtonAriaLabel: string;
+  fontButtonDisabled: boolean;
+  /** Диагностика источника и оставшихся семейств в `#missing-fonts`. */
+  fontBadgeText: string;
   onLoadFonts: () => void;
   onCommand: (command: string, args?: Record<string, unknown>) => void;
 }
@@ -265,7 +267,6 @@ function HomeRibbon(props: HomeRibbonProps): ReactElement {
               ariaLabel="Гарнитура"
               width={144}
               disabled={!props.opened}
-              loadPreview={loadFontPreview}
               onChange={(value) => {
                 setFontFamily(value);
                 run('font-family', { value });
@@ -341,26 +342,28 @@ function HomeRibbon(props: HomeRibbonProps): ReactElement {
           </label>
         </div>
       </RibbonGroup>
-      {/* Поддерживаемые семейства загружаются автоматически после каждого
-          открытия: документ сразу перераскладывается настоящими гарнитурами.
-          Кнопка остаётся ручным retry после сетевой ошибки. Семейства без файла
-          (Aptos) остаются в списке: молчать о них значило бы выдавать неверную
-          вёрстку за верную. SimSun закрывается через Noto Serif SC (ADR-0062). */}
+      {/* Гибридная политика (ADR-0068): granted+visible → системные автоматически,
+          prompt/denied/unsupported → пакетные сразу без queryLocalFonts. Кнопка
+          «системные» на prompt запускает system loader прямо в жесте клика;
+          при ошибке package предлагает повтор; до открытия она disabled. */}
       <RibbonGroup label="Шрифты">
         <div className="ofc-stack">
           <div className="ofc-row">
             <RibbonButton
               icon="font"
-              label={props.fontsBusy ? 'загрузка…' : 'догрузить'}
+              label={props.fontButtonLabel}
+              ariaLabel={props.fontButtonAriaLabel}
               id="load-fonts"
-              disabled={props.loadableFonts.length === 0 || props.fontsBusy}
+              disabled={props.fontButtonDisabled}
               onClick={props.onLoadFonts}
             />
           </div>
-          <span className="ofc-edit-cell" id="missing-fonts">
-            {props.missingFonts.length === 0
-              ? 'все шрифты на месте'
-              : `нет: ${props.missingFonts.join(', ')}`}
+          <span
+            className="ofc-edit-cell"
+            id="missing-fonts"
+            data-font-source={props.fontSource ?? 'none'}
+          >
+            {props.fontBadgeText}
           </span>
         </div>
       </RibbonGroup>
@@ -487,9 +490,11 @@ export default function DocxPage(): ReactElement {
             editTarget={page.editTarget}
             onEditText={page.onEditText}
             onEditRun={page.onEditRun}
-            missingFonts={page.missingFonts}
-            loadableFonts={page.loadableFonts}
-            fontsBusy={page.fontsBusy}
+            fontSource={page.fontSource}
+            fontButtonLabel={page.fontButtonLabel}
+            fontButtonAriaLabel={page.fontButtonAriaLabel}
+            fontButtonDisabled={page.fontButtonDisabled}
+            fontBadgeText={page.fontBadgeText}
             onLoadFonts={page.onLoadFonts}
             onCommand={page.onCommand}
           />

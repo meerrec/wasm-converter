@@ -14,6 +14,7 @@ import {
   docxMissingFonts,
   docxPages,
   docxRegisterFont,
+  docxRegisterFontFace,
   docxRegisterVirtualFont,
   docxRelayout,
   docxSetRunText,
@@ -166,13 +167,18 @@ self.onmessage = async (ev: MessageEvent<InMsg>) => {
         // Байты пришли переводом владения: копия в wasm-память неизбежна, но
         // второй копии на стороне JS не остаётся.
         const bytes = new Uint8Array(msg.bytes);
+        const weight = msg.weight ?? 400;
+        const style = msg.style ?? 'normal';
         if (msg.family.startsWith('/')) docxRegisterVirtualFont(mod, msg.family, bytes);
-        else docxRegisterFont(mod, msg.family, bytes);
+        else if (weight === 400 && style === 'normal') docxRegisterFont(mod, msg.family, bytes);
+        else docxRegisterFontFace(mod, msg.family, weight, style, bytes);
         // Canvas рисует по имени семейства из кадра: без `FontFace` браузер
         // подставил бы системный шрифт, и картинка разошлась бы с переносами.
         // Виртуальный шрифт (путь вместо имени) в `ctx.font` не попадает —
         // раскладка отдаёт кадру имя умолчания, и лицо ему уже заведено.
-        if (!msg.family.startsWith('/')) await registerFamilyFace(msg.family, bytes);
+        if (!msg.family.startsWith('/')) {
+          await registerFamilyFace(msg.family, bytes, weight, style);
+        }
         post({ type: 'font-registered', id: msg.id });
       } catch (e) {
         postError(String(e), { id: msg.id, code: 'internal' });

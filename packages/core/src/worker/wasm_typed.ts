@@ -6,6 +6,7 @@ import {
   paint_display_list_bytes,
   paint_display_list_sab,
   register_font_family,
+  register_font_face,
   stream_open_xlsx,
   xlsx_build_display_list_into,
   xlsx_build_display_list_sab,
@@ -85,6 +86,16 @@ export const xlsxRegisterFont = (family: string, bytes: Uint8Array): void => {
   register_font_family(family, bytes);
 };
 
+/** Зарегистрировать лицо семейства в per-open реестре книги. */
+export const xlsxRegisterFontFace = (
+  family: string,
+  weight: 400 | 700,
+  style: 'normal' | 'italic',
+  bytes: Uint8Array,
+): void => {
+  register_font_face(family, weight, style, bytes);
+};
+
 /** Семейства книги, которых реестр ещё не знает. */
 export const xlsxMissingFonts = (): string[] =>
   (xlsx_missing_fonts?.() ?? []) as unknown as string[];
@@ -93,7 +104,7 @@ export const xlsxMissingFonts = (): string[] =>
 export const xlsxRelayout = (): SheetInfoWire[] => xlsx_relayout() as unknown as SheetInfoWire[];
 
 /** Снимок runtime-шрифтов книги для независимого PDF-модуля. */
-export const xlsxFonts = (): DocxFont[] => (xlsx_fonts?.() ?? []) as unknown as DocxFont[];
+export const xlsxFonts = (): DocxFont[] => xlsx_fonts?.() ?? [];
 
 /** Завершить поток DOCX: разобрать накопленный буфер, ответ — страницы. */
 export const openDocxStream = (mod: DocxWasm, streamId: number): PageInfoWire[] =>
@@ -154,10 +165,16 @@ export const docxEdits = (mod: DocxWasm): DocxRunEdit[] => {
  */
 type DocxFontWasm = DocxWasm & {
   register_font_family(family: string, bytes: Uint8Array): void;
+  register_font_face(
+    family: string,
+    weight: number,
+    style: string,
+    bytes: Uint8Array,
+  ): void;
   register_virtual_font(path: string, bytes: Uint8Array): void;
   docx_missing_fonts(): unknown;
   docx_relayout(): unknown;
-  docx_fonts(): unknown;
+  docx_fonts(): DocxFont[];
 };
 
 /** Привести ленивый DOCX-модуль к срезу динамических шрифтов. */
@@ -171,6 +188,20 @@ function withFonts(mod: DocxWasm): DocxFontWasm {
  */
 export const docxRegisterFont = (mod: DocxWasm, family: string, bytes: Uint8Array): void => {
   withFonts(mod).register_font_family(family, bytes);
+};
+
+/**
+ * Зарегистрировать лицо семейства из `w:rFonts`: `weight` — 400 или 700,
+ * `style` — `normal` или `italic`. Ошибка разбора байтов — исключение JS.
+ */
+export const docxRegisterFontFace = (
+  mod: DocxWasm,
+  family: string,
+  weight: 400 | 700,
+  style: 'normal' | 'italic',
+  bytes: Uint8Array,
+): void => {
+  withFonts(mod).register_font_face(family, weight, style, bytes);
 };
 
 /** Зарегистрировать шрифт под путём-именем — для вызывающих без имени семейства. */
@@ -190,10 +221,13 @@ export const docxRelayout = (mod: DocxWasm): PageInfoWire[] =>
  * Шрифты, зарегистрированные в рантайме, — для экспорта PDF.
  *
  * Экспортёр разбирает документ заново в своём модуле, поэтому шрифты
- * передаются ему списком; умолчание в списке нет — у экспортёра оно своё.
+ * передаются ему списком; нетронутого умолчания в списке нет — у экспортёра
+ * оно своё. Явно заменённое умолчание (системная подстановка) входит одной
+ * записью под каноническим именем: иначе PDF собрал бы документ другим
+ * шрифтом, чем экран.
  */
 export const docxFonts = (mod: DocxWasm): DocxFont[] =>
-  (withFonts(mod).docx_fonts?.() ?? []) as unknown as DocxFont[];
+  withFonts(mod).docx_fonts?.() ?? [];
 
 /** Открыть презентацию PPTX: слайды с именами и размерами раскладки. */
 export const openPptx = (mod: PptxWasm, bytes: Uint8Array): SlideInfoWire[] =>
@@ -566,9 +600,16 @@ function withFontsPdf(mod: PdfWasm): PdfWasm & {
   };
 }
 
-/** Гарнитура, загруженная интерфейсом: имя семейства и байты TTF/OTF. */
+/**
+ * Гарнитура, загруженная интерфейсом: имя семейства, лицо и байты TTF.
+ * Текущие `docx_fonts`/`xlsx_fonts` всегда пишут `weight`/`style`, но снимок
+ * старого wasm и вход `export_*_pdf_with` могут их не содержать — тогда
+ * `pdf-wasm` трактует запись как regular 400 (`normal`).
+ */
 export interface DocxFont {
   family: string;
+  weight?: 400 | 700;
+  style?: 'normal' | 'italic';
   bytes: Uint8Array;
 }
 

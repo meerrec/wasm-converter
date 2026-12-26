@@ -112,9 +112,57 @@ export const FONTS: readonly FontAsset[] = [
     metricCompatible: true,
   },
   {
+    family: 'Arial',
+    face: 'bold',
+    file: 'arimo-bold.ttf',
+    license: 'OFL-Arimo.txt',
+    substitute: 'Arimo',
+    metricCompatible: true,
+  },
+  {
+    family: 'Arial',
+    face: 'italic',
+    file: 'arimo-italic.ttf',
+    license: 'OFL-Arimo.txt',
+    substitute: 'Arimo',
+    metricCompatible: true,
+  },
+  {
+    family: 'Arial',
+    face: 'bold-italic',
+    file: 'arimo-bolditalic.ttf',
+    license: 'OFL-Arimo.txt',
+    substitute: 'Arimo',
+    metricCompatible: true,
+  },
+  {
     family: 'Times New Roman',
     face: 'regular',
     file: 'tinos-regular.ttf',
+    license: 'OFL-Tinos.txt',
+    substitute: 'Tinos',
+    metricCompatible: true,
+  },
+  {
+    family: 'Times New Roman',
+    face: 'bold',
+    file: 'tinos-bold.ttf',
+    license: 'OFL-Tinos.txt',
+    substitute: 'Tinos',
+    metricCompatible: true,
+  },
+  {
+    family: 'Times New Roman',
+    face: 'italic',
+    file: 'tinos-italic.ttf',
+    license: 'OFL-Tinos.txt',
+    substitute: 'Tinos',
+    metricCompatible: true,
+  },
+  {
+    family: 'Times New Roman',
+    face: 'bold-italic',
+    file: 'tinos-bolditalic.ttf',
     license: 'OFL-Tinos.txt',
     substitute: 'Tinos',
     metricCompatible: true,
@@ -309,8 +357,9 @@ const EXTRA_BY_KEY: ReadonlyMap<string, FontAsset> = new Map(
  *
  * Семейство сравнивается без учёта регистра: документ пишет `Times New Roman`,
  * а вызывающий может прийти с любым регистром. Начертание по умолчанию —
- * regular: у заменителей других файлов нет, а полужирный и курсив canvas
- * синтезирует из regular.
+ * regular. У Arimo (Arial) и Tinos (Times New Roman) есть все четыре
+ * начертания (ADR-0068); у остальных заменителей других файлов нет, и их
+ * полужирный/курсив синтезируется из regular.
  *
  * @param family — имя семейства из `w:rFonts`
  * @param face — начертание, по умолчанию regular

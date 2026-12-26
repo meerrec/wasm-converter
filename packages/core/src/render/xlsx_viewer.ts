@@ -91,6 +91,17 @@ export interface XlsxViewerHandle {
   setCellText(sheet: number, row: number, col: number, text: string): void;
   /** Зарегистрировать семейство, обновить кадр и вернуть sheets без повторного open. */
   registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<SheetInfo[]>;
+  /**
+   * Зарегистрировать лицо семейства: `weight` — 400 или 700, `style` —
+   * `normal` или `italic`. Раскладка и PDF меряют этим лицом, canvas рисует
+   * им же; лицо без своего файла меряется regular'ом семейства.
+   */
+  registerFontFace(
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<SheetInfo[]>;
   /** Текущее выделение активного листа либо `null` после `clearSelection`. */
   getSelection(): XlsxSelection | null;
   /** Выбрать адрес/диапазон A1, полные строки или столбцы и показать его. */
@@ -599,6 +610,37 @@ export async function createXlsxViewer(
   const base = await createViewerBase<XlsxState, XlsxViewerOptions>(host, spec, options);
   const st = base.state;
 
+  /**
+   * Зарегистрировать лицо семейства: воркер и (в main-режиме) `document.fonts`.
+   *
+   * Отдельной функцией, а не методом объекта: `registerFont` зовёт её до
+   * возврата ручки, и `this` внутри литерала был бы `XlsxViewerHandle |
+   * PromiseLike<XlsxViewerHandle>` — у промиса метода нет.
+   */
+  const registerFontFace = async (
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<SheetInfo[]> => {
+    if (st.destroyed) throw new Error('viewer destroyed');
+    const buffer = bytes instanceof Uint8Array
+      ? (bytes.slice().buffer as ArrayBuffer)
+      : bytes.slice(0);
+    const pageBytes = base.renderMode === 'main' && !family.startsWith('/')
+      ? new Uint8Array(buffer.slice(0))
+      : null;
+    await request<void>(
+      st,
+      'font-registered',
+      (id) => ({ type: 'register-font', id, family, weight, style, bytes: buffer }),
+      () => undefined,
+      [buffer],
+    );
+    if (pageBytes !== null) await registerFamilyFace(family, pageBytes, weight, style);
+    return relayout(st);
+  };
+
   return {
     transport: base.transport,
     renderMode: base.renderMode,
@@ -667,24 +709,11 @@ export async function createXlsxViewer(
       st.schedule();
     },
 
-    async registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<SheetInfo[]> {
-      if (st.destroyed) throw new Error('viewer destroyed');
-      const buffer = bytes instanceof Uint8Array
-        ? (bytes.slice().buffer as ArrayBuffer)
-        : bytes.slice(0);
-      const pageBytes = base.renderMode === 'main' && !family.startsWith('/')
-        ? new Uint8Array(buffer.slice(0))
-        : null;
-      await request<void>(
-        st,
-        'font-registered',
-        (id) => ({ type: 'register-font', id, family, bytes: buffer }),
-        () => undefined,
-        [buffer],
-      );
-      if (pageBytes !== null) await registerFamilyFace(family, pageBytes);
-      return relayout(st);
+    registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<SheetInfo[]> {
+      return registerFontFace(family, 400, 'normal', bytes);
     },
+
+    registerFontFace,
 
     getSelection(): XlsxSelection | null {
       const selection = currentSelection(st);

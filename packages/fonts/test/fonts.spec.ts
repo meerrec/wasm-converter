@@ -39,8 +39,8 @@ function isFontFile(bytes: Uint8Array): boolean {
   );
 }
 
-/** Имя семейства из таблицы `name` шрифта: `nameID` 1. */
-function familyName(bytes: Uint8Array): string {
+/** Строка `name` с заданным `nameID` из шрифта (Windows UTF-16BE или Mac Latin-1). */
+function nameValue(bytes: Uint8Array, targetNameId: number): string {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const numTables = view.getUint16(4);
   let nameOffset = -1;
@@ -59,7 +59,7 @@ function familyName(bytes: Uint8Array): string {
     const record = nameOffset + 6 + i * 12;
     const platform = view.getUint16(record);
     const nameId = view.getUint16(record + 6);
-    if (nameId !== 1) continue;
+    if (nameId !== targetNameId) continue;
     const length = view.getUint16(record + 8);
     const offset = strings + view.getUint16(record + 10);
     const raw = bytes.subarray(offset, offset + length);
@@ -73,7 +73,7 @@ function familyName(bytes: Uint8Array): string {
     }
     return String.fromCharCode(...raw);
   }
-  throw new Error('шрифт без имени семейства');
+  throw new Error(`шрифт без nameID ${targetNameId}`);
 }
 
 describe('манифест шрифтов', () => {
@@ -102,7 +102,7 @@ describe('манифест шрифтов', () => {
     // которым нарисован текст.
     for (const asset of FONTS) {
       const bytes = await readBytes(`${fontsDir}${asset.file}`);
-      expect(familyName(bytes), asset.file).toBe(asset.substitute);
+      expect(nameValue(bytes, 1), asset.file).toBe(asset.substitute);
     }
   });
 
@@ -136,6 +136,14 @@ describe('манифест шрифтов', () => {
     expect(fontAsset('Carlito', 'bold-italic')?.file).toBe('carlito-bolditalic-subset.ttf');
     expect(fontAsset('Carlito', 'italic')?.file).toBe('carlito-italic-subset.ttf');
     expect(fontAsset('times new roman')?.file).toBe('tinos-regular.ttf');
+    expect(fontAsset('Arial', 'bold')?.file).toBe('arimo-bold.ttf');
+    expect(fontAsset('arial', 'italic')?.file).toBe('arimo-italic.ttf');
+    expect(fontAsset('Arial', 'bold-italic')?.file).toBe('arimo-bolditalic.ttf');
+    expect(fontAsset('Times New Roman', 'bold')?.file).toBe('tinos-bold.ttf');
+    expect(fontAsset('times new roman', 'italic')?.file).toBe('tinos-italic.ttf');
+    expect(fontAsset('Times New Roman', 'bold-italic')?.file).toBe('tinos-bolditalic.ttf');
+    expect(extraFontAsset('Arial', 'bold')?.file).toBe('arimo-bold.ttf');
+    expect(extraFontAsset('Times New Roman', 'bold-italic')?.file).toBe('tinos-bolditalic.ttf');
     expect(fontAsset('Liberation Mono')?.file).toBe('liberationmono-regular.ttf');
     expect(fontAsset('liberation sans')?.file).toBe('liberationsans-regular.ttf');
     expect(fontAsset('Liberation Serif')?.file).toBe('liberationserif-regular.ttf');
@@ -280,12 +288,48 @@ describe('полные CJK и маленькие preview', () => {
       const preview = await readBytes(`${fontsDir}${asset.preview!}`);
       expect(preview.byteLength, asset.preview).toBeGreaterThan(1000);
       expect(preview.byteLength, asset.preview).toBeLessThan(64 * 1024);
-      expect(familyName(preview), asset.preview).toBe(label);
+      expect(nameValue(preview, 1), asset.preview).toBe(label);
       for (const ch of new Set(label)) {
         expect(glyphId(preview, ch.codePointAt(0)!), `${asset.preview}: ${ch}`).not.toBe(0);
       }
       // Подпись ASCII не должна тянуть иероглифы документа в preview.
       expect(glyphId(preview, 0x4e2d), asset.preview).toBe(0);
+    }
+  });
+});
+
+describe('полные 4-face наборы Arimo и Tinos', () => {
+  it('все четыре лица — статические TTF без fvar/gvar с корректными именами и стилем', async () => {
+    const expectedFaces = [
+      ['regular', 'Regular', 'Regular', 400, 0, '-regular'],
+      ['bold', 'Bold', 'Bold', 700, 1, '-bold'],
+      ['italic', 'Italic', 'Italic', 400, 2, '-italic'],
+      ['bold-italic', 'Bold Italic', 'BoldItalic', 700, 3, '-bolditalic'],
+    ] as const;
+    for (const [family, substitute, filePrefix] of [
+      ['Arial', 'Arimo', 'arimo'],
+      ['Times New Roman', 'Tinos', 'tinos'],
+    ] as const) {
+      for (const [face, subfamily, psSuffix, weightClass, macStyle, suffix] of expectedFaces) {
+        const asset = fontAsset(family, face);
+        expect(asset, `${family} ${face}`).toBeDefined();
+        expect(asset!.file).toBe(`${filePrefix}${suffix}.ttf`);
+        expect(asset!.substitute).toBe(substitute);
+        expect(asset!.metricCompatible).toBe(true);
+        const bytes = await readBytes(`${fontsDir}${asset!.file}`);
+        expect(tableOffset(bytes, 'fvar'), asset!.file).toBeNull();
+        expect(tableOffset(bytes, 'gvar'), asset!.file).toBeNull();
+        expect(tableOffset(bytes, 'glyf'), asset!.file).not.toBeNull();
+        expect(nameValue(bytes, 1), `${asset!.file} nameID 1`).toBe(substitute);
+        expect(nameValue(bytes, 2), `${asset!.file} nameID 2`).toBe(subfamily);
+        expect(nameValue(bytes, 4), `${asset!.file} nameID 4`).toBe(`${substitute} ${subfamily}`);
+        expect(nameValue(bytes, 6), `${asset!.file} nameID 6`).toBe(`${substitute}-${psSuffix}`);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const os2 = tableOffset(bytes, 'OS/2')!;
+        const head = tableOffset(bytes, 'head')!;
+        expect(view.getUint16(os2 + 4), `${asset!.file} usWeightClass`).toBe(weightClass);
+        expect(view.getUint16(head + 44), `${asset!.file} macStyle`).toBe(macStyle);
+      }
     }
   });
 });
@@ -313,6 +357,14 @@ const REFERENCE_ADVANCES: Readonly<Record<string, readonly number[]>> = {
   Cambria: [0.5928, 0.5518, 0.4878, 0.2202, 0.5469, 0.5522, 0.2778, 0.4409, 0.5244, 0.5474, 0.4136, 0.5308, 0.7744, 0.5581, 0.3027, 0.4834, 0.2661, 0.832, 0.5562, 0.4297, 0.5039, 0.3384, 0.2715, 0.4883, 0.4546, 0.5039, 0.5547, 0.4941, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.5537, 0.9214, 0.8154],
   Verdana: [0.6162, 0.6328, 0.5957, 0.3516, 0.623, 0.6328, 0.2744, 0.521, 0.5918, 0.623, 0.4268, 0.6069, 0.8184, 0.6328, 0.3516, 0.5918, 0.3442, 0.9727, 0.623, 0.521, 0.5918, 0.394, 0.2744, 0.6006, 0.5254, 0.5918, 0.623, 0.623, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.6357, 0.9888, 0.8428],
   'Courier New': Array.from({ length: 40 }, () => 0.6),
+  // Эталоны тех же оригиналов для non-regular лиц (Arial 5.01/5.00, Times New
+  // Roman 5.01/5.00 — те же версии, что у regular таблиц выше).
+  'Arial\u0000bold': [0.6108, 0.6108, 0.5562, 0.2778, 0.6108, 0.6108, 0.2778, 0.5562, 0.5562, 0.6108, 0.3892, 0.6108, 0.7778, 0.6108, 0.333, 0.5562, 0.2778, 0.8892, 0.6108, 0.5562, 0.5562, 0.333, 0.2778, 0.5562, 0.5, 0.5562, 0.6108, 0.6108, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.9438, 0.833],
+  'Arial\u0000italic': [0.6108, 0.5562, 0.5562, 0.2778, 0.5562, 0.5562, 0.2222, 0.5, 0.5, 0.5562, 0.333, 0.5562, 0.7222, 0.5562, 0.2778, 0.5, 0.2222, 0.833, 0.5562, 0.5, 0.5, 0.2778, 0.2222, 0.5562, 0.5, 0.5, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.9438, 0.833],
+  'Arial\u0000bold-italic': [0.6108, 0.6108, 0.5562, 0.2778, 0.6108, 0.6108, 0.2778, 0.5562, 0.5562, 0.6108, 0.3892, 0.6108, 0.7778, 0.6108, 0.333, 0.5562, 0.2778, 0.8892, 0.6108, 0.5562, 0.5562, 0.333, 0.2778, 0.5562, 0.5, 0.5562, 0.6108, 0.6108, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.5562, 0.9438, 0.833],
+  'Times New Roman\u0000bold': [0.667, 0.5562, 0.4438, 0.25, 0.5562, 0.5562, 0.2778, 0.4438, 0.5562, 0.5562, 0.4438, 0.5, 0.7222, 0.5562, 0.333, 0.5, 0.333, 0.833, 0.5562, 0.3892, 0.5, 0.333, 0.2778, 0.5, 0.4438, 0.5, 0.5562, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1.0, 0.9438],
+  'Times New Roman\u0000italic': [0.5562, 0.5, 0.4438, 0.25, 0.5, 0.5, 0.2778, 0.4438, 0.4438, 0.5, 0.3892, 0.5, 0.667, 0.5, 0.2778, 0.4438, 0.2778, 0.7222, 0.5, 0.3892, 0.4438, 0.2778, 0.2778, 0.5, 0.3892, 0.4438, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.833, 0.833],
+  'Times New Roman\u0000bold-italic': [0.6108, 0.5562, 0.4438, 0.25, 0.5, 0.5562, 0.2778, 0.4438, 0.5, 0.5, 0.3892, 0.5, 0.667, 0.5562, 0.333, 0.5, 0.2778, 0.7778, 0.5, 0.3892, 0.4438, 0.2778, 0.2778, 0.5, 0.3892, 0.4438, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.8892, 0.8892],
 };
 
 describe('метрики заменителей', () => {
@@ -321,7 +373,8 @@ describe('метрики заменителей', () => {
     // колонок совпадут с документом. Ошибка в флаге молча развела бы
     // предпросмотр с Word, поэтому таблица оригиналов сверяется с файлами.
     for (const asset of EXTRA_FONTS) {
-      const reference = REFERENCE_ADVANCES[asset.family];
+      const referenceKey = asset.face === 'regular' ? asset.family : `${asset.family}\u0000${asset.face}`;
+      const reference = REFERENCE_ADVANCES[referenceKey];
       if (reference === undefined) continue;
       const bytes = await readBytes(`${fontsDir}${asset.file}`);
       // По одному кодпоинту на символ: таблица эталона — уникальные символы.

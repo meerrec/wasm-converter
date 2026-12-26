@@ -102,6 +102,17 @@ export interface DocxViewerHandle {
    */
   registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<PageInfo[]>;
   /**
+   * Зарегистрировать лицо семейства: `weight` — 400 или 700, `style` —
+   * `normal` или `italic`. Раскладка и PDF меряют этим лицом, canvas рисует
+   * им же; лицо без своего файла меряется regular'ом семейства.
+   */
+  registerFontFace(
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<PageInfo[]>;
+  /**
    * Перераскладывать документ текущим набором шрифтов, не регистрируя новых.
    * Нужно, когда шрифты пришли другим путём (например, `register_virtual_font`
    * напрямую через wasm-модуль).
@@ -454,9 +465,49 @@ export async function createDocxViewer(
   const st = base.state;
 
   /**
+   * Зарегистрировать лицо семейства: воркер и (в main-режиме) `document.fonts`.
+   *
+   * Отдельной функцией по той же причине, что и `relayout`: `registerFont`
+   * зовёт её до возврата ручки.
+   */
+  const registerFontFace = async (
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<PageInfo[]> => {
+    if (st.destroyed) throw new Error('viewer is destroyed');
+    // Копия в обычный `ArrayBuffer`: `Uint8Array` может смотреть в
+    // `SharedArrayBuffer`, а `postMessage` с transfer его не примет.
+    const buffer =
+      bytes instanceof Uint8Array
+        ? (bytes.slice().buffer as ArrayBuffer)
+        : bytes.slice(0);
+    // В main-режиме кадр рисует страница: воркер заведёт лицо у себя, а
+    // `ctx.font` ищет его в `document.fonts` — без этого браузер подставил
+    // бы системный шрифт, и картинка разошлась бы с переносами. Копия нужна
+    // до `postMessage`: буфер уходит переводом владения и здесь отсоединится.
+    const pageBytes =
+      base.renderMode === 'main' && !family.startsWith('/')
+        ? new Uint8Array(buffer.slice(0))
+        : null;
+    const id = st.nextRequestId++;
+    const registered = new Promise<void>((resolve, reject) => {
+      st.data.pendingFont.set(id, { resolve, reject });
+    });
+    st.worker.postMessage(
+      { type: 'register-font', id, family, weight, style, bytes: buffer } satisfies InMsg,
+      [buffer],
+    );
+    await registered;
+    if (pageBytes !== null) await registerFamilyFace(family, pageBytes, weight, style);
+    return relayout();
+  };
+
+  /**
    * Перераскладывать документ текущим набором шрифтов.
    *
-   * Отдельной функцией, а не методом объекта: `registerFont` зовёт её до
+   * Отдельной функцией, а не методом объекта: `registerFontFace` зовёт её до
    * возврата ручки, и `this` внутри литерала был бы `DocxViewerHandle |
    * PromiseLike<DocxViewerHandle>` — у промиса метода нет.
    */
@@ -548,33 +599,11 @@ export async function createDocxViewer(
       return st.data.missingFonts;
     },
 
-    async registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<PageInfo[]> {
-      if (st.destroyed) throw new Error('viewer is destroyed');
-      // Копия в обычный `ArrayBuffer`: `Uint8Array` может смотреть в
-      // `SharedArrayBuffer`, а `postMessage` с transfer его не примет.
-      const buffer =
-        bytes instanceof Uint8Array
-          ? (bytes.slice().buffer as ArrayBuffer)
-          : bytes.slice(0);
-      // В main-режиме кадр рисует страница: воркер заведёт лицо у себя, а
-      // `ctx.font` ищет его в `document.fonts` — без этого браузер подставил
-      // бы системный шрифт, и картинка разошлась бы с переносами. Копия нужна
-      // до `postMessage`: буфер уходит переводом владения и здесь отсоединится.
-      const pageBytes =
-        base.renderMode === 'main' && !family.startsWith('/')
-          ? new Uint8Array(buffer.slice(0))
-          : null;
-      const id = st.nextRequestId++;
-      const registered = new Promise<void>((resolve, reject) => {
-        st.data.pendingFont.set(id, { resolve, reject });
-      });
-      st.worker.postMessage({ type: 'register-font', id, family, bytes: buffer } satisfies InMsg, [
-        buffer,
-      ]);
-      await registered;
-      if (pageBytes !== null) await registerFamilyFace(family, pageBytes);
-      return relayout();
+    registerFont(family: string, bytes: ArrayBuffer | Uint8Array): Promise<PageInfo[]> {
+      return registerFontFace(family, 400, 'normal', bytes);
     },
+
+    registerFontFace,
 
     relayout,
 

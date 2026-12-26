@@ -75,10 +75,20 @@ export {
 export {
   clearFontByteCache,
   loadFontsForDocument,
+  type FontFaceKind,
   type FontTarget,
   type LoadFontsOptions,
   type LoadFontsResult,
 } from './font_loader.js';
+
+export {
+  clearSystemFontCache,
+  loadSystemFontsForDocument,
+  type LoadSystemFontsOptions,
+  type SystemFontData,
+  type SystemFontLoadResult,
+  type SystemFontSubstitution,
+} from './system_fonts.js';
 
 export {
   diagnosticError,

@@ -1,8 +1,26 @@
+// Автоматическая загрузка системных шрифтов XLSX на `granted` + visible
+// (`mockLocalFonts` по умолчанию эмулирует permission `granted`): мок отдаёт
+// байты из `packages/fonts/fonts`, прочитанные в Node. В system-режиме сеть за
+// TTF не ходит; Aptos, которого в «системе» теста нет, получает системную
+// подстановку через fallback умолчания (видна в статусе). Ниже добавлен и
+// consumer-сценарий `prompt` на той же общей политике, что и DOCX.
+
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { boot } from '../helpers/boot.js';
+import {
+  localFontStats,
+  mockLocalFonts,
+  readSystemFontBytes,
+  releaseLocalFonts,
+  type SystemFontSpec,
+} from '../helpers/local_fonts.js';
 
-const FILES = ['arimo-regular.ttf', 'tinos-regular.ttf', 'gelasio-regular.ttf'] as const;
+const SYSTEM_FONTS: readonly SystemFontSpec[] = [
+  { family: 'Arial', file: 'arimo-regular.ttf' },
+  { family: 'Times New Roman', file: 'tinos-regular.ttf' },
+  { family: 'Georgia', file: 'gelasio-regular.ttf' },
+];
 const FAMILIES = ['Arial', 'Times New Roman', 'Georgia'] as const;
 
 type Registration = { family: string; byteLength: number };
@@ -25,10 +43,20 @@ async function waitForFaces(expected: string[]): Promise<Record<string, string>>
   }
 }
 
-test('XLSX сам догружает семейства, сохраняет selection и встраивает их в PDF', async ({ page, browserName }) => {
+test('XLSX сам догружает системные семейства, сохраняет selection и встраивает их в PDF', async ({ page, browserName }) => {
   const workerPromise = page.waitForEvent('worker', {
     predicate: (candidate) => candidate.url().includes('xlsx_worker'),
   });
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('.ttf') && !url.searchParams.has('url')) {
+      requests.push(request.url());
+    }
+  });
+  const bytesByFamily = await readSystemFontBytes(SYSTEM_FONTS);
+  await mockLocalFonts(page, { bytesByFamily, specs: SYSTEM_FONTS, gate: true });
+
   const errors = await boot(page, '/xlsx');
   const worker = await workerPromise;
   const registrations: Registration[] = [];
@@ -45,44 +73,30 @@ test('XLSX сам догружает семейства, сохраняет sele
     };
   });
 
-  // Держим ответы до первой проверки: иначе на localhost автозагрузка может
+  // Держим ответ каталога до первой проверки: иначе автозагрузка может
   // закончиться сразу после selectOption, и промежуточный Arial уже исчезнет.
-  let releaseFonts!: () => void;
-  const fontGate = new Promise<void>((resolve) => { releaseFonts = resolve; });
-  await page.route(
-    (url) => FILES.some((file) => url.pathname.endsWith(`/${file}`)),
-    async (route) => {
-      await fontGate;
-      await route.continue();
-    },
-  );
-  const responses = FILES.map((file) => page.waitForResponse(
-    (response) => new URL(response.url()).pathname.endsWith(`/${file}`),
-    { timeout: 30_000 },
-  ));
   await page.selectOption('#fixture', 'styles-font-names.xlsx');
   await expect(page.locator('#missing-fonts')).toContainText('Arial');
+  await expect.poll(() => localFontStats(page).then((stats) => stats.queries)).toBe(1);
   await page.evaluate(() => window.docConverter?.kind === 'xlsx'
     ? window.docConverter.viewer.setSelection('B2', { scrollIntoView: false })
     : Promise.reject(new Error('не тот viewer')));
-  releaseFonts();
+  await releaseLocalFonts(page);
 
-  for (const responsePromise of responses) {
-    const response = await responsePromise;
-    expect(response.status()).toBe(200);
-    expect((await response.body()).byteLength).toBeGreaterThan(1000);
-  }
   for (const family of FAMILIES) {
     await expect(page.locator('#missing-fonts')).not.toContainText(family);
   }
-  // Неизвестная гарнитура остаётся честной диагностикой, но не мешает остальным.
-  await expect(page.locator('#missing-fonts')).toContainText('Aptos');
+  // Неизвестная гарнитура получает явную системную замену (Aptos → Arial):
+  // реестр её больше не ждёт, а подмена видна в статусе (ADR-0064).
+  await expect(page.locator('#status')).toContainText('замены: Aptos → Arial');
   const actualRegistrations = await page.evaluate(() =>
     (globalThis as unknown as { __xlsxFontRegistrations: Registration[] }).__xlsxFontRegistrations);
   expect(actualRegistrations.map((entry) => entry.family)).toEqual(expect.arrayContaining([...FAMILIES]));
+  expect(actualRegistrations.every((entry) => entry.byteLength > 1000)).toBe(true);
   expect(await worker.evaluate(waitForFaces, [...FAMILIES])).toEqual({
     Arial: 'loaded', 'Times New Roman': 'loaded', Georgia: 'loaded',
   });
+  expect(requests).toEqual([]);
 
   const selection = await page.evaluate(() => window.docConverter?.kind === 'xlsx'
     ? window.docConverter.viewer.getSelection()
@@ -103,5 +117,41 @@ test('XLSX сам догружает семейства, сохраняет sele
     expect(text).toMatch(/\/BaseFont\s*\/(?:[A-Z]{6}\+)?Tinos-Regular\b/);
     expect(text).toMatch(/\/BaseFont\s*\/(?:[A-Z]{6}\+)?Gelasio-Regular\b/);
   }
+  expect(errors).toEqual([]);
+});
+
+test('XLSX на prompt грузит package без queryLocalFonts, а системные — только по кнопке', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('.ttf') && !url.searchParams.has('url')) {
+      requests.push(request.url());
+    }
+  });
+  const bytesByFamily = await readSystemFontBytes(SYSTEM_FONTS);
+  await mockLocalFonts(page, {
+    bytesByFamily,
+    specs: SYSTEM_FONTS,
+    permission: 'prompt',
+    grantOnPrompt: true,
+  });
+
+  const errors = await boot(page, '/xlsx');
+  const button = page.locator('#load-fonts');
+  const missing = page.locator('#missing-fonts');
+  await expect(button).toBeDisabled();
+  await expect(missing).not.toHaveText('все шрифты на месте');
+
+  await page.selectOption('#fixture', 'styles-font-names.xlsx');
+  await expect(missing).toHaveAttribute('data-font-source', 'package', { timeout: 60_000 });
+  expect((await localFontStats(page)).queries).toBe(0);
+  expect(requests.length).toBeGreaterThan(0);
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAttribute('aria-label', 'использовать системные шрифты');
+
+  await button.click();
+  await expect(missing).toHaveAttribute('data-font-source', 'system', { timeout: 60_000 });
+  expect((await localFontStats(page)).queries).toBe(1);
+  await expect(button).toBeDisabled();
   expect(errors).toEqual([]);
 });

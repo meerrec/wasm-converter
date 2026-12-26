@@ -34,6 +34,7 @@ import {
   xlsxFonts,
   xlsxMissingFonts,
   xlsxRegisterFont,
+  xlsxRegisterFontFace,
   xlsxRelayout,
 } from './wasm_typed.js';
 import { registerFamilyFace } from './fonts.js';
@@ -201,8 +202,11 @@ self.onmessage = async (ev: MessageEvent<InMsg>) => {
     case 'register-font': {
       try {
         const bytes = new Uint8Array(msg.bytes);
-        xlsxRegisterFont(msg.family, bytes);
-        await registerFamilyFace(msg.family, bytes);
+        const weight = msg.weight ?? 400;
+        const style = msg.style ?? 'normal';
+        if (weight === 400 && style === 'normal') xlsxRegisterFont(msg.family, bytes);
+        else xlsxRegisterFontFace(msg.family, weight, style, bytes);
+        await registerFamilyFace(msg.family, bytes, weight, style);
         post({ type: 'font-registered', id: msg.id });
       } catch (e) {
         postError(String(e), { id: msg.id, code: 'internal' });

@@ -1,28 +1,40 @@
 import type { RibbonFontOption } from '../components/office/RibbonFontSelect.js';
 
 /**
- * Видно реальное открытое лицо, а в `w:rFonts` уходит исходное семейство:
- * по нему `@meerrec/fonts` находит файл заменителя при догрузке.
+ * Гарнитуры ленты — имена семейств, которые вводит пользователь.
+ *
+ * Для документа байты выбирает общая гибридная политика ADR-0068: системные
+ * через Local Font Access при `granted` или явном клике либо пакетные заменители
+ * из `@meerrec/fonts` (Aptos в пакете нет — он остаётся в диагностике). Подпись
+ * пункта в списке ленты рисуется локальным CSS `font-family` без подгрузки
+ * шрифта только ради превью, а набор — распространённые гарнитуры Windows,
+ * macOS и Linux плюс имена из тестовых документов. Отсутствующее у браузера
+ * семейство подпись подставит своим шрифтом.
  */
 export const FONT_OPTIONS: readonly RibbonFontOption[] = [
-  { value: 'Calibri', label: 'Carlito' },
-  { value: 'Cambria', label: 'Caladea' },
-  { value: 'Times New Roman', label: 'Tinos' },
-  { value: 'Arial', label: 'Arimo' },
-  { value: 'Georgia', label: 'Gelasio' },
-  { value: 'Consolas', label: 'Cascadia Mono' },
-  { value: 'Courier New', label: 'Cousine' },
-  { value: 'Comic Sans MS', label: 'Comic Neue' },
-  { value: 'Impact', label: 'Anton' },
-  { value: 'Arial Black', label: 'Archivo Black' },
-  { value: 'Segoe UI', label: 'Selawik' },
-  { value: 'Verdana', label: 'DejaVu Sans' },
-  { value: 'Garamond', label: 'EB Garamond' },
-  { value: 'Liberation Mono', label: 'Liberation Mono' },
-  { value: 'Liberation Sans', label: 'Liberation Sans' },
+  { value: 'Calibri', label: 'Calibri' },
+  { value: 'Arial', label: 'Arial' },
+  { value: 'Times New Roman', label: 'Times New Roman' },
+  { value: 'Cambria', label: 'Cambria' },
+  { value: 'Georgia', label: 'Georgia' },
+  { value: 'Verdana', label: 'Verdana' },
+  { value: 'Tahoma', label: 'Tahoma' },
+  { value: 'Trebuchet MS', label: 'Trebuchet MS' },
+  { value: 'Segoe UI', label: 'Segoe UI' },
+  { value: 'Aptos', label: 'Aptos' },
+  { value: 'Courier New', label: 'Courier New' },
+  { value: 'Consolas', label: 'Consolas' },
+  { value: 'Garamond', label: 'Garamond' },
+  { value: 'Helvetica', label: 'Helvetica' },
+  { value: 'Helvetica Neue', label: 'Helvetica Neue' },
+  { value: 'SF Pro', label: 'SF Pro' },
+  { value: 'Menlo', label: 'Menlo' },
+  { value: 'Monaco', label: 'Monaco' },
+  { value: 'DejaVu Sans', label: 'DejaVu Sans' },
   { value: 'Liberation Serif', label: 'Liberation Serif' },
-  { value: 'Lucida Sans', label: 'DejaVu Sans' },
-  { value: 'Microsoft YaHei', label: 'Noto Sans SC' },
-  { value: 'NSimSun', label: 'Noto Serif SC' },
-  { value: 'OpenSymbol', label: 'OpenSymbol' },
+  { value: 'Noto Sans', label: 'Noto Sans' },
+  { value: 'Noto Serif', label: 'Noto Serif' },
+  { value: 'Noto Naskh Arabic', label: 'Noto Naskh Arabic' },
+  { value: 'Microsoft YaHei', label: 'Microsoft YaHei' },
+  { value: 'SimSun', label: 'SimSun' },
 ];

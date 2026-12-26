@@ -246,17 +246,26 @@ export async function waitPaintFontsVisible(
  * системный шрифт, и картинка разойдётся с переносами. Имя — ровно то, что
  * документ написал в `w:rFonts`: под ним шрифт и зарегистрирован в реестре.
  *
- * Одно лицо на семейство: у заменителей из `@meerrec/fonts` один файл, а
- * полужирный и курсив canvas синтезирует из regular. Ошибка разбора не
- * фатальна — раскладка и PDF уже получили байты, страдает только предпросмотр.
+ * Лицо задаётся весом и начертанием: у заменителей из `@meerrec/fonts` один
+ * файл (regular), у системных шрифтов — до четырёх. Повторная регистрация
+ * (системная подстановка заменила вшитый Carlito, main-render дублирует
+ * загрузчик) заменяет прежнее лицо того же семейства с тем же весом и
+ * начертанием: сначала новое разбирается (`load`), только потом старое
+ * удаляется — сломанные байты не оставляют семейство без рабочего лица.
+ * Остальные лица не трогаются. Ошибка разбора не фатальна — раскладка и PDF
+ * уже получили байты, страдает только предпросмотр.
  *
  * @param family — имя семейства из `w:rFonts`
- * @param bytes — те же байты, что ушли в `register_font_family`
+ * @param bytes — те же байты, что ушли в `register_font_face`
+ * @param weight — 400 или 700
+ * @param style — `normal` или `italic`
  * @returns `true`, если лицо добавлено и разобрано
  */
 export async function registerFamilyFace(
   family: string,
   bytes: Uint8Array,
+  weight: 400 | 700 = 400,
+  style: 'normal' | 'italic' = 'normal',
 ): Promise<boolean> {
   const scope = globalThis as {
     fonts?: FontFaceSet;
@@ -267,9 +276,30 @@ export async function registerFamilyFace(
     scope.fonts ?? (typeof document === 'undefined' ? undefined : document.fonts);
   if (!FaceCtor || !fonts) return false;
   try {
-    const face = new FaceCtor(family, bytes as BufferSource, { style: 'normal', weight: '400' });
-    fonts.add(face);
+    const face = new FaceCtor(family, bytes as BufferSource, {
+      style,
+      weight: String(weight),
+    });
     await face.load();
+    // Старые лица удаляются только после успешного разбора нового. Имя
+    // сравнивается без парных кавычек: `FontFace.family` бывает в форме
+    // CSS-сериализации (`"Carlito"`), а документ зовёт семейство без них.
+    const wanted = family.replace(/^(["'])(.*)\1$/, '$2');
+    // `FontFaceSet` итерируем, но хост может подставить лишь `add`/`delete`:
+    // без итератора старые лица не найти, и новое просто добавляется.
+    const existing: Iterable<FontFace> =
+      typeof fonts[Symbol.iterator] === 'function' ? fonts : [];
+    for (const previous of existing) {
+      if (
+        previous !== face &&
+        previous.family.replace(/^(["'])(.*)\1$/, '$2') === wanted &&
+        previous.style === style &&
+        previous.weight === String(weight)
+      ) {
+        fonts.delete(previous);
+      }
+    }
+    fonts.add(face);
     return true;
   } catch (error) {
     console.warn(`[fonts] ${family} не зарегистрирован для canvas:`, String(error));

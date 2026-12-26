@@ -602,7 +602,8 @@ export interface EditDocxMsg {
 
 /**
  * Зарегистрировать шрифт под именем семейства из `w:rFonts` или XLSX font name.
- * Байты — TTF/OTF, приходят переводом владения. Ответ — `font-registered`;
+ * Байты — TTF/OTF, приходят переводом владения. Без `weight`/`style` — regular
+ * 400, как до появления лиц. Ответ — `font-registered`;
  * раскладку пересчитывает отдельный `relayout`, чтобы несколько шрифтов можно
  * было загрузить подряд и перераскладывать один раз.
  */
@@ -610,6 +611,10 @@ export interface RegisterFontMsg {
   type: 'register-font';
   id: number;
   family: string;
+  /** Вес лица: 400 (по умолчанию) или 700. */
+  weight?: 400 | 700;
+  /** Начертание лица: `normal` (по умолчанию) или `italic`. */
+  style?: 'normal' | 'italic';
   bytes: ArrayBuffer;
 }
 

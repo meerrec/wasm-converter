@@ -26,6 +26,15 @@ class FakeFontFace {
   readonly descriptors: FontFaceDescriptors;
   status = 'unloaded';
 
+  /** `FontFace` отдаёт дескрипторы геттерами, а не только через конструктор. */
+  get style(): string {
+    return this.descriptors.style ?? 'normal';
+  }
+
+  get weight(): string {
+    return this.descriptors.weight ?? '400';
+  }
+
   constructor(
     family: string,
     source: Uint8Array | string,
@@ -46,16 +55,27 @@ class FakeFontFace {
   }
 }
 
-/** Набор шрифтов-заглушка: регистрации важен только `add`. */
-function fakeFontSet(): { added: FakeFontFace[]; set: FontFaceSet } {
+/** Набор шрифтов-заглушка: регистрации нужны `add`, обход и `delete`. */
+function fakeFontSet(): { added: FakeFontFace[]; deleted: FakeFontFace[]; set: FontFaceSet } {
   const added: FakeFontFace[] = [];
+  const deleted: FakeFontFace[] = [];
+  const live = new Set<FakeFontFace>();
   const set = {
     add: (face: FakeFontFace) => {
       added.push(face);
+      live.add(face);
       return set;
     },
+    delete: (face: FakeFontFace) => {
+      deleted.push(face);
+      return live.delete(face);
+    },
+    forEach: (callback: (face: FontFace) => void) => {
+      for (const face of live) callback(face as unknown as FontFace);
+    },
+    [Symbol.iterator]: () => live.values(),
   };
-  return { added, set: set as unknown as FontFaceSet };
+  return { added, deleted, set: set as unknown as FontFaceSet };
 }
 
 /** Модуль-заглушка: байты узнаются по номеру лица, вызовы записаны. */
@@ -292,6 +312,47 @@ describe('registerFamilyFace', () => {
     expect(fonts.added.map((face) => face.family)).toEqual(['Arial']);
     expect(fonts.added[0]?.source).toBe(bytes);
     expect(fonts.added[0]?.status).toBe('loaded');
+  });
+
+  it('заменяет прежнее normal/400-лицо семейства, включая кавычки в имени', async () => {
+    const previous = new FakeFontFace('"Arial"', new Uint8Array([0]), {
+      style: 'normal',
+      weight: '400',
+    });
+    previous.status = 'loaded';
+    fonts.set.add(previous as unknown as FontFace);
+    const bold = new FakeFontFace('Arial', new Uint8Array([9]), {
+      style: 'normal',
+      weight: '700',
+    });
+    bold.status = 'loaded';
+    fonts.set.add(bold as unknown as FontFace);
+
+    await expect(registerFamilyFace('Arial', new Uint8Array([1, 2, 3]))).resolves.toBe(true);
+
+    // Старое regular ушло, полужирное осталось: его новые байты не заменяют.
+    expect(fonts.deleted).toEqual([previous]);
+    expect(fonts.added.map((face) => face.family)).toEqual(['"Arial"', 'Arial', 'Arial']);
+  });
+
+  it('сломанные байты не удаляют рабочее лицо семейства', async () => {
+    const previous = new FakeFontFace('Arial', new Uint8Array([0]), {
+      style: 'normal',
+      weight: '400',
+    });
+    previous.status = 'loaded';
+    fonts.set.add(previous as unknown as FontFace);
+    class BrokenFace extends FakeFontFace {
+      override load(): Promise<FontFace> {
+        return Promise.reject(new Error('bad font'));
+      }
+    }
+    vi.stubGlobal('FontFace', BrokenFace);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(registerFamilyFace('Arial', new Uint8Array([1]))).resolves.toBe(false);
+
+    expect(fonts.deleted).toEqual([]);
   });
 
   it('без FontFace возвращает «не зарегистрировано», а не падает', async () => {
