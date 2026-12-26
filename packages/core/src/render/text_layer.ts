@@ -50,6 +50,12 @@ export interface TextLayerController {
   readonly element: HTMLDivElement;
   /** Размеры страниц и стека после открытия документа. */
   configure(pages: PageInfo[], pageTops: number[]): void;
+  /**
+   * Геометрия/слои после перераскладки того же документа: существующие боксы
+   * страниц остаются в DOM, spans на узле с активным выделением не заменяются
+   * до снятия выделения.
+   */
+  relayout(pages: PageInfo[], pageTops: number[]): void;
   /** Зум и поле слева: только transform, spans не пересобираются. */
   setTransform(padLeft: number, zoom: number, width: number, height: number): void;
   /** Обновить окно видимых страниц; зовётся из общего rAF вьюера. */
@@ -101,8 +107,12 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
   const mounting = new Set<number>();
   let firstVisible = -1;
   let lastVisible = -1;
-  /** Поколение документа: ответы старого открытия не должны рисоваться. */
+  /** Поколение документа или раскладки: устаревшие ответы не рисуются и не кэшируются. */
   let generation = 0;
+  let lastScrollTop = 0;
+  let lastViewportHeight = 0;
+  const deferredLayers = new Map<number, TextLayer>();
+  let selectionListenerOn = false;
 
   const fetchPage = (page: number): Promise<TextLayer> => {
     const cached = cache.get(page);
@@ -114,20 +124,24 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
     }
     const inFlight = pending.get(page);
     if (inFlight) return inFlight;
+    const requestGeneration = generation;
     const request = deps
       .fetchPage(page)
       .then((layer) => {
-        pending.delete(page);
-        cache.set(page, layer);
-        while (cache.size > CACHE_PAGES) {
-          const oldest = cache.keys().next().value;
-          if (oldest === undefined) break;
-          cache.delete(oldest);
+        // Ответ до relayout/открытия не должен портить кэш или снимать pending нового поколения.
+        if (requestGeneration === generation) {
+          pending.delete(page);
+          cache.set(page, layer);
+          while (cache.size > CACHE_PAGES) {
+            const oldest = cache.keys().next().value;
+            if (oldest === undefined) break;
+            cache.delete(oldest);
+          }
         }
         return layer;
       })
       .catch((error: unknown) => {
-        pending.delete(page);
+        if (requestGeneration === generation) pending.delete(page);
         throw error;
       });
     pending.set(page, request);
@@ -152,14 +166,16 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
     return index;
   };
 
-  const updateWindow = (scrollTop: number, viewportHeight: number, nextZoom: number): void => {
+  const updateWindow = (scrollTop: number, viewportHeight: number, nextZoom: number, force = false): void => {
     if (destroyed || pageTops.length === 0) return;
+    lastScrollTop = scrollTop;
+    lastViewportHeight = viewportHeight;
     zoom = nextZoom;
     const top = scrollTop / zoom;
     const bottom = (scrollTop + viewportHeight) / zoom;
     const first = Math.max(0, pageAt(top) - 1);
     const last = Math.min(pages.length - 1, pageAt(bottom) + 1);
-    if (first === firstVisible && last === lastVisible) return;
+    if (!force && first === firstVisible && last === lastVisible) return;
     firstVisible = first;
     lastVisible = last;
     for (let page = first; page <= last; page += 1) {
@@ -178,9 +194,9 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
     // пересобрало бы её spans: нативное выделение пользователя привязано к
     // узлам текста и молча схлопнулось бы прямо во время drag через страницы.
     if (pageNodes.has(page) || mounting.has(page)) return;
+    const current = generation;
     mounting.add(page);
     try {
-      const current = generation;
       // Ошибка страницы не роняет слой: следующая попытка будет при новом окне.
       const layer = await fetchPage(page).catch(() => null);
       if (layer === null) return;
@@ -189,7 +205,7 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
       if (page < firstVisible || page > lastVisible) return;
       renderPage(page, layer);
     } finally {
-      mounting.delete(page);
+      if (current === generation) mounting.delete(page);
     }
   };
 
@@ -203,7 +219,58 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
     pageNodes.delete(page);
   };
 
+  const hasActiveSelectionIn = (node: Node): boolean => {
+    if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return false;
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
+    try {
+      return selection.getRangeAt(0).intersectsNode(node);
+    } catch {
+      return false;
+    }
+  };
+
+  const onSelectionChange = (): void => {
+    if (hasActiveSelectionIn(element)) return;
+    for (const [page, layer] of deferredLayers) {
+      if (pageNodes.has(page)) paintPageLayer(page, layer);
+      deferredLayers.delete(page);
+    }
+    syncSelectionListener();
+  };
+
+  const syncSelectionListener = (): void => {
+    if (typeof document === 'undefined') return;
+    if (deferredLayers.size > 0 && !selectionListenerOn) {
+      document.addEventListener('selectionchange', onSelectionChange);
+      selectionListenerOn = true;
+    } else if (deferredLayers.size === 0 && selectionListenerOn) {
+      document.removeEventListener('selectionchange', onSelectionChange);
+      selectionListenerOn = false;
+    }
+  };
+
+  const positionNode = (page: number, node: HTMLDivElement): void => {
+    const info = pages[page];
+    if (!info) return;
+    node.style.cssText =
+      `position:absolute;left:0;top:${pageTops[page] ?? 0}px;` +
+      `width:${info.width}px;height:${info.height}px;pointer-events:auto;`;
+  };
+
   const renderPage = (page: number, layer: TextLayer): void => {
+    const existing = pageNodes.get(page);
+    if (existing && hasActiveSelectionIn(existing)) {
+      // Замена детей span на узле выделения мгновенно схлопнула бы нативный Range.
+      deferredLayers.set(page, layer);
+      syncSelectionListener();
+      return;
+    }
+    deferredLayers.delete(page);
+    paintPageLayer(page, layer);
+  };
+
+  const paintPageLayer = (page: number, layer: TextLayer): void => {
     const info = pages[page];
     if (!info) return;
     let node = pageNodes.get(page);
@@ -214,9 +281,7 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
       // Бокс страницы принимает мышь (pointer-events:auto), иначе drag через
       // пустое поле страницы или зазор между spans попадает в `<canvas>` под
       // слоем, и Chromium сбрасывает нативное выделение обратно к якорю.
-      node.style.cssText =
-        `position:absolute;left:0;top:${pageTops[page] ?? 0}px;` +
-        `width:${info.width}px;height:${info.height}px;pointer-events:auto;`;
+      positionNode(page, node);
       visual.append(node);
       pageNodes.set(page, node);
     }
@@ -282,6 +347,8 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
     pageNodes.clear();
     rendered.clear();
     mounting.clear();
+    deferredLayers.clear();
+    syncSelectionListener();
     firstVisible = -1;
     lastVisible = -1;
     fullText = '';
@@ -295,6 +362,46 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
       : (nextTops[nextTops.length - 1] ?? 0) + (nextPages[nextPages.length - 1]?.height ?? 0);
     setTransform(padLeft, zoom);
     // Семантическое дерево строится один раз после открытия и не зависит от окна.
+    void buildSemantic(generation);
+  };
+
+  /**
+   * Перераскладка того же документа (например фоновая догрузка шрифтов): боксы
+   * страниц остаются в DOM (не возникает зазора, где `elementFromPoint` попадает в
+   * `<canvas>`), а замена spans на узле с активным выделением откладывается.
+   */
+  const relayout = (nextPages: PageInfo[], nextTops: number[]): void => {
+    if (destroyed) return;
+    generation += 1;
+    cache.clear();
+    pending.clear();
+    mounting.clear();
+    pages = nextPages;
+    pageTops = nextTops;
+    stackWidth = Math.max(0, ...nextPages.map((page) => page.width));
+    stackHeight = nextTops.length === 0
+      ? 0
+      : (nextTops[nextTops.length - 1] ?? 0) + (nextPages[nextPages.length - 1]?.height ?? 0);
+    setTransform(padLeft, zoom);
+    for (const [page, node] of pageNodes) {
+      if (page >= pages.length) {
+        node.remove();
+        pageNodes.delete(page);
+        deferredLayers.delete(page);
+      } else {
+        positionNode(page, node);
+      }
+    }
+    const current = generation;
+    for (const page of pageNodes.keys()) {
+      void fetchPage(page)
+        .then((layer) => {
+          if (destroyed || current !== generation || !pageNodes.has(page)) return;
+          renderPage(page, layer);
+        })
+        .catch(() => null);
+    }
+    updateWindow(lastScrollTop, lastViewportHeight, zoom, true);
     void buildSemantic(generation);
   };
 
@@ -364,6 +471,10 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
     element.removeEventListener('keydown', onKeyDown);
     element.removeEventListener('copy', onCopy);
     element.removeEventListener('mousedown', onMouseDown);
+    if (typeof document !== 'undefined' && selectionListenerOn) {
+      document.removeEventListener('selectionchange', onSelectionChange);
+      selectionListenerOn = false;
+    }
     element.remove();
     cache.clear();
     pending.clear();
@@ -375,6 +486,7 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
   return {
     element,
     configure,
+    relayout,
     setTransform: (nextPadLeft, nextZoom, width, height) => {
       stackWidth = width;
       stackHeight = height;
