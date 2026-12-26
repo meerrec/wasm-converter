@@ -167,7 +167,8 @@ export interface HybridFontManagerHandle<T extends FontTarget = FontTarget> {
 export function createHybridFontManager<T extends FontTarget = FontTarget>(
   onChange: (state: HybridFontUiState) => void,
   onStatus: (text: string) => void,
-  onRelayout?: (target: T) => void,
+  onRelayout?: (target: T) => string | void,
+  onAutoStatus?: (text: string) => void,
 ): HybridFontManagerHandle<T> {
   let generation = 0;
   let controller: AbortController | null = null;
@@ -177,6 +178,22 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
   let removeVisibilityListener: (() => void) | null = null;
   let disposed = false;
   let current: HybridFontUiState = INITIAL_FONT_UI_STATE;
+
+  // Авто-отчёты после фоновой загрузки шрифтов идут через `onAutoStatus`
+  // (хост может не давать им затирать более новый статус вроде экспорта);
+  // явные действия кнопки всегда пишут напрямую через `onStatus`.
+  const reportStatus = (text: string, auto: boolean): void => {
+    if (auto && onAutoStatus !== undefined) onAutoStatus(text);
+    else onStatus(text);
+  };
+
+  // `onRelayout` может вернуть обновлённую базу открытия (например, новое число
+  // страниц после шрифтового relayout) — тогда и последующий отчёт менеджера
+  // строится уже от неё, а не от старого `baseStatus`.
+  const runRelayout = (target: T): void => {
+    const nextBase = onRelayout?.(target);
+    if (typeof nextBase === 'string') baseStatus = nextBase;
+  };
 
   const getSnapshot = (): HybridFontUiState => current;
 
@@ -241,7 +258,7 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
       permission: 'granted',
       missingFonts: remaining,
     });
-    onRelayout?.(target);
+    runRelayout(target);
     // Чистый auto system оставляет итог открытия нетронутым; явный запуск и
     // видимые замены/ошибки отчитываются в статусе, не теряя итог открытия.
     if (auto && result.failed.length === 0 && substitutions.length === 0 && remaining.length === 0) return;
@@ -251,7 +268,7 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
     if (substitutions.length > 0) {
       parts.push(`замены: ${substitutions.map((entry) => `${entry.requested} → ${entry.resolved}`).join(', ')}`);
     }
-    onStatus(`${baseStatus} · шрифты — ${parts.join('; ')}`);
+    reportStatus(`${baseStatus} · шрифты — ${parts.join('; ')}`, auto);
   };
 
   const runPackage = async (
@@ -259,6 +276,7 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
     target: T,
     permission: LocalFontPermission | null,
     fallbackSource: FontSource,
+    auto: boolean,
     extraNote: string | null = null,
   ): Promise<boolean> => {
     if (!isCurrent(run)) return false;
@@ -276,8 +294,8 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
         permission,
         missingFonts: [...target.missingFonts],
       });
-      onRelayout?.(target);
-      onStatus(`${baseStatus} · пакетные шрифты не загрузились: ${errorText(error)}`);
+      runRelayout(target);
+      reportStatus(`${baseStatus} · пакетные шрифты не загрузились: ${errorText(error)}`, auto);
       return false;
     }
     if (!isCurrent(run)) return false;
@@ -299,21 +317,21 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
       permission,
       missingFonts: [...target.missingFonts],
     });
-    onRelayout?.(target);
+    runRelayout(target);
 
     const base = baseStatus === '' ? '' : `${baseStatus} · `;
     if (realFailure) {
-      onStatus(`${base}пакетные шрифты загружены с ошибками — повтор кнопкой «повторить»`);
+      reportStatus(`${base}пакетные шрифты загружены с ошибками — повтор кнопкой «повторить»`, auto);
     } else if (permission === 'denied') {
-      onStatus(`${base}системные шрифты запрещены разрешением — использованы пакетные`);
+      reportStatus(`${base}системные шрифты запрещены разрешением — использованы пакетные`, auto);
     } else if (permission === 'unsupported') {
-      onStatus(`${base}системные шрифты недоступны в этом браузере — использованы пакетные`);
+      reportStatus(`${base}системные шрифты недоступны в этом браузере — использованы пакетные`, auto);
     } else if (extraNote !== null) {
-      onStatus(`${base}пакетные шрифты — ${extraNote}`);
+      reportStatus(`${base}пакетные шрифты — ${extraNote}`, auto);
     } else if (permission === 'prompt') {
-      onStatus(`${base}пакетные шрифты загружены — системные можно включить кнопкой «системные»`);
+      reportStatus(`${base}пакетные шрифты загружены — системные можно включить кнопкой «системные»`, auto);
     } else {
-      onStatus(`${base}пакетные шрифты загружены`);
+      reportStatus(`${base}пакетные шрифты загружены`, auto);
     }
     return true;
   };
@@ -354,6 +372,7 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
     target: T,
     fallbackSource: FontSource,
     error: unknown,
+    auto: boolean,
   ): Promise<void> => {
     if (!isCurrent(run) || isAbortError(error, run.controller.signal)) return;
     // Chromium на dismiss может резолвить `[]`, а core кэширует resolved каталог:
@@ -365,7 +384,7 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
       // Auto system упал из-за скрытой вкладки: package в этом же запуске и
       // последующий auto system при переходе вкладки в visible без жеста.
       const loaded = await runPackage(
-        run, target, 'granted', null, 'вкладка была скрыта — до её возврата пакетные шрифты',
+        run, target, 'granted', null, auto, 'вкладка была скрыта — до её возврата пакетные шрифты',
       );
       if (loaded && isCurrent(run)) watchVisibility(run, target);
       return;
@@ -379,14 +398,14 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
       // Рабочего источника ещё нет: при любой ошибке system поднимаем package,
       // а при prompt/granted action 'system' остаётся доступным (его ставит
       // runPackage; при собственной ошибке package остаётся retry package).
-      const loaded = await runPackage(run, target, permission, null);
+      const loaded = await runPackage(run, target, permission, null, auto);
       if (!loaded || !isCurrent(run)) return;
       const packageFailed = current.fontAction === 'retry';
       const note = packageFailed
         ? 'пакетный фолбэк тоже не удался — доступен повтор пакетных'
         : 'использованы пакетные шрифты';
       const hint = systemRetryable && !packageFailed ? '; системные — по кнопке «системные»' : '';
-      onStatus(`${baseStatus} · системные шрифты не загрузились: ${errorText(error)} — ${note}${hint}`);
+      reportStatus(`${baseStatus} · системные шрифты не загрузились: ${errorText(error)} — ${note}${hint}`, auto);
       return;
     }
 
@@ -398,10 +417,10 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
       permission,
       missingFonts: [...target.missingFonts],
     });
-    onRelayout?.(target);
+    runRelayout(target);
     const suffix = fallbackSource === 'package' ? ' — остаются пакетные шрифты' : '';
     const retryHint = systemRetryable ? '; повтор — кнопкой «системные»' : '';
-    onStatus(`${baseStatus} · шрифты не загрузились: ${errorText(error)}${suffix}${retryHint}`);
+    reportStatus(`${baseStatus} · шрифты не загрузились: ${errorText(error)}${suffix}${retryHint}`, auto);
   };
 
   /** Синхронно стартует `loadSystemFontsForDocument` (важно для click-пути). */
@@ -420,7 +439,7 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
       (result) => {
         finishSystemSuccess(run, target, result, auto);
       },
-      (error: unknown) => handleSystemFailure(run, target, fallbackSource, error),
+      (error: unknown) => handleSystemFailure(run, target, fallbackSource, error, auto),
     );
   };
 
@@ -433,7 +452,7 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
       launchSystem(run, target, true, null);
       return;
     }
-    const loaded = await runPackage(run, target, permission, null);
+    const loaded = await runPackage(run, target, permission, null, true);
     if (loaded && isCurrent(run) && permission === 'granted') {
       // Запрошенный auto system не смог стартовать на скрытой вкладке:
       // после package ждём настоящий переход вкладки в visible без жеста.
@@ -476,7 +495,7 @@ export function createHybridFontManager<T extends FontTarget = FontTarget>(
     if (current.fontAction === 'retry') {
       const run = beginRun();
       publish({ fontsBusy: true });
-      void runPackage(run, target, current.permission, current.fontSource);
+      void runPackage(run, target, current.permission, current.fontSource, false);
     }
   };
 

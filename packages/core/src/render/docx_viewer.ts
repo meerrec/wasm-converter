@@ -112,12 +112,21 @@ export interface DocxViewerHandle {
     style: 'normal' | 'italic',
     bytes: ArrayBuffer | Uint8Array,
   ): Promise<PageInfo[]>;
+  /** Зарегистрировать лицо без перераскладки (для пакетного загрузчика). */
+  registerFontFaceBatch?(
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<void>;
   /**
    * Перераскладывать документ текущим набором шрифтов, не регистрируя новых.
    * Нужно, когда шрифты пришли другим путём (например, `register_virtual_font`
    * напрямую через wasm-модуль).
    */
   relayout(): Promise<PageInfo[]>;
+  /** Перераскладка после пакетной серии `registerFontFaceBatch` (синоним `relayout`). */
+  relayoutFonts?(): Promise<PageInfo[]>;
   /** Подписка на метрики кадров. */
   onTick(handler: (stats: PaintStats) => void): () => void;
   /** Остановить воркер и убрать за собой разметку. */
@@ -470,12 +479,12 @@ export async function createDocxViewer(
    * Отдельной функцией по той же причине, что и `relayout`: `registerFont`
    * зовёт её до возврата ручки.
    */
-  const registerFontFace = async (
+  const registerFontFaceBatch = async (
     family: string,
     weight: 400 | 700,
     style: 'normal' | 'italic',
     bytes: ArrayBuffer | Uint8Array,
-  ): Promise<PageInfo[]> => {
+  ): Promise<void> => {
     if (st.destroyed) throw new Error('viewer is destroyed');
     // Копия в обычный `ArrayBuffer`: `Uint8Array` может смотреть в
     // `SharedArrayBuffer`, а `postMessage` с transfer его не примет.
@@ -501,6 +510,15 @@ export async function createDocxViewer(
     );
     await registered;
     if (pageBytes !== null) await registerFamilyFace(family, pageBytes, weight, style);
+  };
+
+  const registerFontFace = async (
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<PageInfo[]> => {
+    await registerFontFaceBatch(family, weight, style, bytes);
     return relayout();
   };
 
@@ -604,6 +622,10 @@ export async function createDocxViewer(
     },
 
     registerFontFace,
+
+    registerFontFaceBatch,
+
+    relayoutFonts: relayout,
 
     relayout,
 

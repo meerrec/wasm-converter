@@ -323,6 +323,12 @@ export async function loadSystemFontsForDocument(
    * `weight`/`style` — лицо; regular 400 идёт прежним `registerFont`, остальные
    * лица — `registerFontFace` (без него вьюер знает только regular).
    */
+  const canBatch =
+    target.registerFontFaceBatch !== undefined && target.relayoutFonts !== undefined;
+  const registerBatch = target.registerFontFaceBatch?.bind(target);
+  const relayoutBatch = target.relayoutFonts?.bind(target);
+  let batchRegistered = false;
+
   async function register(
     family: string,
     bytes: Uint8Array,
@@ -332,7 +338,10 @@ export async function loadSystemFontsForDocument(
     try {
       throwIfAborted(options.signal);
       // Копия: registerFont может transfer'ить буфер, а он ещё нужен FontFace.
-      if (weight === 400 && style === 'normal') {
+      if (canBatch && registerBatch !== undefined) {
+        await registerBatch(family, weight, style, bytes.slice());
+        batchRegistered = true;
+      } else if (weight === 400 && style === 'normal') {
         await target.registerFont(family, bytes.slice());
       } else if (target.registerFontFace !== undefined) {
         await target.registerFontFace(family, weight, style, bytes.slice());
@@ -388,53 +397,68 @@ export async function loadSystemFontsForDocument(
     return registered;
   }
 
-  // Замена умолчания: оба алиаса указывают на одни байты, каноническим именем
-  // становится последнее зарегистрированное (Carlito). Лица берутся у
-  // семейства, чей regular выбран заменой: полужирный и курсив умолчания
-  // нужны документу так же, как regular.
-  const sourceFaces = catalog.filter((font) => sameName(font.family, source.face.family));
-  for (const alias of DEFAULT_FAMILIES) {
-    if ((await registerFamily(alias, sourceFaces)) && !sameName(source.face.family, alias)) {
-      substitutions.push({ requested: alias, resolved: source.face.family });
-    }
-  }
-
-  // Явно названные семейства: без дублей (регистр не значит) и без алиасов
-  // умолчания — они уже зарегистрированы выше.
-  const seen = new Set<string>(DEFAULT_FAMILIES.map((name) => name.toLowerCase()));
-  for (const family of requestedFonts) {
-    throwIfAborted(options.signal);
-    const key = family.trim().toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-
-    const face = findFace(catalog, family);
-    if (face !== undefined) {
-      // Точное совпадение: регистрируем под собой все лица семейства,
-      // неподдерживаемый контейнер — per-font ошибка, а не молчаливая
-      // подмена другим шрифтом.
-      try {
-        const bytes = await systemFontBytes(face);
-        throwIfAborted(options.signal);
-        if (!isSingleFaceTrueType(bytes)) {
-          throw new Error(`unsupported font container for ${face.postscriptName}: not a single-face TrueType`);
-        }
-        const faces = catalog.filter((font) => sameName(font.family, face.family));
-        if ((await registerFamily(family, faces)) && !sameName(face.family, family)) {
-          substitutions.push({ requested: family, resolved: face.family });
-        }
-      } catch (error) {
-        if (options.signal?.aborted === true) throwIfAborted(options.signal);
-        if (onError === 'throw') throw error;
-        console.warn(`[fonts] ${family} не загружен: ${String(error)}`);
-        pushUnique(failed, family);
+  let thrownInTry = false;
+  try {
+    // Замена умолчания: оба алиаса указывают на одни байты, каноническим именем
+    // становится последнее зарегистрированное (Carlito). Лица берутся у
+    // семейства, чей regular выбран заменой: полужирный и курсив умолчания
+    // нужны документу так же, как regular.
+    const sourceFaces = catalog.filter((font) => sameName(font.family, source.face.family));
+    for (const alias of DEFAULT_FAMILIES) {
+      if ((await registerFamily(alias, sourceFaces)) && !sameName(source.face.family, alias)) {
+        substitutions.push({ requested: alias, resolved: source.face.family });
       }
-      continue;
     }
 
-    // Точного совпадения нет: подставляем все лица выбранной замены умолчания.
-    if (await registerFamily(family, sourceFaces)) {
-      substitutions.push({ requested: family, resolved: source.face.family });
+    // Явно названные семейства: без дублей (регистр не значит) и без алиасов
+    // умолчания — они уже зарегистрированы выше.
+    const seen = new Set<string>(DEFAULT_FAMILIES.map((name) => name.toLowerCase()));
+    for (const family of requestedFonts) {
+      throwIfAborted(options.signal);
+      const key = family.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const face = findFace(catalog, family);
+      if (face !== undefined) {
+        // Точное совпадение: регистрируем под собой все лица семейства,
+        // неподдерживаемый контейнер — per-font ошибка, а не молчаливая
+        // подмена другим шрифтом.
+        try {
+          const bytes = await systemFontBytes(face);
+          throwIfAborted(options.signal);
+          if (!isSingleFaceTrueType(bytes)) {
+            throw new Error(`unsupported font container for ${face.postscriptName}: not a single-face TrueType`);
+          }
+          const faces = catalog.filter((font) => sameName(font.family, face.family));
+          if ((await registerFamily(family, faces)) && !sameName(face.family, family)) {
+            substitutions.push({ requested: family, resolved: face.family });
+          }
+        } catch (error) {
+          if (options.signal?.aborted === true) throwIfAborted(options.signal);
+          if (onError === 'throw') throw error;
+          console.warn(`[fonts] ${family} не загружен: ${String(error)}`);
+          pushUnique(failed, family);
+        }
+        continue;
+      }
+
+      // Точного совпадения нет: подставляем все лица выбранной замены умолчания.
+      if (await registerFamily(family, sourceFaces)) {
+        substitutions.push({ requested: family, resolved: source.face.family });
+      }
+    }
+  } catch (error) {
+    thrownInTry = true;
+    throw error;
+  } finally {
+    if (canBatch && batchRegistered && relayoutBatch !== undefined && options.signal?.aborted !== true) {
+      try {
+        await relayoutBatch();
+      } catch (relayoutError) {
+        // Исходная ошибка уже летит наружу: ошибка финального relayout её не перекрывает.
+        if (!thrownInTry) throw relayoutError;
+      }
     }
   }
 

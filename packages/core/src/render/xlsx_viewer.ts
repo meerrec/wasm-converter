@@ -102,6 +102,15 @@ export interface XlsxViewerHandle {
     style: 'normal' | 'italic',
     bytes: ArrayBuffer | Uint8Array,
   ): Promise<SheetInfo[]>;
+  /** Зарегистрировать лицо без перераскладки (для пакетного загрузчика). */
+  registerFontFaceBatch?(
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<void>;
+  /** Перераскладка книги после пакетной регистрации лиц. */
+  relayoutFonts?(): Promise<SheetInfo[]>;
   /** Текущее выделение активного листа либо `null` после `clearSelection`. */
   getSelection(): XlsxSelection | null;
   /** Выбрать адрес/диапазон A1, полные строки или столбцы и показать его. */
@@ -617,12 +626,12 @@ export async function createXlsxViewer(
    * возврата ручки, и `this` внутри литерала был бы `XlsxViewerHandle |
    * PromiseLike<XlsxViewerHandle>` — у промиса метода нет.
    */
-  const registerFontFace = async (
+  const registerFontFaceBatch = async (
     family: string,
     weight: 400 | 700,
     style: 'normal' | 'italic',
     bytes: ArrayBuffer | Uint8Array,
-  ): Promise<SheetInfo[]> => {
+  ): Promise<void> => {
     if (st.destroyed) throw new Error('viewer destroyed');
     const buffer = bytes instanceof Uint8Array
       ? (bytes.slice().buffer as ArrayBuffer)
@@ -638,6 +647,15 @@ export async function createXlsxViewer(
       [buffer],
     );
     if (pageBytes !== null) await registerFamilyFace(family, pageBytes, weight, style);
+  };
+
+  const registerFontFace = async (
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<SheetInfo[]> => {
+    await registerFontFaceBatch(family, weight, style, bytes);
     return relayout(st);
   };
 
@@ -714,6 +732,10 @@ export async function createXlsxViewer(
     },
 
     registerFontFace,
+
+    registerFontFaceBatch,
+
+    relayoutFonts: () => relayout(st),
 
     getSelection(): XlsxSelection | null {
       const selection = currentSelection(st);
