@@ -774,25 +774,28 @@ fn test_layout_fld_simple_resolves_page_and_numpages() {
 }
 
 #[test]
-fn test_layout_complex_field_ignores_the_cached_result() {
-    // `fld_char_with_separate.docx`: сложное поле `begin`…`separate`…`end`
-    // с кэшированным `7`; статический текст « of 10» полем не является.
+fn test_layout_complex_field_computes_page_and_uses_cache_for_date() {
+    // `fld_char_with_separate.docx`: `PAGE` вычисляется движком (1 вместо кэша 7),
+    // а не вычисляемое `DATE` показывает свой кэш `separate`…`end` (ADR-0069).
     let layout = layout_of("fields/fld_char_with_separate.docx");
 
-    assert_eq!(body_texts(&layout), ["Page 1 of 10", "Bold result:"]);
+    assert_eq!(
+        body_texts(&layout),
+        ["Page 1 of 10", "Bold result: 01.01.2026"]
+    );
 }
 
 #[test]
-fn test_layout_unknown_fields_stay_unresolved() {
-    // `MERGEFIELD` и `DATE` раскладке неизвестны: их результат остаётся за
-    // бортом, как и до вычисления полей, — и уж точно не паникой.
+fn test_layout_uncomputed_fields_use_cached_results() {
+    // `MERGEFIELD` и `DATE` движком не вычисляются, но их кэш `separate`…`end`
+    // — видимый текст документа (ADR-0069); поле без кэша остаётся пустой строкой.
     assert_eq!(
         body_texts(&layout_of("fields/unknown_field.docx")),
-        ["Hello !", ""]
+        ["Hello Иван!", ""]
     );
     assert_eq!(
         body_texts(&layout_of("fields/date_field.docx")),
-        ["Date:", "Date (fldSimple):"]
+        ["Date: 01.01.2026", "Date (fldSimple): 01.01.2026"]
     );
 }
 

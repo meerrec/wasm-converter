@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 
 use doc_converter_core::wire::{DocxRunEditWire, ImageInfoWire, PageInfoWire};
-use doc_converter_docx::layout::{half_points_to_px, layout_document_with_cancel};
+use doc_converter_docx::layout::{half_points_to_px, layout_document_with_cancel_sdt};
 use doc_converter_docx::Inline;
 use doc_converter_docx::{BlockItem, Document, LayoutError, LayoutOptions, MediaPart, PageLayout};
 use doc_converter_render::display_list::DisplayList;
@@ -146,7 +146,7 @@ pub(crate) fn install_document(document: Document) -> Result<JsValue, JsValue> {
     // раскладки: превью и PDF обязаны получить одни и те же переносы.
     apply_w_kern_threshold(&document, &mut fonts);
     let laid_out = CANCEL.with(|cancelled| {
-        layout_document_with_cancel(&document, &LayoutOptions::default(), &mut fonts, cancelled)
+        layout_document_with_cancel_sdt(&document, &LayoutOptions::default(), &mut fonts, cancelled)
     });
     // Флаг одноразовый (ADR-0032): попытка раскладки его гасит — иначе
     // отменённое открытие отменяло бы и следующее.
@@ -202,7 +202,7 @@ pub fn docx_is_open() -> bool {
 /// Адрес `(paragraph, run)` — модельный: индекс абзаца в теле и индекс run'а в
 /// его потоке (тот же адрес несёт текстовый слой). Правка ложится в слой
 /// правок документа, после чего раскладка считается заново
-/// ([`layout_document_with_cancel`]) тем же реестром шрифтов, которым документ
+/// ([`layout_document_with_cancel_sdt`]) тем же реестром шрифтов, которым документ
 /// был открыт, и заменяет готовую: кадр и текстовый слой читают новый текст.
 /// Правка живёт до следующего открытия документа.
 ///
@@ -221,7 +221,7 @@ pub fn docx_set_run_text(paragraph: u32, run: u32, text: String) -> Result<(), J
             .set_run_text(paragraph, run, text)
             .map_err(to_js)?;
         let laid_out = CANCEL.with(|cancelled| {
-            layout_document_with_cancel(
+            layout_document_with_cancel_sdt(
                 &open.document,
                 &LayoutOptions::default(),
                 &mut open.fonts,

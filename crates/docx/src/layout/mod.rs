@@ -28,6 +28,7 @@ pub mod pagination;
 pub mod paragraph;
 pub mod tables;
 
+pub use crate::document::{layout_document_sdt, layout_document_with_cancel_sdt};
 pub use engine::{
     half_points_to_px, layout_document, layout_document_with_cancel, twips_to_px, LayoutError,
     LayoutItem, LayoutOptions, LayoutState, Page, PageChrome, PageLayout, Rect, TableCellLayout,

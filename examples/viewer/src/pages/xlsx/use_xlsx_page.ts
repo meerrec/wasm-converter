@@ -199,6 +199,7 @@ export function useXlsxPage(): XlsxPageApi {
   const [loading, setLoading] = useState(false);
   const [fontUi, setFontUi] = useState<HybridFontUiState>(INITIAL_FONT_UI_STATE);
   const fontManagerRef = useRef<HybridFontManagerHandle<XlsxViewerHandle> | null>(null);
+  const openedStatusRef = useRef('');
 
   const cellRef = useRef<HTMLInputElement | null>(null);
   /** Активная ячейка `(строка, столбец)`, 0-based — цель правки `#edit-cell`. */
@@ -253,6 +254,11 @@ export function useXlsxPage(): XlsxPageApi {
       (next) => setFontUi(next),
       (text) => setStatus(text),
       (active) => setSheets([...active.sheets]),
+      (text) =>
+        setStatus((current) => {
+          const base = openedStatusRef.current;
+          return base !== '' && (current === base || current.startsWith(`${base} · `)) ? text : current;
+        }),
     );
     fontManagerRef.current = manager;
     return () => {
@@ -288,6 +294,7 @@ export function useXlsxPage(): XlsxPageApi {
       const active = viewer;
       if (!active) return;
       fontManagerRef.current?.cancel();
+      openedStatusRef.current = '';
       setStatus(`разбираю ${name}…`);
       const previousSheet = active.sheetIndex;
       const previousSelection = fromEditor ? active.getSelection() : null;
@@ -322,6 +329,7 @@ export function useXlsxPage(): XlsxPageApi {
       active.showSheet(index);
       if (previousSelection) await active.restoreSelection(previousSelection);
       const openedStatus = `${name}: ${list.length} лист(ов) за ${elapsed} мс`;
+      openedStatusRef.current = openedStatus;
       setStatus(openedStatus);
       // Каждый open создаёт новый wasm-реестр: cached bytes регистрируются заново
       // общим с DOCX шрифтовым менеджером.

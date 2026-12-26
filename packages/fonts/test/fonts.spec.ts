@@ -158,6 +158,9 @@ describe('манифест шрифтов', () => {
     expect(fontAsset('SimSun')?.substitute).toBe('Noto Serif SC');
     expect(fontAsset('SimSun')?.metricCompatible).toBe(false);
     expect(fontAsset('OpenSymbol')?.notice).toBe('NOTICE-OpenSymbol.txt');
+    expect(fontAsset('Symbol')?.file).toBe('opensymbol-regular.ttf');
+    expect(fontAsset('Symbol')?.substitute).toBe('OpenSymbol');
+    expect(fontAsset('Symbol')?.notice).toBe('NOTICE-OpenSymbol.txt');
     expect(fontAsset('Aptos')).toBeUndefined();
   });
 
@@ -180,6 +183,7 @@ describe('манифест шрифтов', () => {
       'NSimSun',
       'SimSun',
       'OpenSymbol',
+      'Symbol',
       'Courier New',
       'Consolas',
       'Comic Sans MS',

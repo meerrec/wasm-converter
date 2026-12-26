@@ -15,7 +15,8 @@ use doc_converter_render::plugin::{
 };
 use doc_converter_render::viewport::Viewport;
 
-use crate::layout::engine::{layout_document, LayoutOptions, PageLayout};
+use crate::layout::engine::{LayoutOptions, PageLayout};
+use crate::layout::layout_document_sdt;
 use crate::model::Document;
 
 /// Плагин DOCX: `info().id` → `"docx"`, как `DocFormat` протокола TS.
@@ -49,7 +50,7 @@ impl FormatPlugin for DocxPlugin {
         // Шрифты — свежий реестр без зарегистрированных гарнитур: раскладка
         // использует fallback-метрики, как wasm-клей до `registerPaintFonts`.
         let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
-        let layout = layout_document(&document, &LayoutOptions::default(), &mut fonts)
+        let layout = layout_document_sdt(&document, &LayoutOptions::default(), &mut fonts)
             .map_err(|e| EngineError::Layout(e.to_string()))?;
         Ok(Box::new(DocxDocument { document, layout }))
     }
@@ -130,7 +131,7 @@ mod tests {
         );
         let pages_of = |document: &crate::Document| {
             let mut fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
-            layout_document(document, &LayoutOptions::default(), &mut fonts)
+            layout_document_sdt(document, &LayoutOptions::default(), &mut fonts)
                 .unwrap()
                 .pages
                 .len()

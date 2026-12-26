@@ -39,11 +39,25 @@ pub(crate) fn attributes<'a>(
 pub(crate) fn color(attrs: &[Attr<'_>]) -> Color {
     use doc_converter_core::xml::ColorSpec;
 
-    match doc_converter_core::xml::color(attrs) {
+    let base = match doc_converter_core::xml::color(attrs) {
         ColorSpec::None => Color::None,
         ColorSpec::Rgb(value) => Color::Rgb(value),
         ColorSpec::Theme(value) => Color::Theme(value),
         ColorSpec::Indexed(value) => Color::Indexed(value),
+    };
+    let Some(tint) = find(attrs, "tint")
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite() && *v != 0.0 && v.abs() <= 1.0)
+    else {
+        return base;
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let micro = (tint * 1_000_000.0).round() as i32;
+    match base {
+        Color::Theme(index) => Color::ThemeTint(index, micro),
+        Color::Rgb(rgb) => Color::RgbTint(rgb, micro),
+        Color::Indexed(index) => Color::IndexedTint(index, micro),
+        other => other,
     }
 }
 

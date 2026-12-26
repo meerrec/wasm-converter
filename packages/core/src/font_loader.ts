@@ -32,6 +32,19 @@ export interface FontTarget {
     style: 'normal' | 'italic',
     bytes: ArrayBuffer | Uint8Array,
   ): Promise<unknown>;
+  /**
+   * Пакетная регистрация одного лица БЕЗ перераскладки документа. Используется
+   * только вместе с {@link FontTarget.relayoutFonts}: загрузчик регистрирует
+   * весь пакет и делает одну перераскладку в конце, а не на каждое начертание.
+   */
+  registerFontFaceBatch?(
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<unknown>;
+  /** Одна перераскладка после серии `registerFontFaceBatch`. */
+  relayoutFonts?(): Promise<unknown>;
 }
 
 /** Начертание семейства, запрашиваемое у {@link loadFontsForDocument}. */
@@ -228,48 +241,80 @@ export async function loadFontsForDocument(
     }),
   );
 
-  for (const { family, faceResults } of fetched) {
-    throwIfFontLoadAborted(options.signal);
-    let familyFailed = false;
-    let firstError: unknown;
+  // Пакетный режим вьюера: N начертаний иначе вызывали бы N полных раскладок,
+  // сбрасывая DOM TextLayer и заставляя воркер лейаутить заново на каждое лицо.
+  const registerBatch = target.registerFontFaceBatch?.bind(target);
+  const relayoutBatch = target.relayoutFonts?.bind(target);
+  const canBatch = registerBatch !== undefined && relayoutBatch !== undefined;
+  let registeredAny = false;
 
-    for (const { face, bytes, error } of faceResults) {
+  let thrownInTry = false;
+  try {
+    for (const { family, faceResults } of fetched) {
       throwIfFontLoadAborted(options.signal);
-      if (bytes === null) {
-        familyFailed = true;
-        if (error !== undefined && firstError === undefined) firstError = error;
-        continue;
-      }
-      try {
+      let familyFailed = false;
+      let firstError: unknown;
+
+      for (const { face, bytes, error } of faceResults) {
         throwIfFontLoadAborted(options.signal);
-        if (face === 'regular') {
-          await target.registerFont(family, bytes.slice());
-        } else {
-          const registerFace = target.registerFontFace;
-          if (registerFace === undefined) {
-            throw new Error(
-              `registerFontFace is required for non-regular face "${face}" of ${family}`,
-            );
-          }
-          const { weight, style } = NON_REGULAR_FACE_PARAMS[face];
-          await registerFace.call(target, family, weight, style, bytes.slice());
+        if (bytes === null) {
+          familyFailed = true;
+          if (error !== undefined && firstError === undefined) firstError = error;
+          continue;
         }
-        throwIfFontLoadAborted(options.signal);
-      } catch (error) {
-        if (options.signal?.aborted === true) throwIfFontLoadAborted(options.signal);
-        if (onError === 'throw') throw error;
-        familyFailed = true;
-        if (firstError === undefined) firstError = error;
+        try {
+          throwIfFontLoadAborted(options.signal);
+          if (canBatch) {
+            const { weight, style } =
+              face === 'regular'
+                ? { weight: 400 as const, style: 'normal' as const }
+                : NON_REGULAR_FACE_PARAMS[face];
+            await registerBatch(family, weight, style, bytes.slice());
+            registeredAny = true;
+          } else if (face === 'regular') {
+            await target.registerFont(family, bytes.slice());
+          } else {
+            const registerFace = target.registerFontFace;
+            if (registerFace === undefined) {
+              throw new Error(
+                `registerFontFace is required for non-regular face "${face}" of ${family}`,
+              );
+            }
+            const { weight, style } = NON_REGULAR_FACE_PARAMS[face];
+            await registerFace.call(target, family, weight, style, bytes.slice());
+          }
+          throwIfFontLoadAborted(options.signal);
+        } catch (error) {
+          if (options.signal?.aborted === true) throwIfFontLoadAborted(options.signal);
+          if (onError === 'throw') throw error;
+          familyFailed = true;
+          if (firstError === undefined) firstError = error;
+        }
+      }
+
+      if (familyFailed) {
+        failed.push(family);
+        if (onError === 'warn' && firstError !== undefined) {
+          console.warn(`[fonts] ${family} не загружен целиком: ${String(firstError)}`);
+        }
+      } else {
+        loaded.push(family);
       }
     }
-
-    if (familyFailed) {
-      failed.push(family);
-      if (onError === 'warn' && firstError !== undefined) {
-        console.warn(`[fonts] ${family} не загружен целиком: ${String(firstError)}`);
+  } catch (error) {
+    thrownInTry = true;
+    throw error;
+  } finally {
+    // При отмене старого поколения relayout не зовём: его результат всё равно
+    // игнорируется поколением, а поздний relayout мог бы переразложить новый open.
+    if (canBatch && registeredAny && options.signal?.aborted !== true) {
+      try {
+        await relayoutBatch();
+      } catch (relayoutError) {
+        // Исходная ошибка (например, отклонённая регистрация) важнее ошибки
+        // финального relayout: не маскируем её вторичным исключением.
+        if (!thrownInTry) throw relayoutError;
       }
-    } else {
-      loaded.push(family);
     }
   }
 

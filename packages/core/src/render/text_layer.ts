@@ -211,9 +211,12 @@ export function createTextLayer(deps: TextLayerDeps): TextLayerController {
       node = document.createElement('div');
       node.className = 'dc-text-page';
       node.dataset.page = String(page);
+      // Бокс страницы принимает мышь (pointer-events:auto), иначе drag через
+      // пустое поле страницы или зазор между spans попадает в `<canvas>` под
+      // слоем, и Chromium сбрасывает нативное выделение обратно к якорю.
       node.style.cssText =
         `position:absolute;left:0;top:${pageTops[page] ?? 0}px;` +
-        `width:${info.width}px;height:${info.height}px;pointer-events:none;`;
+        `width:${info.width}px;height:${info.height}px;pointer-events:auto;`;
       visual.append(node);
       pageNodes.set(page, node);
     }

@@ -92,17 +92,18 @@ pub fn width_to_px(chars: f32) -> f32 {
 
 /// Перевести высоту строки из пунктов в пиксели.
 ///
-/// `LibreOffice` хранит высоту строки в целых 1/100 mm, отсекая дробную часть
-/// при переводе из пунктов. Probe с отдельными строками подтвердил floor:
-/// 15 pt → 529 mm100 → 14,995276 pt, 62,25 pt → 2196 mm100 → 62,248819 pt,
-/// 12,75 pt → 449 mm100 → 12,727559 pt. Одинаковое правило применяется и к
-/// `defaultRowHeight`, и к `customHeight="1"`, поэтому экранная и печатная
-/// геометрия проходят через один перевод.
+/// `LibreOffice` при переводе высоты строки из пунктов сначала отсекает дробную
+/// часть до целого пикселя устройства 96 dpi, а затем хранит высоту в целых
+/// 1/100 mm (тоже вниз). Проверено на `customHeight="1"`: 21,95 pt → 29 px →
+/// 767 mm100, 24,95 pt → 33 px → 873 mm100, 66,6 pt → 88 px → 2328 mm100,
+/// 12,75 pt → 17 px → 449 mm100, 15 pt → 20 px → 529 mm100. Правило общее для
+/// `defaultRowHeight` и `customHeight="1"`.
 #[must_use]
 pub fn height_to_px(points: f32) -> f32 {
-    const MM100_PER_POINT: f32 = 2540.0 / 72.0;
     const PX_PER_MM100: f32 = 96.0 / 2540.0;
-    (points * MM100_PER_POINT).floor() * PX_PER_MM100
+    let device_px = (points * PX_PER_POINT).floor();
+    let mm100 = (device_px * 2540.0 / 96.0).floor();
+    mm100 * PX_PER_MM100
 }
 
 /// Английская метрическая единица (EMU): 914 400 на дюйм — канон в
@@ -302,6 +303,92 @@ impl SheetLayout {
             .get(index)
             .filter(|span| span.first <= col)
             .map_or(self.default_col_width, |span| span.width)
+    }
+
+    /// Пересчитать высоты строк с `<row ht>` без `customHeight` по содержимому.
+    ///
+    /// Без `customHeight` файл хранит лишь кэш автоподбора записавшего
+    /// приложения: `LibreOffice` на открытии пересчитывает высоту таких строк
+    /// по числу перенесённых строк текста и метрикам своего шрифта. Высота
+    /// берётся как `max(defaultRowHeight, lines * (ascent - descent) + pad)`
+    /// и квантуется в mm100, как остальные высоты раскладки. Многострочные
+    /// объединения в высоту одной строки не включаются: их текст
+    /// распределяется по всему объединению.
+    pub fn apply_auto_row_heights(
+        &mut self,
+        book: &crate::model::Workbook,
+        sheet: &Sheet,
+        fonts: &mut doc_converter_render::font::FontRegistry,
+    ) {
+        use doc_converter_render::font::FontFaceKey;
+        use doc_converter_render::text_measure::break_lines_face;
+
+        // Вертикальная добавка авто-высоты в пункты (пересчитывается в px ниже).
+        const ROW_VERTICAL_PAD_PT: f32 = 1.0;
+        const PX_PER_MM100: f32 = 96.0 / 2540.0;
+        const MM100_PER_PX: f32 = 2540.0 / 96.0;
+        let sheet_index = book.sheet_index(sheet).unwrap_or(usize::MAX);
+        let default_px = self.default_row_height;
+        let mut heights: Vec<(u32, f32)> = Vec::new();
+        for entry in sheet.dims.rows.rows() {
+            if entry.custom || entry.row >= self.rows || entry.hidden {
+                continue;
+            }
+            let row = entry.row;
+            let mut best_px = default_px;
+            for cell in sheet.cells.cells_of_row(row) {
+                let at = cell.at(row);
+                let mut width_px = self.column_width(at.col);
+                if let Some(mr) = sheet.merged_range(at) {
+                    if mr.first != at || mr.last.row > mr.first.row {
+                        continue;
+                    }
+                    width_px = self.column_x(mr.last.col + 1) - self.column_x(mr.first.col);
+                }
+                let format = book.styles().resolve(cell.style);
+                let font = book.styles().font(format.font).cloned().unwrap_or_default();
+                let Some(text) =
+                    crate::paint::display_text(book, sheet_index, at, cell, format.num_fmt)
+                else {
+                    continue;
+                };
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let key = FontFaceKey::of(font.bold, font.italic);
+                let family = (!font.name.is_empty()).then_some(font.name.as_str());
+                let font_id = fonts.resolve_family(family);
+                let size_px = font.size * PX_PER_POINT;
+                let metrics = fonts.measure_face(font_id, key, size_px, "");
+                // Межстрочный шаг авто-высоты — целые пиксели устройства 96 dpi
+                // (Win32 tmAscent/tmDescent), а не дробная сумма метрик шрифта.
+                let line_step_px = (metrics.ascent.round() - metrics.descent.round()).max(1.0);
+                let pad_px = ROW_VERTICAL_PAD_PT * PX_PER_POINT;
+                let lines = if format.alignment.wrap_text {
+                    let inner_w = (width_px - 2.0 * (4.0 / 3.0)).max(1.0);
+                    break_lines_face(fonts, font_id, key, size_px, &text, inner_w)
+                        .len()
+                        .max(1)
+                } else {
+                    doc_converter_render::text_measure::paragraph_ranges(&text)
+                        .len()
+                        .max(1)
+                };
+                #[allow(clippy::cast_precision_loss)]
+                let lines_f = lines as f32;
+                let need_px = (lines_f * line_step_px + pad_px).max(default_px);
+                if need_px > best_px {
+                    best_px = need_px;
+                }
+            }
+            let mm100 = (best_px * MM100_PER_PX).floor();
+            heights.push((entry.row, mm100 * PX_PER_MM100));
+        }
+        for (row, px) in heights {
+            if let Ok(i) = self.row_heights.binary_search_by_key(&row, |(r, _)| *r) {
+                self.row_heights[i].1 = px;
+            }
+        }
     }
 
     /// Высота строки в пикселях; у скрытой она нулевая.
@@ -829,5 +916,108 @@ mod tests {
         assert!(layout.row_y(MAX_ROW) > 0.0);
         assert_eq!(layout.column_at(layout.column_x(MAX_COL)), MAX_COL);
         assert_eq!(layout.row_at(layout.row_y(MAX_ROW)), MAX_ROW);
+    }
+
+    #[test]
+    fn auto_row_heights_refit_non_custom_and_keep_custom_height() {
+        let styles = crate::styles::parse(
+            r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <fonts count="1"><font><sz val="11"/><name val="Arial"/></font></fonts>
+                <fills count="1"><fill><patternFill patternType="none"/></fill></fills>
+                <borders count="1"><border/></borders>
+                <cellXfs count="2">
+                  <xf fontId="0" fillId="0" borderId="0"/>
+                  <xf fontId="0" fillId="0" borderId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+                </cellXfs>
+              </styleSheet>"#
+                .as_bytes(),
+            "xl/styles.xml",
+        )
+        .unwrap();
+        let content = crate::worksheet::parse(
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <sheetFormatPr defaultRowHeight="15"/>
+                <cols><col min="1" max="1" width="6" customWidth="1"/></cols>
+                <sheetData>
+                  <row r="1" ht="18"><c r="A1" s="1" t="inlineStr"><is><t>alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi</t></is></c></row>
+                  <row r="2" ht="50" customHeight="1"><c r="A2" s="1" t="inlineStr"><is><t>alpha beta gamma delta epsilon zeta eta theta</t></is></c></row>
+                </sheetData>
+              </worksheet>"#,
+            PART,
+            None,
+        )
+        .unwrap();
+        let sheet = sheet_with(content);
+        let book = crate::Workbook::new(
+            vec![sheet],
+            crate::SharedStrings::default(),
+            styles,
+            crate::Theme::default(),
+            false,
+        );
+        let sheet = &book.sheets()[0];
+        let mut layout = SheetLayout::new(sheet).for_print();
+        assert!((layout.row_height(0) - height_to_px(15.0)).abs() < 1e-4);
+        layout.apply_auto_row_heights(
+            &book,
+            sheet,
+            &mut doc_converter_render::font::FontRegistry::new(64),
+        );
+        assert!(
+            layout.row_height(0) > height_to_px(40.0),
+            "высота строки 0: {}",
+            layout.row_height(0)
+        );
+        assert!((layout.row_height(1) - height_to_px(50.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn preview_and_print_bases_get_same_auto_fit_row_heights() {
+        let styles = crate::styles::parse(
+            br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <fonts count="1"><font><sz val="11"/><name val="Arial"/></font></fonts>
+                <fills count="1"><fill><patternFill patternType="none"/></fill></fills>
+                <borders count="1"><border/></borders>
+                <cellXfs count="2">
+                  <xf fontId="0" fillId="0" borderId="0"/>
+                  <xf fontId="0" fillId="0" borderId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+                </cellXfs>
+              </styleSheet>"#,
+            "xl/styles.xml",
+        )
+        .unwrap();
+        let content = crate::worksheet::parse(
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <sheetFormatPr defaultRowHeight="15"/>
+                <cols><col min="1" max="1" width="6" customWidth="1"/></cols>
+                <sheetData>
+                  <row r="1" ht="18"><c r="A1" s="1" t="inlineStr"><is><t>alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi</t></is></c></row>
+                  <row r="2" ht="50" customHeight="1"><c r="A2" s="1" t="inlineStr"><is><t>short</t></is></c></row>
+                </sheetData>
+              </worksheet>"#,
+            PART,
+            None,
+        )
+        .unwrap();
+        let sheet = sheet_with(content);
+        let book = crate::Workbook::new(
+            vec![sheet],
+            crate::SharedStrings::default(),
+            styles,
+            crate::Theme::default(),
+            false,
+        );
+        let sheet = &book.sheets()[0];
+        let mut preview = SheetLayout::full(sheet);
+        let mut print = SheetLayout::new(sheet).for_print();
+        let mut f1 = doc_converter_render::font::FontRegistry::new(64);
+        let mut f2 = doc_converter_render::font::FontRegistry::new(64);
+        preview.apply_auto_row_heights(&book, sheet, &mut f1);
+        print.apply_auto_row_heights(&book, sheet, &mut f2);
+        for row in 0..2u32 {
+            assert!((preview.row_height(row) - print.row_height(row)).abs() < 1e-4);
+        }
+        assert!(preview.row_height(0) > height_to_px(40.0));
+        assert!((preview.row_height(1) - height_to_px(50.0)).abs() < 1e-3);
     }
 }

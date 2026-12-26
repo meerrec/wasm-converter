@@ -101,6 +101,14 @@ async function installFontSpy(page: Page): Promise<void> {
       }
       return register(family, bytes);
     };
+    const registerBatch = viewer.registerFontFaceBatch!.bind(viewer);
+    viewer.registerFontFaceBatch = async (family, weight, style, bytes) => {
+      // Семейство учитывается один раз — по regular-лицу, как прежде по registerFont.
+      if (weight === 400 && style === 'normal' && family !== 'Calibri' && family !== 'Carlito') {
+        spy.registrations.push({ family, generation: spy.opened, byteLength: bytes.byteLength });
+      }
+      return registerBatch(family, weight, style, bytes);
+    };
   });
 }
 
