@@ -49,6 +49,7 @@ npm install @meerrec/fonts
 | NSimSun | Noto Serif SC | `fonts/notoserifsc-regular.ttf` | расходятся |
 | SimSun | Noto Serif SC | `fonts/notoserifsc-regular.ttf` | расходятся |
 | OpenSymbol | OpenSymbol | `fonts/opensymbol-regular.ttf` | — |
+| Symbol | OpenSymbol | `fonts/opensymbol-regular.ttf` | расходятся |
 | Courier New | Cousine | `fonts/cousine-regular.ttf` | совпадают |
 | Consolas | Cascadia Mono | `fonts/cascadiamono-regular.ttf` | расходятся |
 | Comic Sans MS | Comic Neue | `fonts/comicneue-regular.ttf` | расходятся |

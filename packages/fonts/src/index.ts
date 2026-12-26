@@ -276,6 +276,18 @@ export const FONTS: readonly FontAsset[] = [
     metricCompatible: true,
   },
   {
+    // Устаревшая символьная гарнитура Word/Excel: LibreOffice подставляет на ней
+    // OpenSymbol (символьные коды, не имеющие глифа в Unicode-cmap, движок
+    // сопоставляет таблицей Symbol-кодировки). Регистрируется под именем `Symbol`.
+    family: 'Symbol',
+    face: 'regular',
+    file: 'opensymbol-regular.ttf',
+    license: 'LICENSE-OpenSymbol.txt',
+    notice: 'NOTICE-OpenSymbol.txt',
+    substitute: 'OpenSymbol',
+    metricCompatible: false,
+  },
+  {
     family: 'Courier New',
     face: 'regular',
     file: 'cousine-regular.ttf',

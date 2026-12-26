@@ -190,19 +190,23 @@ export default [
     modifyEsbuildConfig: (config) => ({ ...config, loader: { '.wasm': 'copy' } }),
   },
   {
-    // Ленивый модуль XLSB (ADR-0048): 242 КБ gzip по факту. Бюджет стережёт
-    // возврат парсера BIFF12 в основной бандл и рост за счёт фич.
+    // Ленивый модуль XLSB (ADR-0048): 260.64 КБ gzip по факту (без wasm-opt).
+    // Бюджет поднят 260 → 265 КБ после общей правки XLSX-раскладки (авто-высоты
+    // строк, переносы, Print_Area): XLSB-модуль использует общий XLSX-раскладчик.
+    // Бюджет стережёт возврат парсера BIFF12 в основной бандл и рост за счёт фич.
     name: 'wasm (xlsb)',
     path: 'packages/wasm-xlsb/pkg/*.wasm',
-    limit: '260 KB',
+    limit: '265 KB',
     gzip: true,
     modifyEsbuildConfig: (config) => ({ ...config, loader: { '.wasm': 'copy' } }),
   },
   {
-    // Ленивый модуль ODS (ADR-0047): 259 КБ gzip по факту.
+    // Ленивый модуль ODS (ADR-0047): 277.28 КБ gzip по факту (без wasm-opt).
+    // Бюджет поднят 275 → 280 КБ после общей правки XLSX-раскладки (авто-высоты
+    // строк, переносы, Print_Area): ODS-модуль использует общий XLSX-раскладчик.
     name: 'wasm (ods)',
     path: 'packages/wasm-ods/pkg/*.wasm',
-    limit: '275 KB',
+    limit: '280 KB',
     gzip: true,
     modifyEsbuildConfig: (config) => ({ ...config, loader: { '.wasm': 'copy' } }),
   },
