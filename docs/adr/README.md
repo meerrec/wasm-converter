@@ -72,6 +72,7 @@
 | 0066 | `w:jc` в PDF-экспорте DOCX, операторный паритет и `w:kern` в canvas | [`0066-docx-pdf-justify-and-kern-canvas.md`](0066-docx-pdf-justify-and-kern-canvas.md) |
 | 0067 | Линейные метрики DOCX — reference device LibreOffice MSO1 (8640 DPI, `MapTwip`) | [`0067-mso1-reference-device-line-metrics.md`](0067-mso1-reference-device-line-metrics.md) |
 | 0068 | Гибридная загрузка шрифтов: пакетный fallback по умолчанию, системные — при `granted` или явном жесте | [`0068-hybrid-font-loading.md`](0068-hybrid-font-loading.md) |
+| 0069 | Раскладка `w:sdt` (read-only проекция при `Unknown` в модели) и кэшированные результаты невычисляемых полей | [`0069-docx-sdt-projection-and-cached-fields.md`](0069-docx-sdt-projection-and-cached-fields.md) |
 
 ADR-0057 — предложение: фиксирует долг из ADR-0056, расширение схемы отложено
 до отдельного решения. ADR-0058 — принято: фикстуры объявляют Carlito,

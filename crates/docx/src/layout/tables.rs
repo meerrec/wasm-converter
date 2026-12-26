@@ -766,9 +766,13 @@ fn layout_nested(
 /// Число строк заголовка — ведущие строки с `w:tblHeader`.
 ///
 /// Word повторяет только непрерывный блок шапки сверху таблицы, поэтому
-/// `w:tblHeader` в середине ни на что не влияет.
+/// `w:tblHeader` в середине ни на что не влияет. Если `w:tblHeader` стоит на
+/// всех строках таблицы (частая ошибка вёрстки «повторять на всех»), Word и
+/// LibreOffice игнорируют флаг целиком: иначе вся таблица становится шапкой
+/// без тела и повторяется на каждой странице без продвижения по строкам.
 fn header_row_count(table: &Table) -> usize {
-    table.rows.iter().take_while(|row| row.header).count()
+    let count = table.rows.iter().take_while(|row| row.header).count();
+    if count == table.rows.len() { 0 } else { count }
 }
 
 /// Сколько строк занимает ячейка по `w:vMerge`.
@@ -1523,7 +1527,6 @@ fn measure_cell<'a>(
                         &LayoutOptions::default(),
                         cache,
                         &mut breaker,
-                        true,
                         None,
                         None,
                         None,
@@ -3611,10 +3614,53 @@ mod tests {
         assert!(!fragments[1].rows[1].continues_below);
     }
 
-    /// Полосу ряда задают поля `w:tcMar` по максимуму от ячеек, а не поля самой
-    /// высокой из них: большие поля одной ячейки поднимают содержимое соседей и
-    /// растят ряд. Так же ряд считает `LibreOffice` (пробники через `soffice`:
-    /// ячейка с `w:top="480"` поднимает текст соседки без полей на 24 pt).
+    #[test]
+    fn tbl_header_on_all_rows_is_ignored_instead_of_repeating_whole_table() {
+        let mut table = table(4, 1, None, TableLook::default());
+        table.borders = all_single(4);
+        for row in &mut table.rows {
+            row.header = true;
+            row.cells[0].items = vec![fixture_paragraph(10)];
+        }
+
+        let mut fonts = FontRegistry::new(64);
+        let frame = compute_table_frame(&table, 0.0, 600.0);
+        let measured = measure_rows(&table, &frame, &mut fonts, MAX_TABLE_DEPTH, &styles(Vec::new()));
+        let row_h = measured[0].height;
+
+        // Все строки — «шапка»: повтор шапки должен игнорироваться, строки идут как тело.
+        let first = PageBand { top: 0.0, height: row_h * 1.5 };
+        let next = PageBand { top: 0.0, height: row_h * 1.5 };
+        let fragments =
+            layout_table_fragments(&table, &frame, first, next, &mut fonts, &styles(Vec::new()));
+        assert!(
+            fragments.len() < 10,
+            "таблица без шапки-ловушки не должна размножаться на десятки страниц: {}",
+            fragments.len()
+        );
+        assert!(
+            fragments.iter().flat_map(|f| &f.rows).all(|r| !r.header_repeat),
+            "при w:tblHeader на всех строках ни одна строка не повторяется как шапка"
+        );
+        let placed_rows: std::collections::BTreeSet<u32> = fragments
+            .iter()
+            .flat_map(|f| &f.rows)
+            .map(|r| r.cells[0].row)
+            .collect();
+        assert_eq!(
+            placed_rows.into_iter().collect::<Vec<_>>(),
+            vec![0, 1, 2, 3],
+            "каждая строка тела размещена ровно один раз в ходе таблицы"
+        );
+
+        // Контроль: обычная одна строка шапки продолжает повторяться на продолжении.
+        table.rows[1].header = false;
+        let fragments =
+            layout_table_fragments(&table, &frame, first, next, &mut fonts, &styles(Vec::new()));
+        assert!(fragments.len() >= 2, "две строки высотой полосы/1.5 делятся на страницы");
+        assert!(fragments[1].rows[0].header_repeat, "настоящая шапка повторяется");
+    }
+
     #[test]
     fn the_row_band_takes_the_widest_cell_margins() {
         /// Три абзаца по строке в правой ячейке ряда — она самая высокая.

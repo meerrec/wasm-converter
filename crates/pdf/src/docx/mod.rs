@@ -84,7 +84,7 @@ pub(crate) fn export(
         registry.set_pair_kerning_min_size(half_points_to_px(min_half_points.value()));
     }
     let layout =
-        doc_converter_docx::layout::layout_document(doc, &LayoutOptions::default(), &mut registry)
+        doc_converter_docx::layout::layout_document_sdt(doc, &LayoutOptions::default(), &mut registry)
             .map_err(PdfError::DocxLayout)?;
     // PDF без страниц невалиден: у него нет каталога страниц.
     layout.pages.first().ok_or(PdfError::NoPages)?;

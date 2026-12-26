@@ -24,7 +24,7 @@ use doc_converter_core::NodeId;
 use doc_converter_render::font::{FontFaceKey, FontId};
 use unicode_bidi::BidiClass;
 
-use crate::model::raw::{HalfPoint, ParagraphBorders, TabStopKind, Twips, Underline};
+use crate::model::raw::{HalfPoint, ParagraphBorders, TabLeader, TabStopKind, Twips, Underline};
 use crate::model::{
     Anchor, Document, Highlight, Inline, InlineOrAnchor, Justification, Paragraph, Run, RunContent,
     RunEdits, StyleTable,
@@ -406,13 +406,12 @@ fn segments(
     resolved: &ResolvedParagraph,
     cache: &mut StyleCache,
     line_breaker: &LineBreaker,
-    include_fields: bool,
     edits: Option<(&RunEdits, u32)>,
     run_indices: Option<&HashMap<NodeId, u32>>,
 ) -> Vec<Segment> {
     let mut segments: Vec<Segment> = Vec::new();
     let mut runs = Vec::new();
-    collect_runs(&paragraph.runs, &mut runs, include_fields);
+    collect_runs(&paragraph.runs, &mut runs);
     // Правок нет — замок слоя правок не трогается вовсе: горячий путь раскладки
     // платит за фичу только одним сравнением на абзац.
     let has_edits = edits.is_some_and(|(layer, _)| !layer.is_empty());
@@ -461,18 +460,27 @@ fn expand_tabs(
     segments: &mut Vec<Segment>,
     resolved: &ResolvedParagraph,
     default_tab_stop: Option<Twips>,
+    line_band: f32,
     breaker: &mut LineBreaker,
     line_local_tabs: Option<&[Option<(f32, f32)>]>,
-) {
+) -> Vec<std::ops::Range<usize>> {
     if !segments.iter().any(|segment| segment.text.contains('\t')) {
-        return;
+        return Vec::new();
     }
+    let source = std::mem::take(segments);
     let default_step = twips_to_px(default_tab_stop.unwrap_or(Twips::new(720)));
+    // `column`, `pos` таба и `line_local_tabs` отсчитываются от левого поля
+    // страницы (`state.x`), а `line_band` — уже ширина без `ind.left` (от
+    // `origin`); правая граница полосы в той же базе, что `pos`, — `line_band + left`.
+    let right_limit = line_band + resolved.ppr.ind.left_px;
     let mut column = resolved.ppr.ind.left_px + resolved.ppr.ind.first_line_px;
     let mut rendered_column = column;
     let mut tab_index = 0usize;
-    let mut expanded_segments = Vec::with_capacity(segments.len());
-    for mut segment in segments.drain(..) {
+    let mut cursor = 0usize;
+    let mut tab_ranges = Vec::new();
+    let mut expanded_segments = Vec::with_capacity(source.len());
+    for seg_idx in 0..source.len() {
+        let segment = &source[seg_idx];
         if !segment.text.contains('\t') {
             let width = breaker.measure_text_face(
                 &segment.text,
@@ -482,16 +490,17 @@ fn expand_tabs(
             );
             column += width;
             rendered_column += width;
-            expanded_segments.push(segment);
+            cursor += segment.text.len();
+            expanded_segments.push(segment.clone());
             continue;
         }
-        let original = std::mem::take(&mut segment.text);
-        let mut pieces = original.split('\t').peekable();
+        let mut pieces = segment.text.split('\t').peekable();
         while let Some(piece) = pieces.next() {
             let width =
                 breaker.measure_text_face(piece, segment.font_id, segment.face(), segment.size);
             column += width;
             rendered_column += width;
+            cursor += piece.len();
             if !piece.is_empty() {
                 expanded_segments.push(Segment {
                     text: piece.to_owned(),
@@ -507,73 +516,192 @@ fn expand_tabs(
                 .copied()
             {
                 // Табулятор на перенесённой строке меряется от начала этой
-                // строки, а не суммы ширин всех предыдущих строк абзаца.
-                column = lookup_col;
-                rendered_column = rendered_col;
+                // строки; override в базе origin, переводим в базу левого поля.
+                column = resolved.ppr.ind.left_px + lookup_col;
+                rendered_column = resolved.ppr.ind.left_px + rendered_col;
             }
             tab_index += 1;
+            // Правые/центральные остановки Word ставит вплотную к правому полю
+            // (в этом TOC pos=9639 при ширине полосы 9637 твипов): такая
+            // остановка прижимается к правому краю полосы, а не игнорируется.
+            let right_edge = right_limit + twips_to_px(Twips::new(120));
             let explicit = resolved
                 .ppr
                 .tabs
                 .iter()
-                .filter(|stop| matches!(stop.kind, TabStopKind::Left | TabStopKind::Start))
-                .map(|stop| twips_to_px(stop.val))
-                .filter(|position| *position > column + 0.01)
-                .min_by(f32::total_cmp)
-                .unwrap_or(f32::INFINITY);
-            let default = if default_step > 0.0 {
-                ((column / default_step).floor() + 1.0) * default_step
-            } else {
-                f32::INFINITY
-            };
-            let target = if explicit.is_finite() {
-                explicit
-            } else {
-                default
-            };
-            let gap = (target - rendered_column).max(0.0);
-            let space =
-                breaker.measure_text_face(" ", segment.font_id, segment.face(), segment.size);
-            let mut gap_text = String::new();
-            if gap > 0.0 && space > 0.0 {
-                let mut remaining = gap;
-                loop {
-                    gap_text.push(' ');
-                    rendered_column += space;
-                    remaining -= space;
-                    if remaining <= space * 0.5 {
-                        break;
+                .filter_map(|stop| {
+                    let is_rightish = matches!(
+                        stop.kind,
+                        TabStopKind::Right | TabStopKind::End | TabStopKind::Center
+                    );
+                    if !is_rightish
+                        && !matches!(stop.kind, TabStopKind::Left | TabStopKind::Start)
+                    {
+                        return None;
                     }
+                    let raw_pos = twips_to_px(stop.val);
+                    let max_pos = if is_rightish {
+                        right_edge
+                    } else {
+                        right_limit + 0.01
+                    };
+                    (raw_pos > column + 0.01 && raw_pos <= max_pos)
+                        .then_some((raw_pos.min(right_limit), &stop.kind, &stop.leader))
+                })
+                .filter(|(pos, _, _)| *pos > column + 0.01)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+
+            // Right/End таб ставит конец следующего текста в позицию остановки,
+            // Center — середину: для этого мерим текст сразу за этим табом до
+            // следующего таба или конца строки (в т.ч. в следующих run'ах).
+            let is_aligned_tab = explicit.is_some_and(|(_, kind, _)| {
+                matches!(kind, TabStopKind::Right | TabStopKind::End | TabStopKind::Center)
+            });
+            let after_width = if is_aligned_tab {
+                measure_after_tab(
+                    &source,
+                    seg_idx,
+                    pieces.peek().copied().unwrap_or(""),
+                    breaker,
+                    segment,
+                    line_band,
+                )
+            } else {
+                0.0
+            };
+
+            let (target_start, leader) = match explicit {
+                Some((pos, kind, leader)) => {
+                    let start = match kind {
+                        TabStopKind::Right | TabStopKind::End => pos - after_width,
+                        TabStopKind::Center => pos - after_width / 2.0,
+                        _ => pos,
+                    }
+                    .max(rendered_column);
+                    (start, leader.clone())
                 }
-            }
+                None => {
+                    let default = if default_step > 0.0 {
+                        ((column / default_step).floor() + 1.0) * default_step
+                    } else {
+                        right_limit
+                    };
+                    (default.min(right_limit.max(rendered_column)), TabLeader::None)
+                }
+            };
+            let gap = (target_start - rendered_column).max(0.0);
+            let (gap_text, is_space_gap) = tab_leader_text(&leader, gap, breaker, segment);
+            let gap_start = cursor;
+            cursor += gap_text.len();
+            tab_ranges.push(gap_start..cursor);
             if !gap_text.is_empty() {
+                let measured =
+                    breaker.measure_text_face(&gap_text, segment.font_id, segment.face(), segment.size);
+                rendered_column += measured;
                 expanded_segments.push(Segment {
                     text: gap_text,
-                    tab_gap: true,
+                    tab_gap: is_space_gap,
                     ..segment.clone()
                 });
             }
-            if target.is_finite() {
-                column = target;
+            if target_start.is_finite() {
+                column = target_start;
             }
         }
     }
     *segments = expanded_segments;
+    tab_ranges
 }
 
-/// Прогоны inline-элементов в порядке текста, с заходом в ссылки.
+fn before_tab_or_break(s: &str) -> &str {
+    s.split(['\t', '\n']).next().unwrap_or("")
+}
+
+/// Ширина текста сразу за табулятором (до следующего `\t` или `\n`) — для right/center выключки.
+fn measure_after_tab(
+    source: &[Segment],
+    seg_idx: usize,
+    immediate: &str,
+    breaker: &mut LineBreaker,
+    tab_segment: &Segment,
+    line_band: f32,
+) -> f32 {
+    let first = before_tab_or_break(immediate);
+    let mut width =
+        breaker.measure_text_face(first, tab_segment.font_id, tab_segment.face(), tab_segment.size);
+    // `immediate` — остаток текущего сегмента до следующего `\t`; если в нём был
+    // `\n`, дальше уже новая строка и ширина после неё не относится к этому табу.
+    if !immediate.contains('\n') {
+        for seg in source.iter().skip(seg_idx + 1) {
+            if width > line_band {
+                break;
+            }
+            let part = before_tab_or_break(&seg.text);
+            width += breaker.measure_text_face(part, seg.font_id, seg.face(), seg.size);
+            if seg.text.contains('\t') || seg.text.contains('\n') {
+                break;
+            }
+        }
+    }
+    width
+}
+
+/// Текст заполнителя таба и флаг пробельного промежутка (`tab_gap`).
+fn tab_leader_text(
+    leader: &TabLeader,
+    gap: f32,
+    breaker: &mut LineBreaker,
+    segment: &Segment,
+) -> (String, bool) {
+    let ch: Option<char> = match leader {
+        TabLeader::Dot => Some('.'),
+        TabLeader::MiddleDot => Some('·'),
+        TabLeader::Hyphen | TabLeader::Heavy => Some('-'),
+        TabLeader::Underscore => Some('_'),
+        TabLeader::None | TabLeader::Other(_) => None,
+    };
+    if let Some(ch) = ch {
+        let mut single = String::new();
+        single.push(ch);
+        let lw =
+            breaker.measure_text_face(&single, segment.font_id, segment.face(), segment.size);
+        if lw > 0.01 && gap > 0.0 {
+            // `floor`, а не `round`: округление вверх на полточки увеличивало ширину
+            // строки на доли px сверх полосы, и `break_spanned` переносил последнее
+            // слово перед лидером на следующую строку вместе с точками.
+            let count = ((gap - 0.5) / lw).floor().max(0.0) as usize;
+            return ((0..count).map(|_| ch).collect(), false);
+        }
+    }
+
+    let space =
+        breaker.measure_text_face(" ", segment.font_id, segment.face(), segment.size);
+    let mut text = String::new();
+    if gap > 0.0 && space > 0.0 {
+        let mut remaining = gap;
+        loop {
+            text.push(' ');
+            remaining -= space;
+            if remaining <= space * 0.5 {
+                break;
+            }
+        }
+    }
+    (text, true)
+}
+
+/// Прогоны inline-элементов в порядке текста, с заходом в ссылки и поля.
 ///
-/// `include_fields` — обход результата полей. Тело документа поля не разворачивает
-/// (это контракт [`super::fields`]: неизвестное поле остаётся пустым), а ячейка
-/// таблицы исторически несёт кэш поля — например, оглавление целиком.
-fn collect_runs<'a>(inlines: &'a [Inline], runs: &mut Vec<&'a Run>, include_fields: bool) {
+/// `PAGE`/`NUMPAGES` уже подставлены `fields::resolve_paragraph` в обычные
+/// `Inline::Run` до вызова раскладки. Поля, которые движок не вычисляет
+/// (`PAGEREF`, `TOC`, `MERGEFIELD` и др.), показывают свой кэшированный
+/// результат между `separate` и `end` (ADR-0069), а не исчезают.
+fn collect_runs<'a>(inlines: &'a [Inline], runs: &mut Vec<&'a Run>) {
     for inline in inlines {
         match inline {
             Inline::Run(run) => runs.push(run),
-            Inline::Hyperlink(link) => collect_runs(&link.runs, runs, include_fields),
-            Inline::Field(field) if include_fields => {
-                collect_runs(&field.result, runs, include_fields);
-            }
+            Inline::Hyperlink(link) => collect_runs(&link.runs, runs),
+            Inline::Field(field) => collect_runs(&field.result, runs),
             _ => {}
         }
     }
@@ -689,7 +817,6 @@ pub fn layout_paragraph(
         options,
         cache,
         line_breaker,
-        false,
         document.settings.default_tab_stop,
         None,
         None,
@@ -721,7 +848,6 @@ pub(crate) fn layout_paragraph_addressed(
         options,
         cache,
         line_breaker,
-        false,
         document.settings.default_tab_stop,
         Some((&document.edits, paragraph_index)),
         run_indices,
@@ -789,10 +915,11 @@ fn expand_and_break(
     jc_both: bool,
 ) -> (Vec<Segment>, ParagraphText, Vec<LaidLine>) {
     let mut segments = base_segments.to_vec();
-    expand_tabs(
+    let tab_ranges = expand_tabs(
         &mut segments,
         resolved,
         default_tab_stop,
+        band,
         line_breaker,
         None,
     );
@@ -807,10 +934,10 @@ fn expand_and_break(
         first_line_indent,
         compression,
     );
-    if broken.len() > 1 && !flow.tab_gaps.is_empty() {
-        let mut overrides: Vec<Option<(f32, f32)>> = vec![None; flow.tab_gaps.len()];
+    if broken.len() > 1 && !tab_ranges.is_empty() {
+        let mut overrides: Vec<Option<(f32, f32)>> = vec![None; tab_ranges.len()];
         for (line, _, _) in broken.iter().skip(1) {
-            for (tab_idx, gap) in flow.tab_gaps.iter().enumerate() {
+            for (tab_idx, gap) in tab_ranges.iter().enumerate() {
                 if gap.start >= line.range.start && gap.start < line.range.end {
                     let local = line_breaker.measure_spanned(
                         &flow.text,
@@ -823,10 +950,11 @@ fn expand_and_break(
         }
         if overrides.iter().any(Option::is_some) {
             let mut refined = base_segments.to_vec();
-            expand_tabs(
+            let _ = expand_tabs(
                 &mut refined,
                 resolved,
                 default_tab_stop,
+                band,
                 line_breaker,
                 Some(&overrides),
             );
@@ -869,7 +997,6 @@ pub(crate) fn layout_paragraph_styled(
     options: &LayoutOptions,
     cache: &mut StyleCache,
     line_breaker: &mut LineBreaker,
-    include_fields: bool,
     default_tab_stop: Option<Twips>,
     edits: Option<(&RunEdits, u32)>,
     run_indices: Option<&HashMap<NodeId, u32>>,
@@ -891,7 +1018,6 @@ pub(crate) fn layout_paragraph_styled(
         &resolved,
         cache,
         line_breaker,
-        include_fields,
         edits,
         run_indices,
     );
@@ -912,6 +1038,14 @@ pub(crate) fn layout_paragraph_styled(
     let rtl = super::bidi::base_rtl(&flow.text, resolved.ppr.bidi);
 
     for (line, x, line_band) in broken {
+        // Строка из одних мягко перенесённых пробелов (расширенный tab) не несёт
+        // ни текста, ни явного разрыва: пустой кадр сверху абзаца не нужен. Строки
+        // с явным `\n` пропускаем как обычные пустые строки Word. Если после
+        // пропуска строк не осталось, ниже добавляется одна строка знака абзаца.
+        let raw_text = &flow.text[line.range.clone()];
+        if raw_text.trim().is_empty() && !raw_text.contains('\n') {
+            continue;
+        }
         // Начальные пробелы — позиционирование, а не повод сменить шрифт
         // видимого текста на шрифт пробельного run'а. Диапазон кадра начинается
         // с первого видимого символа, а измеренная ширина префикса сдвигает X.
@@ -2050,6 +2184,163 @@ mod tests {
             z_x < twips_to_px(Twips::new(3500)) - 20.0,
             "ширина первой строки не должна переносить tab на второй stop"
         );
+    }
+
+    #[test]
+    fn right_tab_with_dot_leader_fills_gap_and_ends_text_at_stop() {
+        let document = document();
+        let stop_pos = Twips::new(6000);
+        let mut p = paragraph(
+            "",
+            RawPPr {
+                tabs: vec![crate::model::TabStop {
+                    val: stop_pos,
+                    kind: crate::model::TabStopKind::Right,
+                    leader: crate::model::TabLeader::Dot,
+                }],
+                ..RawPPr::default()
+            },
+        );
+        p.runs = vec![
+            Inline::Run(Run {
+                id: NodeId::new(1),
+                content: vec![RunContent::Text("Пункт".to_owned())],
+                ..Run::default()
+            }),
+            Inline::Run(Run {
+                id: NodeId::new(2),
+                content: vec![RunContent::Tab],
+                ..Run::default()
+            }),
+            Inline::Run(Run {
+                id: NodeId::new(3),
+                content: vec![RunContent::Text("42".to_owned())],
+                ..Run::default()
+            }),
+        ];
+        let laid = layout(&document, &p, &state());
+        assert_eq!(laid.lines.len(), 1, "строка с точечным лидером не переносится");
+        let text = &laid.lines[0].text;
+        assert!(text.starts_with("Пункт"), "начинается с текста пункта: {text}");
+        assert!(text.ends_with("42"), "заканчивается кэшем/номером: {text}");
+        assert!(text.matches('.').count() >= 10, "промежуток заполнен точками: {text}");
+
+        let mut fonts = FontRegistry::new(64);
+        let mut breaker = LineBreaker::new(&mut fonts, FontId::default());
+        let total_w = breaker.measure_text(text, FontId::default(), HalfPoint::new(20));
+        let expected = twips_to_px(stop_pos);
+        assert!(
+            (total_w - expected).abs() < 12.0,
+            "конец текста после right tab близок к позиции остановки: ширина {total_w} против {expected}"
+        );
+    }
+
+    #[test]
+    fn center_tab_centers_following_text_at_stop() {
+        let document = document();
+        let stop_pos = Twips::new(4320);
+        let mut p = paragraph(
+            "",
+            RawPPr {
+                tabs: vec![crate::model::TabStop {
+                    val: stop_pos,
+                    kind: crate::model::TabStopKind::Center,
+                    leader: crate::model::TabLeader::None,
+                }],
+                ..RawPPr::default()
+            },
+        );
+        p.runs = vec![
+            Inline::Run(Run {
+                id: NodeId::new(1),
+                content: vec![RunContent::Tab],
+                ..Run::default()
+            }),
+            Inline::Run(Run {
+                id: NodeId::new(2),
+                content: vec![RunContent::Text("Центр".to_owned())],
+                ..Run::default()
+            }),
+        ];
+        let laid = layout(&document, &p, &state());
+        assert_eq!(laid.lines.len(), 1);
+        let line = &laid.lines[0];
+        let mut fonts = FontRegistry::new(64);
+        let mut breaker = LineBreaker::new(&mut fonts, FontId::default());
+        let line_w = breaker.measure_text(&line.text, FontId::default(), HalfPoint::new(20));
+        let expected_center = twips_to_px(stop_pos);
+        let actual_center = line.x + line_w / 2.0;
+        assert!(
+            (actual_center - expected_center).abs() < 10.0,
+            "текст центрирован около остановки: центр {actual_center} против {expected_center}"
+        );
+    }
+
+    #[test]
+    fn right_tab_slightly_past_band_clamps_to_right_edge() {
+        // Как у оглавления реального документа: pos чуть за правым краем полосы 600px.
+        for pos_tw in [8980, 9020, 9045, 9060, 9120] {
+            let document = document();
+            let p = paragraph(
+                "Краткое название раздела\t42",
+                RawPPr {
+                    tabs: vec![crate::model::TabStop {
+                        val: Twips::new(pos_tw),
+                        kind: crate::model::TabStopKind::Right,
+                        leader: crate::model::TabLeader::Dot,
+                    }],
+                    ..RawPPr::default()
+                },
+            );
+            let laid = layout(&document, &p, &state());
+            assert_eq!(
+                laid.lines.len(),
+                1,
+                "pos={pos_tw}: точки не должны выталкивать текст на вторую строку"
+            );
+            let text = &laid.lines[0].text;
+            assert!(text.ends_with("42") && text.contains("...."), "точки и номер справа: {text}");
+            let mut fonts = FontRegistry::new(64);
+            let mut breaker = LineBreaker::new(&mut fonts, FontId::default());
+            let total_w = breaker.measure_text(text, FontId::default(), HalfPoint::new(20));
+            assert!(total_w <= 600.5, "pos={pos_tw}: ширина {total_w} в пределах полосы 600");
+        }
+    }
+
+    #[test]
+    fn leading_tab_beyond_right_band_does_not_wrap_into_blank_line() {
+        let document = document();
+        let mut p = paragraph(
+            "",
+            RawPPr {
+                tabs: vec![crate::model::TabStop {
+                    val: Twips::new(10_065),
+                    kind: crate::model::TabStopKind::Left,
+                    leader: crate::model::TabLeader::None,
+                }],
+                ..RawPPr::default()
+            },
+        );
+        p.runs = vec![
+            Inline::Run(Run {
+                id: NodeId::new(1),
+                content: vec![RunContent::Tab],
+                ..Run::default()
+            }),
+            Inline::Run(Run {
+                id: NodeId::new(2),
+                content: vec![RunContent::Text("Видимый текст".to_owned())],
+                ..Run::default()
+            }),
+        ];
+
+        let laid = layout(&document, &p, &state());
+        assert_eq!(
+            laid.lines.len(),
+            1,
+            "tab с остановкой за правым полем не переносит абзац на пустую строку"
+        );
+        assert_eq!(laid.lines[0].text, "Видимый текст");
     }
 
     #[test]
