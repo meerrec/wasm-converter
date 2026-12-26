@@ -239,6 +239,10 @@ fn read_compat(
         return Ok(true);
     }
 
+    if name == "compatSetting" && find(&attrs, "name") == Some("compatibilityMode") {
+        compat.compatibility_mode = find(&attrs, "val").and_then(|v| v.parse::<u32>().ok());
+    }
+
     Ok(false)
 }
 
@@ -395,6 +399,17 @@ mod tests {
             )]
         );
         assert!(ctx.warnings().is_empty(), "{:?}", ctx.warnings());
+    }
+
+    #[test]
+    fn compatibility_mode_val_is_read_and_kept_in_unknown() {
+        let (settings, warnings) = parse_str(
+            r#"<w:settings xmlns:w="http://x"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#,
+        )
+        .expect("settings разбираются");
+        assert_eq!(settings.compat.compatibility_mode, Some(15));
+        assert_eq!(settings.compat.unknown.len(), 1);
+        assert!(warnings.is_empty());
     }
 
     #[test]

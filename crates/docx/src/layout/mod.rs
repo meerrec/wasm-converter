@@ -18,6 +18,7 @@
 //! ```
 
 pub mod bidi;
+pub mod borders;
 pub mod cascade;
 pub mod engine;
 pub mod fields;

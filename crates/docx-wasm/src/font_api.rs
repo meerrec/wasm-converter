@@ -1,8 +1,8 @@
 //! Шрифты, которых нет в бинарнике: регистрация из JS и перераскладка.
 //!
-//! В `doc-converter-render` вшиты только сабсеты Carlito (`include_bytes!`):
-//! документ, назвавший другую гарнитуру, меряется и рисуется Carlito — ширины
-//! и глифы расходятся молча. Вшивать все шрифты мира нельзя (бюджеты
+//! В реестр по умолчанию вшит только regular-сабсет Carlito (`include_bytes!`):
+//! документ, назвавший другую гарнитуру, до регистрации меряется и рисуется им —
+//! ширины и глифы расходятся молча. Вшивать все шрифты мира нельзя (бюджеты
 //! `.size-limit.mjs`), поэтому шрифт приходит из сети: JS зовёт
 //! [`register_font_family`], затем [`docx_relayout`], и раскладка считается
 //! заново уже с настоящим лицом.
@@ -17,16 +17,18 @@ use std::cell::RefCell;
 
 use doc_converter_docx::layout::layout_document_with_cancel;
 use doc_converter_docx::{LayoutError, LayoutOptions};
-use doc_converter_render::font::{is_valid_font, FontRegistry};
+use doc_converter_render::font::{is_valid_font, FontFaceKey, FontRegistry};
 use wasm_bindgen::prelude::*;
 
 thread_local! {
-    /// Шрифты, зарегистрированные до открытия документа: `(семейство, байты)`.
+    /// Шрифты, зарегистрированные до открытия документа: `(семейство, лицо,
+    /// байты)`.
     ///
     /// Копится, пока `DOC` пуст; [`crate::docx_api::install_document`] переливает
     /// записи в реестр нового документа. Повторная регистрация того же имени
     /// заменяет байты, а не добавляет вторую запись.
-    static PENDING_FONTS: RefCell<Vec<(String, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
+    static PENDING_FONTS: RefCell<Vec<(String, FontFaceKey, Vec<u8>)>> =
+        const { RefCell::new(Vec::new()) };
 }
 
 /// Зарегистрировать шрифт под именем семейства.
@@ -46,6 +48,34 @@ thread_local! {
 /// вызывающий узнаёт об этом до перераскладки.
 #[wasm_bindgen]
 pub fn register_font_family(family: String, bytes: Vec<u8>) -> Result<(), JsValue> {
+    register_face(family, 400, "normal".to_owned(), bytes)
+}
+
+/// Зарегистрировать лицо семейства: regular, полужирное, курсив или оба.
+///
+/// `weight` — 400 или 700 (иное значение прижимается к ближайшему), `style` —
+/// `normal` или `italic`. Семейство одно: все лица делят один `FontId`, поэтому
+/// раскладка и картинка выбирают лицо по начертанию прогона, а не по имени.
+/// Лицо без своего файла меряется и рисуется regular'ом семейства.
+///
+/// # Errors
+/// Как у [`register_font_family`], плюс неизвестный `style`.
+#[wasm_bindgen]
+pub fn register_font_face(
+    family: String,
+    weight: u16,
+    style: String,
+    bytes: Vec<u8>,
+) -> Result<(), JsValue> {
+    register_face(family, weight, style, bytes)
+}
+
+fn register_face(
+    family: String,
+    weight: u16,
+    style: String,
+    bytes: Vec<u8>,
+) -> Result<(), JsValue> {
     if !is_valid_font(&bytes) {
         return Err(JsValue::from_str("invalid font data: not a TTF/OTF font"));
     }
@@ -53,11 +83,14 @@ pub fn register_font_family(family: String, bytes: Vec<u8>) -> Result<(), JsValu
     if family.is_empty() {
         return Err(JsValue::from_str("font family name is empty"));
     }
+    let style = doc_converter_render::font::FontStyle::parse(&style)
+        .ok_or_else(|| JsValue::from_str("font style must be normal or italic"))?;
+    let key = FontFaceKey::new(weight, style);
     // Открытый документ получает шрифт сразу: перераскладка читает его реестр,
     // а не ожидающий список.
     let applied = crate::docx_api::with_open_fonts(|fonts| {
         fonts
-            .register_family(&family, bytes.clone())
+            .register_face(&family, key, bytes.clone())
             .map(|_| ())
             .map_err(|err| JsValue::from_str(&err.to_string()))
     });
@@ -66,13 +99,13 @@ pub fn register_font_family(family: String, bytes: Vec<u8>) -> Result<(), JsValu
     }
     PENDING_FONTS.with(|pending| {
         let mut pending = pending.borrow_mut();
-        // Имя сравнивается без учёта регистра — так же, как в реестре.
+        // Имя и лицо сравниваются без учёта регистра — так же, как в реестре.
         match pending
             .iter_mut()
-            .find(|(name, _)| name.eq_ignore_ascii_case(&family))
+            .find(|(name, face, _)| name.eq_ignore_ascii_case(&family) && *face == key)
         {
-            Some(entry) => entry.1 = bytes,
-            None => pending.push((family, bytes)),
+            Some(entry) => entry.2 = bytes,
+            None => pending.push((family, key, bytes)),
         }
     });
     Ok(())
@@ -170,23 +203,26 @@ pub fn docx_relayout() -> Result<JsValue, JsValue> {
 ///
 /// Экспортёр PDF разбирает документ заново в своём модуле и реестра
 /// просмотрщика не видит: без этого списка он встроил бы один Carlito, и PDF
-/// разошёлся бы с кадром. Умолчание в списке нет — у экспортёра оно своё.
+/// разошёлся бы с кадром. Нетронутого умолчания в списке нет — у экспортёра
+/// оно своё; явно заменённое умолчание (системная подстановка) входит одной
+/// записью под каноническим именем.
 ///
-/// Ответ — массив `{ family, bytes }`, `bytes` — `Uint8Array`; пустой массив,
+/// Ответ — массив `{ family, weight, style, bytes }`, `bytes` — `Uint8Array`;
+/// пустой массив,
 /// если документ не открыт или дополнительных шрифтов нет.
 #[wasm_bindgen]
 pub fn docx_fonts() -> js_sys::Array {
     let list = js_sys::Array::new();
     let Some(families) = crate::docx_api::with_open_fonts(|fonts| {
         fonts
-            .extra_families()
+            .extra_faces()
             .into_iter()
-            .map(|(family, bytes)| (family.to_owned(), bytes.to_vec()))
+            .map(|(family, key, bytes)| (family.to_owned(), key, bytes.to_vec()))
             .collect::<Vec<_>>()
     }) else {
         return list;
     };
-    for (family, bytes) in families {
+    for (family, key, bytes) in families {
         let entry = js_sys::Object::new();
         // `Reflect::set` не падает на обычном объекте; ошибку глотаем — запись
         // без шрифта всё равно не состоится, а паника в wasm хуже пустого поля.
@@ -194,6 +230,16 @@ pub fn docx_fonts() -> js_sys::Array {
             &entry,
             &JsValue::from_str("family"),
             &JsValue::from_str(&family),
+        );
+        let _ = js_sys::Reflect::set(
+            &entry,
+            &JsValue::from_str("weight"),
+            &JsValue::from_f64(f64::from(key.weight)),
+        );
+        let _ = js_sys::Reflect::set(
+            &entry,
+            &JsValue::from_str("style"),
+            &JsValue::from_str(key.style.as_str()),
         );
         let _ = js_sys::Reflect::set(
             &entry,
@@ -218,8 +264,8 @@ pub fn docx_fonts() -> js_sys::Array {
 /// Carlito, а [`docx_missing_fonts`] назовёт семейство снова.
 pub(crate) fn apply_pending(fonts: &mut FontRegistry) {
     PENDING_FONTS.with(|pending| {
-        for (family, bytes) in pending.borrow_mut().drain(..) {
-            let _ = fonts.register_family(&family, bytes);
+        for (family, key, bytes) in pending.borrow_mut().drain(..) {
+            let _ = fonts.register_face(&family, key, bytes);
         }
     });
 }

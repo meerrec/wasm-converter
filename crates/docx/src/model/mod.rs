@@ -48,7 +48,8 @@ pub use style::{
 };
 pub use table::{
     Cell, CellBorders, CellMargins, CellWidth, GridCol, HeightRule, Row, RowHeight, Table,
-    TableBorders, TableLayout, TableLook, TableWidth, VMerge,
+    TableBorders, TableHorizontalAnchor, TableLayout, TableLook, TablePosition,
+    TableVerticalAnchor, TableWidth, VMerge,
 };
 
 use std::collections::{BTreeMap, HashMap};

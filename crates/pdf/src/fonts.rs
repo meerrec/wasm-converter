@@ -8,9 +8,8 @@
 //! страницах: каждое подмножество весит около 90 КБ, и возить неиспользованные
 //! незачем. Умолчание (Carlito) всегда несёт regular; зарегистрированные
 //! вызывающим гарнитуры получают свою программу, а неизвестные раскладка
-//! мерила умолчанием — они и рисуются умолчанием.
-//! Метрики при этом общие — regular (`DEFAULT_FONT_ID`), как у canvas-пути:
-//! начертание выбирает встраиваемый шрифт записи текста, а не точки переноса.
+//! мерила умолчанием — они и рисуются умолчанием. Начертание выбирает и
+//! встраиваемый файл, и метрики строки своего лица.
 //!
 //! Подрезку по использованным символам делает [`crate::pdf::fonts`] (ADR-0022);
 //! здесь живут только набор начертаний и их идентификаторы в ресурсах —
@@ -20,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use doc_converter_render::font::{
-    bold_font_bytes, bold_italic_font_bytes, default_font_bytes, italic_font_bytes,
+    bold_font_bytes, bold_italic_font_bytes, default_font_bytes, italic_font_bytes, FontFaceKey,
     DEFAULT_FONT_FAMILY,
 };
 
@@ -69,6 +68,26 @@ impl Face {
             Self::Bold => 1,
             Self::Italic => 2,
             Self::BoldItalic => 3,
+        }
+    }
+
+    /// Ключ лица в реестре шрифтов: им выбирается файл начертания.
+    #[must_use]
+    pub const fn key(self) -> FontFaceKey {
+        match self {
+            Self::Regular => FontFaceKey::REGULAR,
+            Self::Bold => FontFaceKey {
+                weight: 700,
+                style: doc_converter_render::font::FontStyle::Normal,
+            },
+            Self::Italic => FontFaceKey {
+                weight: 400,
+                style: doc_converter_render::font::FontStyle::Italic,
+            },
+            Self::BoldItalic => FontFaceKey {
+                weight: 700,
+                style: doc_converter_render::font::FontStyle::Italic,
+            },
         }
     }
 

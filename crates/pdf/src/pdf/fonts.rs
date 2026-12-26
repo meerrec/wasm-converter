@@ -285,15 +285,18 @@ fn flush_run(items: &mut Vec<Object>, start: Option<u16>, values: Vec<Object>) {
 }
 
 /// Ширина глифа в тысячных em; глиф без записи в `hmtx` считается нулевым.
+///
+/// LO отбрасывает дробную часть advance при записи PDF `/Widths`: probe на
+/// Liberation Serif дал `а=443`, `б=508`, `е=443`, тогда как округление давало
+/// 444/509/444 и накапливало до 0.23 pt на строку. Другие метрики шрифта
+/// (ascent/FontBBox) по-прежнему округляет `to_thousandths`.
+#[allow(clippy::cast_possible_truncation)] // advance шрифта далёк от i64::MAX
 fn glyph_width(
     glyph_metrics: &skrifa::metrics::GlyphMetrics<'_>,
     glyph: skrifa::GlyphId,
     units_per_em: f32,
 ) -> i64 {
-    to_thousandths(
-        glyph_metrics.advance_width(glyph).unwrap_or(0.0),
-        units_per_em,
-    )
+    (glyph_metrics.advance_width(glyph).unwrap_or(0.0) * 1000.0 / units_per_em) as i64
 }
 
 /// Значение метрики в тысячных em — единице измерения ширин PDF.
@@ -581,6 +584,27 @@ mod tests {
                 .collect::<String>()
         };
         assert_eq!(strip(&extracted), strip(text), "извлечено: {extracted:?}");
+    }
+
+    #[test]
+    fn glyph_advance_uses_lo_truncation_not_font_bbox_rounding() {
+        use skrifa::instance::{LocationRef, Size};
+        use skrifa::{FontRef, MetadataProvider};
+
+        let bytes = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/fonts/fonts/liberationserif-regular.ttf"
+        ));
+        let font = FontRef::new(bytes).expect("Liberation Serif разбирается");
+        let glyph = font.charmap().map('а').expect("кириллическая а есть");
+        let metrics = font.metrics(Size::unscaled(), LocationRef::default());
+        let units_per_em = f32::from(metrics.units_per_em);
+        let glyph_metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
+        let advance = glyph_metrics.advance_width(glyph).expect("advance есть");
+        let scaled = advance * 1000.0 / units_per_em;
+        assert!(scaled > 443.0 && scaled < 444.0, "scaled advance={scaled}");
+        assert!(scaled.fract() >= 0.5, "тест различает round и trunc");
+        assert_eq!(super::glyph_width(&glyph_metrics, glyph, units_per_em), 443);
     }
 
     #[test]

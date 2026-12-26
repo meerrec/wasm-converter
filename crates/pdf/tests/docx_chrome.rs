@@ -147,12 +147,15 @@ fn text_runs(pdf: &Pdf, page: lopdf::ObjectId) -> Vec<(String, String)> {
     let content = pdf.get_page_content(page);
     let text = String::from_utf8_lossy(&content);
 
-    // Операторы `Tf`/`Tj` идут в потоке по порядку; в hex-строке ни `T`, ни
-    // `j` встретиться не могут (это не hex-цифры), поэтому слияние позиций
-    // токенов даёт настоящую последовательность прогонов (приём `tests/docx.rs`).
+    // Операторы `Tf`/`Tj`/`TJ` идут в потоке по порядку; в hex-строке ни `T`,
+    // ни `j`/`J` встретиться не могут (это не hex-цифры), поэтому слияние
+    // позиций токенов даёт настоящую последовательность прогонов (приём
+    // `tests/docx.rs`). `TJ` несёт числовые поправки между hex-строками:
+    // строки склеиваются в один прогон, числа пропускаются.
     let mut events: Vec<(usize, &str)> = Vec::new();
     events.extend(text.match_indices("Tf"));
     events.extend(text.match_indices("Tj"));
+    events.extend(text.match_indices("TJ"));
     events.sort_by_key(|(at, _)| *at);
 
     let mut runs = Vec::new();
@@ -168,20 +171,26 @@ fn text_runs(pdf: &Pdf, page: lopdf::ObjectId) -> Vec<(String, String)> {
             }
             continue;
         }
-        let Some(open) = text[..at].rfind('<') else {
-            continue;
+        // До `Tj` — одна hex-строка, до `TJ` — массив `[<…>число<…>…]`.
+        let start = if token == "TJ" {
+            text[..at].rfind('[').map_or(0, |open| open + 1)
+        } else {
+            text[..at].rfind('<').unwrap_or(0)
         };
-        let Some(close) = text[open..at].find('>') else {
-            continue;
-        };
-        let hex = &text[open + 1..open + close];
+        let segment = &text[start..at];
         let mut decoded = String::new();
-        for pair in hex.as_bytes().chunks(4) {
-            let Ok(code) = u16::from_str_radix(&String::from_utf8_lossy(pair), 16) else {
+        for (open, _) in segment.match_indices('<') {
+            let Some(close) = segment[open..].find('>') else {
                 continue;
             };
-            if let Some(ch) = cmaps.get(&font).and_then(|map| map.get(&code)) {
-                decoded.push(*ch);
+            let hex = &segment[open + 1..open + close];
+            for pair in hex.as_bytes().chunks(4) {
+                let Ok(code) = u16::from_str_radix(&String::from_utf8_lossy(pair), 16) else {
+                    continue;
+                };
+                if let Some(ch) = cmaps.get(&font).and_then(|map| map.get(&code)) {
+                    decoded.push(*ch);
+                }
             }
         }
         runs.push((font.clone(), decoded));
@@ -214,6 +223,7 @@ fn a_table(items: Vec<BlockItem>) -> Table {
             height: None,
             cant_split: false,
             header: false,
+            grid_before: 0,
         }],
         layout: TableLayout::Autofit,
         width: None,
@@ -223,6 +233,7 @@ fn a_table(items: Vec<BlockItem>) -> Table {
         indent: None,
         cell_margins: CellMargins::default(),
         bidi_visual: false,
+        position: None,
     }
 }
 

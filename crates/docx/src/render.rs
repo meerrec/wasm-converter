@@ -318,6 +318,7 @@ fn draw_items(items: &[LayoutItem], viewport: &Viewport, font: StringRef, out: &
                 });
             }
             LayoutItem::Table { cells, .. } => draw_table(cells, viewport, font, out),
+            LayoutItem::Borders(borders) => draw_paragraph_borders(borders, viewport, out),
             LayoutItem::Float(float) => match &float.kind {
                 FloatKind::Image { image_id, .. } => {
                     draw_image(&float.rect, *image_id, viewport, out);
@@ -387,6 +388,44 @@ fn fill_rect(out: &mut DisplayList, x: f32, y: f32, w: f32, h: f32, fill: Color)
         stroke_w: 0.0,
         radius: [0.0; 4],
     });
+}
+
+/// Границы абзаца (`w:pBdr`): горизонтальные линии и вертикальная черта `w:bar`.
+///
+/// Линия рисуется тем же примитивом, что и граница ячейки (`DrawCommand::Line`),
+/// а цвет и толщина — теми же правилами: `auto` — чёрный, толщина уже пришла
+/// в пикселях раскладки из [`crate::layout::borders`].
+fn draw_paragraph_borders(
+    borders: &crate::layout::borders::ParagraphBorderLayout,
+    viewport: &Viewport,
+    out: &mut DisplayList,
+) {
+    for line in &borders.lines {
+        let (x1, y) = to_screen(viewport, line.x1, line.y);
+        let (x2, _) = to_screen(viewport, line.x2, line.y);
+        out.push(DrawCommand::Line {
+            x1,
+            y1: y,
+            x2,
+            y2: y,
+            stroke: text_color(line.color),
+            stroke_w: line.width * viewport.scale,
+            style: doc_converter_render::display_list::LineStyle::Solid,
+        });
+    }
+    if let Some((x, y1, y2, width, color)) = borders.bar {
+        let (x, y1) = to_screen(viewport, x, y1);
+        let (_, y2) = to_screen(viewport, x, y2);
+        out.push(DrawCommand::Line {
+            x1: x,
+            y1,
+            x2: x,
+            y2,
+            stroke: text_color(color),
+            stroke_w: width * viewport.scale,
+            style: doc_converter_render::display_list::LineStyle::Solid,
+        });
+    }
 }
 
 /// Цвет знака: раскладка хранит `w:color` как `RRGGBB`, `DisplayList` ждёт
@@ -756,6 +795,7 @@ mod tests {
             underline: false,
             color: None,
             highlight: Some(0x00FF_FF00),
+            rtl: false,
             paragraph_index: None,
             run_index: None,
         };

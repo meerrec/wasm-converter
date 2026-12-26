@@ -196,6 +196,7 @@ impl PendingTable {
             indent: None,
             cell_margins: CellMargins::default(),
             bidi_visual: false,
+            position: None,
         }
     }
 }
@@ -213,6 +214,7 @@ impl PendingRow {
             height: None,
             cant_split: false,
             header: false,
+            grid_before: 0,
         }
     }
 }

@@ -78,7 +78,8 @@ pub use model::style::{
 };
 pub use model::table::{
     Cell, CellBorders, CellMargins, CellWidth, GridCol, HeightRule, Row, RowHeight, Table,
-    TableBorders, TableLayout, TableLook, TableWidth, VMerge,
+    TableBorders, TableHorizontalAnchor, TableLayout, TableLook, TablePosition,
+    TableVerticalAnchor, TableWidth, VMerge,
 };
 pub use model::{BlockItem, Body, Document, Metadata, Relationships, RunEditError, RunEdits};
 pub use parse::{parse_docx, parse_docx_owned, parse_docx_segmented};

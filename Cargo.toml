@@ -116,3 +116,11 @@ codegen-units = 1
 opt-level     = "s"
 panic         = "abort"
 strip         = "symbols"
+
+# Пакетная раскладка DOCX и конвертер ODF — основной вклад в рост кода wasm-модулей
+# docx/odt/ods; сжимаем их код, сохраняя глобальные бюджеты `.size-limit.mjs`.
+[profile.release.package.doc-converter-docx]
+opt-level = "z"
+
+[profile.release.package.doc-converter-odf]
+opt-level = "z"

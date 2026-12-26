@@ -566,10 +566,12 @@ mod tests {
         assert_eq!(paginator.current_page().number, 1);
         assert!((paginator.current_page().width - twips_to_px(Twips::new(11_906))).abs() < 0.01);
         assert!((paginator.current_page().height - twips_to_px(Twips::new(16_838))).abs() < 0.01);
-        assert!((paginator.content_left() - MARGIN_PX).abs() < 0.01);
+        assert!((paginator.content_left() - (MARGIN_PX + twips_to_px(Twips::new(2)))).abs() < 0.01);
         assert!((paginator.content_top() - MARGIN_PX).abs() < 0.01);
         assert!(
-            (paginator.content_width() - (twips_to_px(Twips::new(11_906)) - 2.0 * MARGIN_PX)).abs()
+            (paginator.content_width()
+                - (twips_to_px(Twips::new(11_906)) - 2.0 * MARGIN_PX + twips_to_px(Twips::new(1))))
+            .abs()
                 < 0.01
         );
         assert!(
@@ -610,7 +612,7 @@ mod tests {
         for page in &pages {
             assert!((page.width - twips_to_px(Twips::new(11_906))).abs() < 0.01);
             assert!((page.height - twips_to_px(Twips::new(16_838))).abs() < 0.01);
-            assert!((page.margins.left - MARGIN_PX).abs() < 0.01);
+            assert!((page.margins.left - (MARGIN_PX + twips_to_px(Twips::new(2)))).abs() < 0.01);
             assert!((page.margins.top - MARGIN_PX).abs() < 0.01);
             assert!((page.margins.bottom - MARGIN_PX).abs() < 0.01);
         }
@@ -647,10 +649,13 @@ mod tests {
             "ширина берётся из новой секции"
         );
         assert!((paginator.current_page().height - twips_to_px(Twips::new(11_906))).abs() < 0.01);
-        assert!((paginator.content_left() - 48.0).abs() < 0.01);
+        assert!((paginator.content_left() - (48.0 + twips_to_px(Twips::new(2)))).abs() < 0.01);
         assert!((paginator.content_top() - 48.0).abs() < 0.01);
         assert!(
-            (paginator.content_width() - (twips_to_px(Twips::new(16_838)) - 96.0)).abs() < 0.01
+            (paginator.content_width()
+                - (twips_to_px(Twips::new(16_838)) - 96.0 + twips_to_px(Twips::new(1))))
+            .abs()
+                < 0.01
         );
         assert!(
             (paginator.content_bottom() - (twips_to_px(Twips::new(11_906)) - 48.0)).abs() < 0.01
@@ -787,7 +792,7 @@ mod tests {
             "ширина берётся из новой секции"
         );
         assert!((paginator.current_page().height - twips_to_px(Twips::new(11_906))).abs() < 0.01);
-        assert!((paginator.content_left() - 48.0).abs() < 0.01);
+        assert!((paginator.content_left() - (48.0 + twips_to_px(Twips::new(2)))).abs() < 0.01);
         assert_eq!(
             paginator.current_section().page_size.width.value(),
             16_838,

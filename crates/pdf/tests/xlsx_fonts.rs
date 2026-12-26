@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use doc_converter_pdf::{PdfExporter, PdfOptions};
+use doc_converter_render::font::FontFaceKey;
 use doc_converter_xlsx::{
     Cell, CellFormat, CellValue, Font, SharedStrings, Sheet, SheetContent, SheetState, StyleTable,
     Theme, Workbook, WorksheetBuilder, WorksheetMeta,
@@ -51,7 +52,7 @@ fn workbook(rows: &[(&str, &str)]) -> Workbook {
     )
 }
 
-fn export_sheet(book: &Workbook, fonts: &[(String, Vec<u8>)]) -> Vec<u8> {
+fn export_sheet(book: &Workbook, fonts: &[(String, FontFaceKey, Vec<u8>)]) -> Vec<u8> {
     PdfExporter::new(PdfOptions::default())
         .export_xlsx_sheet_with_fonts(book, 0, fonts)
         .expect("лист с гарнитурами экспортируется")
@@ -228,10 +229,12 @@ fn same_face_families_have_separate_subsets_and_exact_run_mapping() {
     let fonts = vec![
         (
             "First Family".to_owned(),
+            FontFaceKey::REGULAR,
             runtime_font("liberationsans-regular.ttf"),
         ),
         (
             "Second Family".to_owned(),
+            FontFaceKey::REGULAR,
             runtime_font("liberationserif-regular.ttf"),
         ),
     ];
@@ -277,8 +280,8 @@ fn real_noto_cjk_files_embed_and_preserve_their_own_text() {
         .export_xlsx_book_with_fonts(
             &book,
             &[
-                ("Microsoft YaHei".to_owned(), sans),
-                ("NSimSun".to_owned(), serif),
+                ("Microsoft YaHei".to_owned(), FontFaceKey::REGULAR, sans),
+                ("NSimSun".to_owned(), FontFaceKey::REGULAR, serif),
             ],
         )
         .expect("CJK-книга экспортируется");
@@ -305,6 +308,7 @@ fn unknown_family_uses_default_even_when_custom_sorts_before_carlito() {
         &book,
         &[(
             "Aaaa Registered".to_owned(),
+            FontFaceKey::REGULAR,
             runtime_font("liberationmono-regular.ttf"),
         )],
     );
@@ -361,7 +365,11 @@ fn empty_font_list_is_byte_identical_to_every_legacy_xlsx_path() {
 fn invalid_extra_font_is_an_error() {
     let book = workbook(&[("Broken", "текст")]);
     let error = PdfExporter::new(PdfOptions::default())
-        .export_xlsx_sheet_with_fonts(&book, 0, &[("Broken".to_owned(), vec![0, 1, 2, 3])])
+        .export_xlsx_sheet_with_fonts(
+            &book,
+            0,
+            &[("Broken".to_owned(), FontFaceKey::REGULAR, vec![0, 1, 2, 3])],
+        )
         .expect_err("битые байты не пропускаются");
     assert!(
         error.to_string().contains("invalid font data"),

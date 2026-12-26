@@ -36,6 +36,7 @@ pub use options::*;
 use std::io::Write;
 
 use doc_converter_core::Result;
+use doc_converter_render::font::FontFaceKey;
 
 /// Ошибка PDF-экспорта.
 ///
@@ -106,7 +107,7 @@ impl PdfExporter {
     pub fn export_docx_with_fonts(
         &mut self,
         doc: &doc_converter_docx::Document,
-        extra_fonts: &[(String, Vec<u8>)],
+        extra_fonts: &[(String, FontFaceKey, Vec<u8>)],
     ) -> Result<Vec<u8>> {
         docx::export(doc, &self.opts, extra_fonts)
             .map_err(|err| doc_converter_core::Error::Export(format!("pdf: {err}")))
@@ -151,7 +152,7 @@ impl PdfExporter {
         &mut self,
         wb: &doc_converter_xlsx::Workbook,
         sheet: usize,
-        extra_fonts: &[(String, Vec<u8>)],
+        extra_fonts: &[(String, FontFaceKey, Vec<u8>)],
     ) -> Result<Vec<u8>> {
         painter::export_with_fonts(wb, sheet, &self.opts, extra_fonts)
             .map_err(|err| doc_converter_core::Error::Export(format!("pdf: {err}")))
@@ -196,7 +197,7 @@ impl PdfExporter {
         &mut self,
         wb: &doc_converter_xlsx::Workbook,
         sheet: usize,
-        extra_fonts: &[(String, Vec<u8>)],
+        extra_fonts: &[(String, FontFaceKey, Vec<u8>)],
         out: &mut W,
     ) -> Result<()> {
         painter::export_to_with_fonts(wb, sheet, &self.opts, extra_fonts, out)
@@ -236,7 +237,7 @@ impl PdfExporter {
     pub fn export_xlsx_book_with_fonts(
         &mut self,
         wb: &doc_converter_xlsx::Workbook,
-        extra_fonts: &[(String, Vec<u8>)],
+        extra_fonts: &[(String, FontFaceKey, Vec<u8>)],
     ) -> Result<Vec<u8>> {
         let mut pdf = Vec::new();
         painter::export_book_to(wb, &[], &self.opts, extra_fonts, &mut pdf)
@@ -271,7 +272,7 @@ impl PdfExporter {
     pub fn export_xlsx_book_to_with_fonts<W: Write>(
         &mut self,
         wb: &doc_converter_xlsx::Workbook,
-        extra_fonts: &[(String, Vec<u8>)],
+        extra_fonts: &[(String, FontFaceKey, Vec<u8>)],
         out: &mut W,
     ) -> Result<()> {
         painter::export_book_to(wb, &[], &self.opts, extra_fonts, out)

@@ -166,6 +166,15 @@ impl RowHeights {
         Some(if entry.hidden { 0.0 } else { entry.height })
     }
 
+    /// Запись строки, если она есть: высота, `customHeight`, скрытость.
+    #[must_use]
+    pub fn entry_of(&self, row: u32) -> Option<RowHeight> {
+        self.rows
+            .binary_search_by_key(&row, |r| r.row)
+            .ok()
+            .and_then(|i| self.rows.get(i).copied())
+    }
+
     /// Скрыта ли строка.
     #[must_use]
     pub fn is_hidden(&self, row: u32) -> bool {
@@ -261,11 +270,26 @@ impl SheetDims {
     }
 
     /// Высота строки в пунктах: своя, если объявлена, иначе общая.
+    ///
+    /// `<row ht="…">` без `customHeight` — не заданная пользователем высота,
+    /// а автоподбор записавшего приложения: `LibreOffice` такую строку
+    /// пересчитывает по шрифту ячеек и печатает высотой по умолчанию листа.
+    /// Книга 1.13.1 записана с `ht="15.75"` (метрика Calibri 11), а кодовые
+    /// листы набраны Times New Roman 12: LO печатает их с шагом 15 pt
+    /// (`defaultRowHeight`), а не 15,75. Поэтому непользовательская `ht`
+    /// приводится к умолчанию листа; `customHeight="1"` сохраняет высоту.
     #[must_use]
     pub fn row_height(&self, row: u32) -> f32 {
-        self.rows
-            .height_of(row)
-            .unwrap_or_else(|| self.format.effective_row_height())
+        let default = self.format.effective_row_height();
+        self.rows.entry_of(row).map_or(default, |entry| {
+            if entry.hidden {
+                0.0
+            } else if entry.custom {
+                entry.height
+            } else {
+                default
+            }
+        })
     }
 }
 
@@ -503,8 +527,29 @@ mod tests {
             rows,
             ..SheetDims::default()
         };
-        assert_eq!(dims.row_height(5), 30.0);
+        // `ht` без `customHeight` — автоподбор: печатается высотой по умолчанию.
+        assert_eq!(dims.row_height(5), DEFAULT_ROW_HEIGHT);
         assert_eq!(dims.row_height(2), DEFAULT_ROW_HEIGHT);
+        assert_eq!(dims.row_height(1), 0.0);
+    }
+
+    #[test]
+    fn non_custom_row_height_falls_back_to_sheet_default() {
+        // Книга 1.13.1: кодовые листы записаны `ht="15.75"` (метрика Calibri 11)
+        // без `customHeight`, ячейки — Times New Roman 12; `LibreOffice` печатает
+        // их с шагом 15 pt (`defaultRowHeight`), а не 15,75.
+        let mut rows = RowHeights::default();
+        rows.push(read_row(0, &attrs(r#"ht="15.75""#)).unwrap());
+        rows.push(read_row(1, &attrs(r#"ht="62.25" customHeight="1""#)).unwrap());
+        rows.sort();
+        let dims = SheetDims {
+            rows,
+            format: read_format(&attrs(r#"defaultRowHeight="15""#)),
+            ..SheetDims::default()
+        };
+        assert_eq!(dims.row_height(0), 15.0);
+        assert_eq!(dims.row_height(1), 62.25);
+        assert_eq!(dims.row_height(2), 15.0);
     }
 
     #[test]

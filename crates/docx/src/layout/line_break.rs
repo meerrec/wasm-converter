@@ -13,7 +13,7 @@
 use std::ops::Range;
 
 use doc_converter_render::{
-    font::{FontId, FontRegistry},
+    font::{FontFaceKey, FontId, FontRegistry},
     text_measure,
 };
 
@@ -55,6 +55,8 @@ pub struct MetricSpan {
     pub font_id: FontId,
     /// Кегль отрезка в полупунктах.
     pub size: HalfPoint,
+    /// Начертание отрезка: полужирный и курсив — отдельные файлы шрифта.
+    pub face: FontFaceKey,
 }
 
 /// Строка после переноса составного текста.
@@ -111,8 +113,27 @@ impl<'a> LineBreaker<'a> {
         font_id: FontId,
         font_size_half_points: HalfPoint,
     ) -> f32 {
+        self.measure_text_face(text, font_id, FontFaceKey::REGULAR, font_size_half_points)
+    }
+
+    /// [`Self::measure_text`] лицом конкретного начертания.
+    ///
+    /// Полужирный файл шире обычного, и `LibreOffice` переносит строку по нему:
+    /// без лица ширина полужирной строки занижена, и в неё влезает лишнее слово.
+    #[must_use]
+    pub fn measure_text_face(
+        &mut self,
+        text: &str,
+        font_id: FontId,
+        face: FontFaceKey,
+        font_size_half_points: HalfPoint,
+    ) -> f32 {
         let size_px = half_points_to_px(font_size_half_points.value());
-        text_measure::measure_text(self.fonts, font_id, size_px, text)
+        // `w:softHyphen` не занимает места внутри слова. Если перенос состоится,
+        // ширина видимого дефиса добавляется на границе строки отдельно.
+        text.split('\u{00AD}')
+            .map(|part| text_measure::measure_text_face(self.fonts, font_id, face, size_px, part))
+            .sum()
     }
 
     /// Ширина диапазона составного текста: сумма ширин его частей.
@@ -133,7 +154,7 @@ impl<'a> LineBreaker<'a> {
             if start >= end {
                 continue;
             }
-            width += self.measure_text(&text[start..end], span.font_id, span.size);
+            width += self.measure_text_face(&text[start..end], span.font_id, span.face, span.size);
         }
         width
     }
@@ -170,7 +191,9 @@ impl<'a> LineBreaker<'a> {
     ///
     /// Правила переноса — те же, что у [`text_measure::break_lines`]: слова не
     /// разрываются, слишком широкое слово режется по символам, `\n` форсирует
-    /// разрыв, пробелы по краям строки в диапазон не входят.
+    /// разрыв. Пробелы в конце строки в диапазон не входят; начальные пробелы
+    /// абзаца сохраняются, поскольку `xml:space="preserve"` использует их для
+    /// горизонтального позиционирования текста.
     ///
     /// `limit` ограничивает число строк: первую строку абзаца отрезают своей,
     /// более узкой полосой набора (`w:firstLine`/`w:hanging`), и остальной текст
@@ -179,6 +202,7 @@ impl<'a> LineBreaker<'a> {
     /// # Panics
     /// Паникует, если `from` не совпадает с границей символа UTF-8.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn break_spanned(
         &mut self,
         text: &str,
@@ -186,19 +210,35 @@ impl<'a> LineBreaker<'a> {
         max_width: f32,
         from: usize,
         limit: Option<usize>,
+        tab_gaps: Option<&[Range<usize>]>,
     ) -> Vec<SpannedLine> {
         let mut lines = Vec::new();
         if spans.is_empty() || from >= text.len() || max_width <= 0.0 {
             return lines;
         }
 
-        // Байтовый диапазон собираемой строки: от первого символа первого слова
-        // до последнего символа последнего; пробелы в диапазон не входят.
+        // Байтовый диапазон собираемой строки: пробелы в конце не входят, но
+        // начальные пробелы абзаца — часть текста и его ширины. LibreOffice и
+        // Word сохраняют их у `xml:space="preserve"`; формы используют такой
+        // отступ вместо `w:ind`.
         let mut line_start: Option<usize> = None;
         let mut line_end = 0usize;
         let mut line_width = 0.0;
+        let mut compressible_width = 0.0;
 
         let mut byte = from;
+        if from == 0 {
+            let leading_end = text
+                .char_indices()
+                .find_map(|(index, ch)| (ch == '\n' || !ch.is_whitespace()).then_some(index))
+                .unwrap_or(text.len());
+            if leading_end > 0 {
+                line_start = Some(0);
+                line_end = leading_end;
+                line_width = self.measure_spanned(text, spans, 0..leading_end);
+                byte = leading_end;
+            }
+        }
         while byte < text.len() {
             let ch = text[byte..]
                 .chars()
@@ -213,6 +253,7 @@ impl<'a> LineBreaker<'a> {
                     }
                 }
                 line_width = 0.0;
+                compressible_width = 0.0;
                 continue;
             }
             if ch.is_whitespace() {
@@ -220,15 +261,17 @@ impl<'a> LineBreaker<'a> {
                 continue;
             }
 
-            // Слово — до первого пробела или перевода строки.
+            // Слово — до пробела, перевода строки или мягкого переноса.
+            // Мягкий перенос становится отдельной нулевой по ширине частью:
+            // если следующая часть не поместится, строка закончится на нём.
             let word_start = byte;
             let mut word_end = byte + ch.len_utf8();
-            while word_end < text.len() {
+            while ch != '\u{00AD}' && word_end < text.len() {
                 let next = text[word_end..]
                     .chars()
                     .next()
                     .expect("byte is a char boundary");
-                if next.is_whitespace() {
+                if next.is_whitespace() || next == '\u{00AD}' {
                     break;
                 }
                 word_end += next.len_utf8();
@@ -259,16 +302,28 @@ impl<'a> LineBreaker<'a> {
                     // Пробелы и табуляции между словами занимают место в строке:
                     // их ширина — часть суммарной.
                     let gap = self.measure_spanned(text, spans, line_end..word_start);
-                    if line_width + gap + width <= max_width {
-                        line_width += gap + width;
+                    let gap_compressible = tab_gaps.map_or(0.0, |gaps| {
+                        self.compressible_space_width(text, spans, line_end..word_start, gaps)
+                    });
+                    let candidate_width = line_width + gap + width;
+                    let compression = (compressible_width + gap_compressible) * 0.25;
+                    if candidate_width <= max_width + compression {
+                        line_width = candidate_width;
                         line_end = word_end;
+                        compressible_width += gap_compressible;
                     } else {
-                        lines.push(Self::spanned_line(spans, start..line_end, line_width));
+                        let hyphen = self.discretionary_hyphen_width(text, spans, start..line_end);
+                        lines.push(Self::spanned_line(
+                            spans,
+                            start..line_end,
+                            line_width + hyphen,
+                        ));
                         if limit.is_some_and(|limit| lines.len() >= limit) {
                             return lines;
                         }
                         line_start = None;
                         line_width = 0.0;
+                        compressible_width = 0.0;
                         if fits {
                             line_start = Some(word_start);
                             line_end = word_end;
@@ -290,6 +345,66 @@ impl<'a> LineBreaker<'a> {
             lines.push(Self::spanned_line(spans, start..line_end, line_width));
         }
         lines
+    }
+
+    /// Ширина обычных пробелов промежутка, исключая диапазоны табуляций.
+    fn compressible_space_width(
+        &mut self,
+        text: &str,
+        spans: &[MetricSpan],
+        range: Range<usize>,
+        tab_gaps: &[Range<usize>],
+    ) -> f32 {
+        let mut width = 0.0;
+        let mut cursor = range.start;
+        for tab in tab_gaps {
+            let start = tab.start.max(range.start).min(range.end);
+            let end = tab.end.max(range.start).min(range.end);
+            if start >= end {
+                continue;
+            }
+            width += self.measure_spaces_only(text, spans, cursor..start);
+            cursor = end;
+        }
+        width + self.measure_spaces_only(text, spans, cursor..range.end)
+    }
+
+    /// Ширина диапазона, если он состоит только из обычных пробелов.
+    fn measure_spaces_only(
+        &mut self,
+        text: &str,
+        spans: &[MetricSpan],
+        range: Range<usize>,
+    ) -> f32 {
+        if range.start < range.end && text[range.clone()].chars().all(|ch| ch == ' ') {
+            self.measure_spanned(text, spans, range)
+        } else {
+            0.0
+        }
+    }
+
+    /// Ширина видимого дефиса, если диапазон заканчивается `w:softHyphen`.
+    /// В самом тексте остаётся символ U+00AD: шрифт рисует его дефисом на
+    /// границе, а внутри строки его нулевая ширина не влияет на перенос.
+    fn discretionary_hyphen_width(
+        &mut self,
+        text: &str,
+        spans: &[MetricSpan],
+        range: Range<usize>,
+    ) -> f32 {
+        if !text
+            .get(range.clone())
+            .is_some_and(|part| part.ends_with('\u{00AD}'))
+        {
+            return 0.0;
+        }
+        let position = range.end - '\u{00AD}'.len_utf8();
+        spans
+            .iter()
+            .find(|span| span.range.contains(&position))
+            .map_or(0.0, |span| {
+                self.measure_text_face("-", span.font_id, span.face, span.size)
+            })
     }
 
     /// Собрать строку: диапазон, измеренную ширину, наибольший кегль и его шрифт.
@@ -338,42 +453,43 @@ impl<'a> LineBreaker<'a> {
         }
     }
 
-    /// Высота строки по метрикам шрифта: внешние границы плюс межстрочный
-    /// зазор — то, чем «одинарный» интерлиньяж считает Word и `LibreOffice`.
-    ///
-    /// Метрики отдаёт [`FontRegistry::measure`] (skrifa): для Carlito это
-    /// 2500/2048 em ≈ 1.22 кегля. Коэффициент 1.2, стоявший здесь раньше,
-    /// систематически занижал строку: на таблицах с сеткой строки разъезжались
-    /// с эталоном на ~0.2 pt на строку (`tables/long_table.docx`).
+    /// Высота строки «одинарный» интерлиньяж в пикселях раскладки по модели
+    /// `LibreOffice` Writer: reference device `MSO1` (`8640` dpi, `MapTwip`) с
+    /// раздельными округлениями метрик до пикселей и twips
+    /// ([`FontRegistry::mso1_line_metrics`]).
     #[must_use]
     pub fn line_height(&mut self, font_id: FontId, font_size_half_points: HalfPoint) -> f32 {
-        let size_px = half_points_to_px(font_size_half_points.value());
-        self.fonts.measure(font_id, size_px, "").line_height
+        mso1_twips_px(self.single_line_twips(font_id, font_size_half_points))
     }
 
-    /// Вычислить высоту строки с учётом межстрочного интервала.
-    ///
-    /// # Arguments
-    /// * `font_id` - шрифт строки
-    /// * `font_size_half_points` - размер шрифта
-    /// * `line_spacing` - межстрочный интервал в 240-х долях (None = 1.0, Some(240) = 1.0, Some(480) = 2.0)
+    /// Одинарный интерлиньяж Writer в целых twips из общего API реестра
+    /// (`text_height_twips + line_gap_twips`, поле `height_twips`).
+    fn single_line_twips(&self, font_id: FontId, size: HalfPoint) -> i32 {
+        let size_twips = size.value() * 10;
+        if size_twips <= 0 {
+            return 0;
+        }
+        self.fonts
+            .mso1_line_metrics(font_id, FontFaceKey::REGULAR, size_twips)
+            .height_twips
+    }
+
+    /// Высота строки по множителю `w:line` в 240-х долях: множитель применяется
+    /// к целочисленному одинарному интерлиньяжу по правилу `CalcRealHeight`.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
     pub fn line_height_with_spacing(
         &mut self,
         font_id: FontId,
         font_size_half_points: HalfPoint,
         line_spacing: Option<i32>,
     ) -> f32 {
-        let base_height = self.line_height(font_id, font_size_half_points);
-
+        let single_twips = self.single_line_twips(font_id, font_size_half_points);
         match line_spacing {
             Some(spacing) => {
-                // spacing в 240-х долях: 240 = 1.0x
-                let spacing_multiplier = f64::from(spacing) / 240.0;
-                base_height * spacing_multiplier.max(1.0) as f32
+                let line_240 = i64::from(spacing).max(240);
+                mso1_twips_px(auto_line_twips_240(single_twips, line_240))
             }
-            None => base_height,
+            None => mso1_twips_px(single_twips),
         }
     }
 
@@ -383,23 +499,51 @@ impl<'a> LineBreaker<'a> {
     /// базового интерлиньяжа, `Exact`/`AtLeast` — пиксели.
     #[must_use]
     pub fn line_height_for(&mut self, font_id: FontId, size: HalfPoint, rule: LineRule) -> f32 {
-        let base_height = self.line_height(font_id, size);
-
         match rule {
-            LineRule::Single => base_height,
-            LineRule::Auto(multiplier) => base_height * multiplier,
+            LineRule::Single => self.line_height(font_id, size),
+            LineRule::Auto(multiplier) => {
+                let single_twips = self.single_line_twips(font_id, size);
+                mso1_twips_px(auto_line_twips(single_twips, multiplier))
+            }
             LineRule::Exact(height) => {
                 // Ноль в `Exact` — испорченный документ: строка нулевой высоты
                 // схлопнула бы весь абзац, поэтому базовый интервал.
                 if height > 0.0 {
                     height
                 } else {
-                    base_height
+                    self.line_height(font_id, size)
                 }
             }
-            LineRule::AtLeast(height) => base_height.max(height),
+            LineRule::AtLeast(height) => self.line_height(font_id, size).max(height),
         }
     }
+}
+
+/// Twips в одном пикселе раскладки (96 dpi): `1440 / 96 = 15`.
+const TWIPS_PER_PX: f32 = 15.0;
+
+/// Перевод целых twips в пиксели раскладки точным делением на `15`.
+#[allow(clippy::cast_precision_loss)]
+fn mso1_twips_px(twips: i32) -> f32 {
+    twips as f32 / TWIPS_PER_PX
+}
+
+/// Высота строки `Auto` (`w:lineRule="auto"`) в целых twips по C++ `CalcRealHeight`:
+/// `H + (line_240 − 240) * H / 240` с целочисленным делением к нулю. Множитель из
+/// каскада равен `line / 240`, поэтому `line_240` восстанавливается точно.
+#[must_use]
+pub(crate) fn auto_line_twips(single_twips: i32, multiplier: f32) -> i32 {
+    #[allow(clippy::cast_possible_truncation)]
+    let line_240 = (f64::from(multiplier) * 240.0).round() as i64;
+    auto_line_twips_240(single_twips, line_240)
+}
+
+/// Тот же расчёт по целому `w:line` в 240-х долях без промежуточного `f32`.
+#[must_use]
+fn auto_line_twips_240(single_twips: i32, line_240: i64) -> i32 {
+    let h = i64::from(single_twips);
+    let auto = h + (line_240 - 240) * h / 240;
+    i32::try_from(auto).unwrap_or(single_twips)
 }
 
 /// Преобразовать полупункты в пиксели: 1 pt = 1/72 дюйма, 1 px = 1/96 дюйма.
@@ -419,10 +563,37 @@ pub fn half_points_to_px(half_points: i32) -> f32 {
 /// иначе крупное слово провалилось бы в высоту соседей. Диапазон без спанов
 /// (пустая строка) даёт нулевой кегль — высоту ей считать не по чему.
 #[must_use]
-fn largest_span(spans: &[MetricSpan], range: &Range<usize>) -> (HalfPoint, Option<FontId>) {
+pub(crate) fn largest_span(
+    spans: &[MetricSpan],
+    range: &Range<usize>,
+) -> (HalfPoint, Option<FontId>) {
     let span = spans
         .iter()
         .filter(|span| span.range.start < range.end && range.start < span.range.end)
+        .max_by_key(|span| span.size.value());
+    span.map_or((HalfPoint::new(0), None), |span| {
+        (span.size, Some(span.font_id))
+    })
+}
+
+/// Наибольший кегль среди спанов с видимыми (не пробельными) знаками в диапазоне.
+///
+/// `LibreOffice` не увеличивает высоту строки и не сдвигает базовую линию из-за
+/// отдельного пробельного прогона другого кегля или отметки абзаца: в формах
+/// поля между подчёркнутыми фрагментами часто набраны пробелами большего кегля.
+#[must_use]
+pub(crate) fn largest_text_span(
+    text: &str,
+    spans: &[MetricSpan],
+    range: &Range<usize>,
+) -> (HalfPoint, Option<FontId>) {
+    let span = spans
+        .iter()
+        .filter(|span| {
+            let start = span.range.start.max(range.start);
+            let end = span.range.end.min(range.end);
+            start < end && text[start..end].chars().any(|ch| !ch.is_whitespace())
+        })
         .max_by_key(|span| span.size.value());
     span.map_or((HalfPoint::new(0), None), |span| {
         (span.size, Some(span.font_id))
@@ -484,22 +655,26 @@ mod tests {
     fn line_height_follows_the_rule() {
         let mut fonts = FontRegistry::new(64);
         let mut breaker = LineBreaker::new(&mut fonts, DEFAULT_FONT_ID);
-        // 12 pt = 16 px раскладки; базовый интерлиньяж Carlito — 2500/2048 em
-        // (внешние границы плюс межстрочный зазор из метрик шрифта).
         let size = HalfPoint::new(24);
-        let base = 16.0 * 2500.0 / 2048.0;
+
+        let single = breaker.line_height_for(DEFAULT_FONT_ID, size, LineRule::Single);
+        // Одинарный интерлиньяж лежит на сетке целых twips (1 twip = 1/15 px) и
+        // близок к метрической высоте Carlito 2500/2048 em.
+        assert_px(single * 15.0, (single * 15.0).round());
+        let raw_base = 16.0 * 2500.0 / 2048.0;
+        assert!(
+            (single - raw_base).abs() < 0.08,
+            "single={single} raw={raw_base}"
+        );
+        let single_twips = single * 15.0;
 
         assert_px(
-            breaker.line_height_for(DEFAULT_FONT_ID, size, LineRule::Single),
-            base,
-        );
-        assert_px(
             breaker.line_height_for(DEFAULT_FONT_ID, size, LineRule::Auto(2.0)),
-            base * 2.0,
+            (single_twips * 2.0).floor() / 15.0,
         );
         assert_px(
             breaker.line_height_for(DEFAULT_FONT_ID, size, LineRule::Auto(1.0)),
-            base,
+            single,
         );
         assert_px(
             breaker.line_height_for(DEFAULT_FONT_ID, size, LineRule::Exact(24.0)),
@@ -507,7 +682,7 @@ mod tests {
         );
         assert_px(
             breaker.line_height_for(DEFAULT_FONT_ID, size, LineRule::AtLeast(10.0)),
-            base,
+            single,
         );
         assert_px(
             breaker.line_height_for(DEFAULT_FONT_ID, size, LineRule::AtLeast(30.0)),
@@ -515,8 +690,91 @@ mod tests {
         );
         assert_px(
             breaker.line_height_for(DEFAULT_FONT_ID, size, LineRule::Exact(0.0)),
-            base,
+            single,
         );
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn mso1_line_metrics_match_lo_37_and_out_of_sample_12() {
+        // Измеренный широкий пробник LO (`sizeswide`, 37 кеглей hp = 12..48, шаг 0.5 pt).
+        const SINGLE_LO: [i32; 37] = [
+            138, 150, 161, 172, 184, 195, 207, 219, 231, 242, 253, 265, 276, 288, 299, 311, 322,
+            333, 345, 356, 368, 379, 392, 403, 414, 426, 437, 449, 460, 472, 483, 494, 506, 517,
+            529, 541, 552,
+        ];
+        const AUTO_LO: [i32; 37] = [
+            165, 180, 193, 206, 220, 234, 248, 262, 277, 290, 303, 318, 331, 345, 358, 373, 386,
+            399, 414, 427, 441, 454, 470, 483, 496, 511, 524, 538, 552, 566, 579, 592, 607, 620,
+            634, 649, 662,
+        ];
+        // Независимый out-of-sample пробник (12 кеглей из report источника LO).
+        const OOS: [(i32, i32); 12] = [
+            (2, 23),
+            (5, 57),
+            (9, 104),
+            (11, 127),
+            (13, 150),
+            (23, 265),
+            (27, 311),
+            (41, 472),
+            (49, 564),
+            (53, 610),
+            (61, 702),
+            (71, 816),
+        ];
+        const FONT_PATHS: [&str; 3] = [
+            "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/LiberationSerif-Regular.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+            "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
+        ];
+
+        let mut fonts = FontRegistry::new(64);
+        // Проверка на дефолтном лице выполняется в любой среде (CI без LO тоже).
+        {
+            let mut breaker = LineBreaker::new(&mut fonts, DEFAULT_FONT_ID);
+            let h = breaker.single_line_twips(DEFAULT_FONT_ID, HalfPoint::new(22));
+            assert!(h > 0);
+            assert_px(
+                breaker.line_height_for(DEFAULT_FONT_ID, HalfPoint::new(22), LineRule::Single),
+                h as f32 / 15.0,
+            );
+        }
+
+        // C++ trunc к нулю для p < 100 (не floor отрицательного остатка).
+        assert_eq!(auto_line_twips(231, 0.95), 220);
+        assert_eq!(auto_line_twips(231, 1.2), 277);
+
+        let bytes = FONT_PATHS.into_iter().find_map(|p| std::fs::read(p).ok());
+        let Some(bytes) = bytes else {
+            // Лицо Liberation недоступно в этой среде — проверка на дефолте уже выполнена выше.
+            return;
+        };
+        let id = fonts
+            .register_face("Times New Roman", FontFaceKey::REGULAR, bytes)
+            .expect("валидный TTF Liberation Serif");
+
+        let ten = fonts.mso1_line_metrics(id, FontFaceKey::REGULAR, 200);
+        assert_eq!(ten.ascent_twips, 178);
+        assert_eq!(ten.text_height_twips, 222);
+        assert_eq!(ten.line_gap_twips, 9);
+        assert_eq!(ten.height_twips, 231);
+
+        let mut breaker = LineBreaker::new(&mut fonts, id);
+        for (idx, hp) in (12..=48).enumerate() {
+            let size = HalfPoint::new(hp);
+            let got_single = breaker.line_height_for(id, size, LineRule::Single);
+            assert_px(got_single, SINGLE_LO[idx] as f32 / 15.0);
+            let got_auto = breaker.line_height_for(id, size, LineRule::Auto(1.2));
+            assert_px(got_auto, AUTO_LO[idx] as f32 / 15.0);
+        }
+
+        for (hp, expected_twips) in OOS {
+            assert_px(
+                breaker.line_height_for(id, HalfPoint::new(hp), LineRule::Single),
+                expected_twips as f32 / 15.0,
+            );
+        }
     }
 
     #[test]
@@ -556,5 +814,68 @@ mod tests {
 
         let lines = breaker.break_lines(text, DEFAULT_FONT_ID, HalfPoint::new(24), width_2_words);
         assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    fn soft_hyphen_breaks_a_word_with_a_visible_hyphen() {
+        let text = "протя\u{00AD}женности";
+        let size = HalfPoint::new(20);
+        let mut fonts = FontRegistry::new(64);
+        let mut breaker = LineBreaker::new(&mut fonts, DEFAULT_FONT_ID);
+        let spans = vec![MetricSpan {
+            range: 0..text.len(),
+            font_id: DEFAULT_FONT_ID,
+            size,
+            face: FontFaceKey::REGULAR,
+        }];
+        let prefix_width = breaker.measure_spanned(text, &spans, 0.."протя".len())
+            + breaker.measure_text("-", DEFAULT_FONT_ID, size);
+        let whole_width = breaker.measure_spanned(text, &spans, 0..text.len());
+
+        let lines = breaker.break_spanned(
+            text,
+            &spans,
+            f32::midpoint(prefix_width, whole_width),
+            0,
+            None,
+            None,
+        );
+
+        assert_eq!(lines.len(), 2);
+        assert_eq!(&text[lines[0].range.clone()], "протя\u{00AD}");
+        assert_px(lines[0].width, prefix_width);
+    }
+
+    #[test]
+    fn line_height_size_ignores_whitespace_only_spans() {
+        let text = "x  y";
+        let spans = [
+            MetricSpan {
+                range: 0..1,
+                font_id: DEFAULT_FONT_ID,
+                face: FontFaceKey::REGULAR,
+                size: HalfPoint::new(20),
+            },
+            MetricSpan {
+                range: 1..3,
+                font_id: DEFAULT_FONT_ID,
+                face: FontFaceKey::REGULAR,
+                size: HalfPoint::new(24),
+            },
+            MetricSpan {
+                range: 3..4,
+                font_id: DEFAULT_FONT_ID,
+                face: FontFaceKey::REGULAR,
+                size: HalfPoint::new(18),
+            },
+        ];
+        assert_eq!(
+            largest_text_span(text, &spans, &(0..4)).0,
+            HalfPoint::new(20)
+        );
+        assert_eq!(
+            largest_text_span(text, &spans, &(1..3)).0,
+            HalfPoint::new(0)
+        );
     }
 }

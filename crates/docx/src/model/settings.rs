@@ -124,6 +124,9 @@ pub struct CompatSettings {
     pub use_single_border_for_contiguous_cells: bool,
     /// Флаги `w:compat` перекрывают свойства табличного стиля.
     pub compat_setting_override_table_style: bool,
+    /// Режим совместимости `compatSetting[@w:name="compatibilityMode"]` (`w:val`),
+    /// влияет на позиционирование таблиц верхнего уровня в `LibreOffice`.
+    pub compatibility_mode: Option<u32>,
     /// Нераспознанные флаги: (локальное имя, XML элемента).
     pub unknown: Vec<(String, String)>,
 }

@@ -10,16 +10,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use doc_converter_docx::layout::{
-    half_points_to_px, layout_document, LayoutItem, LayoutOptions, Page, PageLayout,
-    TableCellLayout, VAlign,
+    layout_document, LayoutItem, LayoutOptions, Page, PageLayout, TableCellLayout, VAlign,
 };
 use doc_converter_docx::{Border, BorderStyle, Color as DocColor, Document, ShadingPattern};
 use doc_converter_pdf::{PdfExporter, PdfOptions};
-use doc_converter_render::font::{default_font_bytes, FontRegistry, DEFAULT_FONT_CACHE};
+use doc_converter_render::font::{FontFaceKey, FontRegistry, DEFAULT_FONT_CACHE};
 use lopdf::content::{Content, Operation};
 use lopdf::Document as Pdf;
 use lopdf::Object;
-use skrifa::raw::TableProvider;
 
 /// Пикселей раскладки в точке PDF: 96 dpi против 72 dpi.
 const PX_PER_POINT: f32 = 96.0 / 72.0;
@@ -139,12 +137,15 @@ fn text_runs(pdf: &Pdf, page: lopdf::ObjectId) -> Vec<(String, String)> {
     let content = pdf.get_page_content(page);
     let text = String::from_utf8_lossy(&content);
 
-    // Операторы `Tf`/`Tj` идут в потоке по порядку; в hex-строке ни `T`, ни
-    // `j` встретиться не могут (это не hex-цифры), поэтому слияние позиций
-    // токенов даёт настоящую последовательность прогонов.
+    // Операторы `Tf`/`Tj`/`TJ` идут в потоке по порядку; в hex-строке ни `T`,
+    // ни `j`/`J` встретиться не могут (это не hex-цифры), поэтому слияние
+    // позиций токенов даёт настоящую последовательность прогонов. `TJ` несёт
+    // числовые поправки между hex-строками: строки склеиваются в один прогон,
+    // числа пропускаются.
     let mut events: Vec<(usize, &str)> = Vec::new();
     events.extend(text.match_indices("Tf"));
     events.extend(text.match_indices("Tj"));
+    events.extend(text.match_indices("TJ"));
     events.sort_by_key(|(at, _)| *at);
 
     let mut runs = Vec::new();
@@ -160,20 +161,26 @@ fn text_runs(pdf: &Pdf, page: lopdf::ObjectId) -> Vec<(String, String)> {
             }
             continue;
         }
-        let Some(open) = text[..at].rfind('<') else {
-            continue;
+        // До `Tj` — одна hex-строка, до `TJ` — массив `[<…>число<…>…]`.
+        let start = if token == "TJ" {
+            text[..at].rfind('[').map_or(0, |open| open + 1)
+        } else {
+            text[..at].rfind('<').unwrap_or(0)
         };
-        let Some(close) = text[open..at].find('>') else {
-            continue;
-        };
-        let hex = &text[open + 1..open + close];
+        let segment = &text[start..at];
         let mut decoded = String::new();
-        for pair in hex.as_bytes().chunks(4) {
-            let Ok(code) = u16::from_str_radix(&String::from_utf8_lossy(pair), 16) else {
+        for (open, _) in segment.match_indices('<') {
+            let Some(close) = segment[open..].find('>') else {
                 continue;
             };
-            if let Some(ch) = cmaps.get(&font).and_then(|map| map.get(&code)) {
-                decoded.push(*ch);
+            let hex = &segment[open + 1..open + close];
+            for pair in hex.as_bytes().chunks(4) {
+                let Ok(code) = u16::from_str_radix(&String::from_utf8_lossy(pair), 16) else {
+                    continue;
+                };
+                if let Some(ch) = cmaps.get(&font).and_then(|map| map.get(&code)) {
+                    decoded.push(*ch);
+                }
             }
         }
         runs.push((font.clone(), decoded));
@@ -313,15 +320,6 @@ fn fills(ops: &[Operation]) -> Vec<Fill> {
     out
 }
 
-/// Typo-асцент (`sTypoAscender`) шрифта по умолчанию в пикселях: по нему
-/// экспорт ставит базовую линию (`docx::draw_line`), а `FontRegistry::measure`
-/// отдаёт usWin/hhea-асцент — для сверки нужен тот же источник.
-fn typo_ascent(size_px: f32) -> f32 {
-    let font = skrifa::FontRef::new(default_font_bytes()).expect("Carlito разбирается");
-    let upem = f32::from(font.head().expect("head есть").units_per_em());
-    f32::from(font.os2().expect("OS/2 есть").s_typo_ascender()) / upem * size_px
-}
-
 /// Позиции текстового курсора (`Td`) в порядке потока: по одной на строку.
 ///
 /// Каждая строка начинается собственным `BT`, поэтому операнды `Td` —
@@ -429,6 +427,17 @@ fn edge_key(from: (f32, f32), to: (f32, f32)) -> EdgeKey {
 }
 
 /// Ожидаемая линия границы в точках PDF.
+/// Ожидаемый LO `FrameArea` центр линии: snap опорной кромки к пикселю
+/// 720 dpi (2 twips), затем `+W/2` top-down.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn frame_area_line_y(height_pt: f32, edge_y: f32, width_pt: f32) -> f32 {
+    let border_twips = ((height_pt - edge_y) * 20.0).round() as i64;
+    let snapped_twips = 2 * ((border_twips + 1) / 2);
+    let width_twips = (width_pt * 20.0).round() as i64;
+    let line_top_twips = snapped_twips as f32 + width_twips as f32 / 2.0;
+    height_pt - line_top_twips / 20.0
+}
+
 #[derive(Debug, Clone)]
 struct ExpectedLine {
     from: (f32, f32),
@@ -439,6 +448,9 @@ struct ExpectedLine {
     dash: Vec<i64>,
     /// Двойная граница: линий две, по краям полосы `w:sz`.
     double: bool,
+    /// Горизонтальное ребро `(row, is_bottom)` для выравнивания по внутренней
+    /// кромке ряда (как в PDF `align_horizontal_edges`).
+    horizontal: Option<(u32, bool)>,
 }
 
 /// Цвет границы `w:color`: `auto` и отсутствие цвета — чёрный.
@@ -514,17 +526,34 @@ fn layout_edges(pages: &[Page]) -> BTreeMap<EdgeKey, ExpectedLine> {
                 .iter()
                 .map(|cell| Bounds::of(cell, height_pt, offset_y))
                 .collect();
+            let mut table_keys = Vec::new();
             for cell in cells {
                 let [left, top, right, bottom] = Bounds::of(cell, height_pt, offset_y).0;
-                for (border, from, to) in [
-                    (cell.borders.top.as_ref(), (left, top), (right, top)),
+                for (border, from, to, horizontal) in [
+                    (
+                        cell.borders.top.as_ref(),
+                        (left, top),
+                        (right, top),
+                        Some((cell.row, false)),
+                    ),
                     (
                         cell.borders.bottom.as_ref(),
                         (left, bottom),
                         (right, bottom),
+                        Some((cell.row, true)),
                     ),
-                    (cell.borders.left.as_ref(), (left, bottom), (left, top)),
-                    (cell.borders.right.as_ref(), (right, bottom), (right, top)),
+                    (
+                        cell.borders.left.as_ref(),
+                        (left, bottom),
+                        (left, top),
+                        None,
+                    ),
+                    (
+                        cell.borders.right.as_ref(),
+                        (right, bottom),
+                        (right, top),
+                        None,
+                    ),
                 ] {
                     let Some(border) = border else { continue };
                     let midpoint = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
@@ -540,20 +569,32 @@ fn layout_edges(pages: &[Page]) -> BTreeMap<EdgeKey, ExpectedLine> {
                         rgb: border_rgb(border.color.as_ref()),
                         dash: border_dash(&border.val),
                         double,
+                        horizontal,
                     };
-                    match edges.get(&edge_key(from, to)) {
+                    let key = edge_key(from, to);
+                    match edges.get(&key) {
                         Some(existing) if existing.width >= line.width => {}
                         _ => {
-                            edges.insert(edge_key(from, to), line);
+                            edges.insert(key, line);
+                            table_keys.push(key);
                         }
                     }
                 }
-                walk(
-                    &cell.content,
-                    height_pt,
-                    offset_y + v_align_shift(cell),
-                    edges,
-                );
+                walk(&cell.content, height_pt, offset_y, edges);
+            }
+            // Ожидание по той же геометрии LO: центр горизонтального штриха
+            // сдвигается внутрь ряда на `(T_shared − t)/2`.
+            for key in table_keys {
+                let Some(edge) = edges.get_mut(&key) else {
+                    continue;
+                };
+                if edge.horizontal.is_none() {
+                    continue;
+                }
+                // `FrameArea` + 720 dpi snap после merge.
+                let y = frame_area_line_y(height_pt, edge.from.1, edge.width);
+                edge.from.1 = y;
+                edge.to.1 = y;
             }
         }
     }
@@ -597,20 +638,115 @@ fn expected_lines(edges: &BTreeMap<EdgeKey, ExpectedLine>) -> Vec<ExpectedLine> 
     lines
 }
 
-/// Совпадает ли штрих потока с ожидаемой линией.
-fn matches_line(stroke: &Stroke, line: &ExpectedLine) -> bool {
+/// Каноническая линия для сравнения ожидаемых границ и штрихов потока после
+/// interval union коллинеарных горизонтальных отрезков одного стиля.
+#[derive(Clone, Debug)]
+struct LineRec {
+    from: (f32, f32),
+    to: (f32, f32),
+    width: f32,
+    rgb: Option<(f32, f32, f32)>,
+    dash: Vec<i64>,
+}
+
+impl From<&ExpectedLine> for LineRec {
+    fn from(line: &ExpectedLine) -> Self {
+        Self {
+            from: line.from,
+            to: line.to,
+            width: line.width,
+            rgb: Some(line.rgb),
+            dash: line.dash.clone(),
+        }
+    }
+}
+
+impl From<&Stroke> for LineRec {
+    fn from(stroke: &Stroke) -> Self {
+        Self {
+            from: stroke.from,
+            to: stroke.to,
+            width: stroke.width,
+            rgb: stroke.rgb,
+            dash: stroke.dash.clone(),
+        }
+    }
+}
+
+fn same_style(a: &LineRec, b: &LineRec) -> bool {
+    let (Some(rgb_a), Some(rgb_b)) = (a.rgb, b.rgb) else {
+        return false;
+    };
+    (a.width - b.width).abs() < 0.01
+        && a.dash == b.dash
+        && (rgb_a.0 - rgb_b.0).abs() < EPS
+        && (rgb_a.1 - rgb_b.1).abs() < EPS
+        && (rgb_a.2 - rgb_b.2).abs() < EPS
+}
+
+/// Тот же interval union, что и `merge_edges` в PDF: перекрывающиеся и
+/// касающиеся горизонтальные отрезки одного стиля идут одной линией, разные
+/// стили и зазоры остаются раздельными.
+fn union_horizontal(records: Vec<LineRec>) -> Vec<LineRec> {
+    let mut horizontal = Vec::new();
+    let mut other = Vec::new();
+    for rec in records {
+        if (rec.from.1 - rec.to.1).abs() < EPS {
+            horizontal.push(rec);
+        } else {
+            other.push(rec);
+        }
+    }
+    horizontal.sort_by(|a, b| {
+        let ay = (a.from.1 + a.to.1) / 2.0;
+        let by = (b.from.1 + b.to.1) / 2.0;
+        ay.partial_cmp(&by)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                a.from
+                    .0
+                    .min(a.to.0)
+                    .partial_cmp(&b.from.0.min(b.to.0))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+
+    let mut out = other;
+    let mut merged: Vec<LineRec> = Vec::new();
+    for rec in horizontal {
+        let y = (rec.from.1 + rec.to.1) / 2.0;
+        let start = rec.from.0.min(rec.to.0);
+        let end = rec.from.0.max(rec.to.0);
+        if let Some(last) = merged.last_mut() {
+            let last_y = (last.from.1 + last.to.1) / 2.0;
+            if (last_y - y).abs() <= 0.05 && last.to.0 + 0.05 >= start && same_style(last, &rec) {
+                last.to.0 = last.to.0.max(end);
+                continue;
+            }
+        }
+        merged.push(LineRec {
+            from: (start, y),
+            to: (end, y),
+            ..rec
+        });
+    }
+    out.extend(merged);
+    out
+}
+
+fn matches_rec(stroke: &LineRec, line: &LineRec) -> bool {
     if !same_segment((stroke.from, stroke.to), (line.from, line.to)) {
         return false;
     }
     if (stroke.width - line.width).abs() >= EPS || stroke.dash != line.dash {
         return false;
     }
-    let Some(rgb) = stroke.rgb else {
+    let (Some(rgb), Some(expected)) = (stroke.rgb, line.rgb) else {
         return false;
     };
-    (rgb.0 - line.rgb.0).abs() < EPS
-        && (rgb.1 - line.rgb.1).abs() < EPS
-        && (rgb.2 - line.rgb.2).abs() < EPS
+    (rgb.0 - expected.0).abs() < EPS
+        && (rgb.1 - expected.1).abs() < EPS
+        && (rgb.2 - expected.2).abs() < EPS
 }
 
 /// Границы ячеек повторяют `w:tcBorders`/`w:tblBorders`: по одной линии на
@@ -650,11 +786,18 @@ fn borders_come_from_the_layout() {
         );
         for (index, page) in layout.pages.iter().enumerate() {
             let edges = layout_edges(std::slice::from_ref(page));
-            let mut drawn = strokes(&pages[index]);
-            for line in &expected_lines(&edges) {
+            // LO объединяет соседние и перекрывающиеся горизонтальные рёбра
+            // одного стиля в непрерывные линии; ожидание и факт нормализуются
+            // одинаково, но сравниваются полные множества интервалов в обе
+            // стороны — потерянные/лишние линии и стили по-прежнему ошибка.
+            let expected =
+                union_horizontal(expected_lines(&edges).iter().map(LineRec::from).collect());
+            let mut drawn =
+                union_horizontal(strokes(&pages[index]).iter().map(LineRec::from).collect());
+            for line in &expected {
                 let found = drawn
                     .iter()
-                    .position(|stroke| matches_line(stroke, line))
+                    .position(|stroke| matches_rec(stroke, line))
                     .unwrap_or_else(|| panic!("{name}: линии {line:?} в потоке нет"));
                 drawn.remove(found);
             }
@@ -685,10 +828,12 @@ fn cell_double_border_draws_two_lines() {
         })
         .expect("в раскладке нет двойной границы");
     let border = cell.borders.bottom.as_ref().unwrap();
-    let (width, edge_y) = (
+    let (width, mut edge_y) = (
         border_width(border),
         height_pt - (cell.rect.y + cell.rect.height) / PX_PER_POINT,
     );
+    // `FrameArea` + 720 dpi snap опорной кромки.
+    edge_y = frame_area_line_y(height_pt, edge_y, width);
     let (x0, x1) = (
         cell.rect.x / PX_PER_POINT,
         (cell.rect.x + cell.rect.width) / PX_PER_POINT,
@@ -778,34 +923,6 @@ fn shading_fills_the_cell_rects() {
     assert!(drawn.is_empty(), "{name}: лишние заливки: {drawn:?}");
 }
 
-/// Сдвиг содержимого ячейки по `w:vAlign` — тот же, что считает экспорт.
-fn v_align_shift(cell: &TableCellLayout) -> f32 {
-    let mut bounds: Option<(f32, f32)> = None;
-    for item in &cell.content {
-        let rect = match item {
-            LayoutItem::Paragraph { rect, .. }
-            | LayoutItem::Table { rect, .. }
-            | LayoutItem::Image { rect, .. } => rect,
-            LayoutItem::Float(float) => &float.rect,
-            LayoutItem::PageBreak | LayoutItem::ColumnBreak => continue,
-        };
-        let bottom = rect.y + rect.height;
-        bounds = Some(match bounds {
-            Some((top, low)) => (top.min(rect.y), low.max(bottom)),
-            None => (rect.y, bottom),
-        });
-    }
-    let Some((top, bottom)) = bounds else {
-        return 0.0;
-    };
-    let free = (cell.rect.y + cell.rect.height) - bottom - (top - cell.rect.y);
-    match cell.v_align {
-        VAlign::Top => 0.0,
-        VAlign::Center => (free / 2.0).max(0.0),
-        VAlign::Bottom => free.max(0.0),
-    }
-}
-
 /// Абзацы ячеек в порядке отрисовки — вместе с ячейкой, в которой они лежат.
 fn cell_paragraphs<'a>(
     items: &'a [LayoutItem],
@@ -826,14 +943,15 @@ fn cell_paragraphs<'a>(
     }
 }
 
-/// `w:vAlign` сдвигает содержимое ячейки вниз: `center` — на половину
-/// свободного места, `bottom` — на всё свободное.
+/// PDF не сдвигает содержимое ячейки по `w:vAlign` повторно: размещение уже
+/// сделано раскладкой, поэтому базовая линия совпадает с `rect.y` раскладки.
 ///
 /// `tables/cell_margins_valign.docx`: в первой строке три ячейки с одинаковой
 /// геометрией и `top`/`center`/`bottom` — базовая линия каждой строки сверяется
-/// с раскладкой (подъём берётся из typo-асцента шрифта раскладки), во второй —
-/// ячейки с несимметричными полями `w:tcMar`.
+/// с раскладкой (подъём берётся из `mso1_line_metrics` шрифта раскладки), во
+/// второй — ячейки с несимметричными полями `w:tcMar`.
 #[test]
+#[allow(clippy::cast_precision_loss)]
 fn v_align_moves_content_down() {
     let name = "tables/cell_margins_valign.docx";
     let doc = document(name);
@@ -850,23 +968,29 @@ fn v_align_moves_content_down() {
         "{name}: базовых линий в потоке столько же, сколько абзацев в ячейках"
     );
 
-    let mut shifted = 0;
-    for ((item, cell), (x, y)) in paragraphs.iter().zip(&cursors) {
+    assert!(
+        paragraphs
+            .iter()
+            .any(|(_, cell)| cell.v_align != VAlign::Top),
+        "{name}: в фикстуре нет ячеек center/bottom"
+    );
+    for ((item, _cell), (x, y)) in paragraphs.iter().zip(&cursors) {
         let LayoutItem::Paragraph { rect, size, .. } = item else {
             unreachable!()
         };
-        let shift = v_align_shift(cell);
-        if shift > 0.0 {
-            shifted += 1;
-        }
         close(*x, rect.x / PX_PER_POINT);
-        let ascent = typo_ascent(half_points_to_px(size.value()));
-        close(*y, height_pt - (rect.y + shift + ascent) / PX_PER_POINT);
+        // PDF берёт подъём baseline из общего reference-device API
+        // (`mso1_line_metrics`), `Tf` остаётся исходным кеглем.
+        let fonts = FontRegistry::new(DEFAULT_FONT_CACHE);
+        let font_id = fonts.resolve_family(None);
+        let ascent_twips = fonts
+            .mso1_line_metrics(font_id, FontFaceKey::REGULAR, size.value() * 10)
+            .ascent_twips;
+        close(
+            *y,
+            height_pt - rect.y / PX_PER_POINT - ascent_twips as f32 / 20.0,
+        );
     }
-    assert!(
-        shifted >= 2,
-        "{name}: ни одна ячейка не сдвинута по w:vAlign"
-    );
 }
 
 /// Вложенная таблица рисуется как обычная: её рёбра лежат внутри ячейки.
@@ -883,8 +1007,8 @@ fn nested_table_is_drawn_inside_the_cell() {
     let mut nested = Vec::new();
     for cell in cells_of(page) {
         for item in &cell.content {
-            if let LayoutItem::Table { rect, .. } = item {
-                nested.push((rect, &cell.rect, cell));
+            if let LayoutItem::Table { rect, cells, .. } = item {
+                nested.push((rect, &cell.rect, cells));
             }
         }
     }
@@ -894,7 +1018,7 @@ fn nested_table_is_drawn_inside_the_cell() {
     );
 
     let strokes = strokes(&all_ops(&export(&doc)));
-    for (rect, parent, cell) in nested {
+    for (rect, parent, cells) in nested {
         assert!(
             rect.x >= parent.x - EPS
                 && rect.y >= parent.y - EPS
@@ -902,26 +1026,38 @@ fn nested_table_is_drawn_inside_the_cell() {
                 && rect.y + rect.height <= parent.y + parent.height + EPS,
             "{name}: вложенная таблица {rect:?} вышла за ячейку {parent:?}"
         );
-        // Вложенная таблица уезжает вниз вместе с содержимым ячейки
-        // (`w:vAlign`), поэтому её рёбра сверяются со сдвигом.
-        let rect = &doc_converter_docx::layout::Rect::new(
-            rect.x,
-            rect.y + v_align_shift(cell),
-            rect.width,
-            rect.height,
-        );
+        // Рёбра вложенной таблицы сверяются в координатах раскладки: PDF
+        // не добавляет сдвиг `w:vAlign` поверх размещения раскладки.
         let (x0, x1) = (rect.x / PX_PER_POINT, (rect.x + rect.width) / PX_PER_POINT);
         let (top, bottom) = (
             height_pt - rect.y / PX_PER_POINT,
             height_pt - (rect.y + rect.height) / PX_PER_POINT,
         );
+        // Горизонтальные линии идут от `FrameArea` кромки вниз на `W/2`;
+        // вертикальный контур при этом остаётся на исходных координатах.
+        let first_row = cells.iter().map(|cell| cell.row).min().unwrap_or(0);
+        let last_row = cells.iter().map(|cell| cell.row).max().unwrap_or(0);
+        let top_width = cells
+            .iter()
+            .filter(|cell| cell.row == first_row)
+            .filter_map(|cell| cell.borders.top.as_ref())
+            .map(border_width)
+            .fold(0.0_f32, f32::max);
+        let bottom_width = cells
+            .iter()
+            .filter(|cell| cell.row == last_row)
+            .filter_map(|cell| cell.borders.bottom.as_ref())
+            .map(border_width)
+            .fold(0.0_f32, f32::max);
+        let line_top = frame_area_line_y(height_pt, top, top_width);
+        let line_bottom = frame_area_line_y(height_pt, bottom, bottom_width);
         // Контур вложенной таблицы обводится по ячейкам: соседние ячейки лишь
         // касаются кромками, а схлопываются только перекрывающиеся рёбра
         // (см. `docx::render::tables::draw_borders`), поэтому сторона — не одна
         // линия, а цепочка отрезков, и сверяется покрытие стороны целиком.
         for (what, horizontal, fixed, start, end) in [
-            ("верхняя", true, top, x0, x1),
-            ("нижняя", true, bottom, x0, x1),
+            ("верхняя", true, line_top, x0, x1),
+            ("нижняя", true, line_bottom, x0, x1),
             ("левая", false, x0, bottom, top),
             ("правая", false, x1, bottom, top),
         ] {

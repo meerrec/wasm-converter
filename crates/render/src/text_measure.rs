@@ -7,12 +7,24 @@
 
 use std::ops::Range;
 
-use crate::font::{FontId, FontRegistry};
+use crate::font::{FontFaceKey, FontId, FontRegistry};
 
 /// Ширина строки в пикселях при заданном кегле.
 #[must_use]
 pub fn measure_text(fonts: &mut FontRegistry, font_id: FontId, size_px: f32, text: &str) -> f32 {
     fonts.measure(font_id, size_px, text).width
+}
+
+/// Ширина строки лицом конкретного начертания.
+#[must_use]
+pub fn measure_text_face(
+    fonts: &mut FontRegistry,
+    font_id: FontId,
+    key: FontFaceKey,
+    size_px: f32,
+    text: &str,
+) -> f32 {
+    fonts.measure_face(font_id, key, size_px, text).width
 }
 
 /// Разбивает текст на строки, которые помещаются в `max_width`.
@@ -35,11 +47,32 @@ pub fn break_lines(
     text: &str,
     max_width: f32,
 ) -> Vec<Range<usize>> {
+    break_lines_face(
+        fonts,
+        font_id,
+        FontFaceKey::REGULAR,
+        size_px,
+        text,
+        max_width,
+    )
+}
+
+/// [`break_lines`] лицом конкретного начертания: полужирный и курсив меряются
+/// своим файлом, как их меряет LibreOffice.
+#[must_use]
+pub fn break_lines_face(
+    fonts: &mut FontRegistry,
+    font_id: FontId,
+    key: FontFaceKey,
+    size_px: f32,
+    text: &str,
+    max_width: f32,
+) -> Vec<Range<usize>> {
     if text.is_empty() || max_width <= 0.0 {
         return Vec::new();
     }
 
-    let space = measure_text(fonts, font_id, size_px, " ");
+    let space = measure_text_face(fonts, font_id, key, size_px, " ");
 
     let mut lines = Vec::new();
     // Байтовый диапазон собираемой строки: от первого символа первого слова
@@ -80,7 +113,7 @@ pub fn break_lines(
             }
             word_end += next.len_utf8();
         }
-        let width = measure_text(fonts, font_id, size_px, &text[word_start..word_end]);
+        let width = measure_text_face(fonts, font_id, key, size_px, &text[word_start..word_end]);
         byte = word_end;
 
         // Слово встаёт в текущую строку; слишком широкое для пустой строки
@@ -96,6 +129,7 @@ pub fn break_lines(
                     lines.extend(break_word(
                         fonts,
                         font_id,
+                        key,
                         size_px,
                         &text[word_start..word_end],
                         word_start,
@@ -119,6 +153,7 @@ pub fn break_lines(
                         lines.extend(break_word(
                             fonts,
                             font_id,
+                            key,
                             size_px,
                             &text[word_start..word_end],
                             word_start,
@@ -142,6 +177,7 @@ pub fn break_lines(
 fn break_word(
     fonts: &mut FontRegistry,
     font_id: FontId,
+    key: FontFaceKey,
     size_px: f32,
     word: &str,
     base: usize,
@@ -154,7 +190,7 @@ fn break_word(
 
     for (byte, ch) in word.char_indices() {
         let end = byte + ch.len_utf8();
-        let advance = measure_text(fonts, font_id, size_px, &word[byte..end]);
+        let advance = measure_text_face(fonts, font_id, key, size_px, &word[byte..end]);
         if chunk_start.is_some() && chunk_width + advance > max_width {
             chunks.push(base + chunk_start.expect("chunk has a start")..base + chunk_end);
             chunk_start = None;

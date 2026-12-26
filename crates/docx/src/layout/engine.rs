@@ -14,6 +14,7 @@ use doc_converter_render::{
 use std::cell::Cell;
 use std::collections::HashMap;
 
+use crate::layout::borders::ParagraphBorderLayout;
 use crate::layout::cascade::StyleCache;
 use crate::layout::fields::{resolve_paragraph, FieldPass};
 use crate::layout::float::{emu_to_px, layout_floats_on_page, FloatElement, FloatKind};
@@ -23,7 +24,8 @@ use crate::layout::paragraph::{
     layout_paragraph, layout_paragraph_addressed, Line, LineAlign, LineFragment, ParagraphLayout,
 };
 use crate::layout::tables::{
-    compute_table_frame, layout_table_fragments, table_item, PageBand, TableRowLayout,
+    compute_table_frame, fragment_bottom_line_size, layout_table_fragments,
+    table_c15_inset_defaults, table_item, PageBand, TableRowLayout,
 };
 
 use crate::model::drawing::{Anchor, InlineImage, InlineOrAnchor, MediaPart};
@@ -31,17 +33,18 @@ use crate::model::raw::HalfPoint;
 use crate::model::{
     BlockItem, BreakKind, CellBorders, Document, Inline, Margins, Orientation, PageSize, Paragraph,
     PartRef, RunContent, Section, SectionProperties, Shading, StyleTable, Table,
+    TableHorizontalAnchor, TableVerticalAnchor,
 };
 use crate::{Columns, Twips};
 
 /// Пикселей в типографском пункте — канон в `doc_converter_core::units`.
 pub use doc_converter_core::units::PX_PER_POINT;
 
-/// Кегль по умолчанию, пока каскад не отдаёт размер знака: 12 pt.
+/// Кегль по умолчанию, пока каскад не отдаёт размер знака: 10 pt.
 ///
-/// Тот же, что берёт [`layout_paragraph`] для строк: иначе пустая строка
-/// разошлась бы по высоте со строкой текста.
-const DEFAULT_HALF_POINTS: i32 = 24;
+/// Тот же, что берёт [`layout_paragraph`] для строк: 10 pt — политика
+/// совместимости с эталонным `LibreOffice`, а не требование OOXML.
+const DEFAULT_HALF_POINTS: i32 = 20;
 
 /// Преобразовать twips в пиксели: 1 twip = 1/1440 дюйма, 1 пиксель = 1/96 дюйма.
 /// Отношение: (1/1440) / (1/96) = 96/1440 = 1/15.
@@ -147,6 +150,12 @@ pub enum LayoutItem {
         /// Уровень заголовка 1–9; `None` — обычный абзац.
         heading_level: Option<u8>,
     },
+    /// Границы абзаца (`w:pBdr`): горизонтальные линии и черта `w:bar`.
+    ///
+    /// Отдельный элемент, а не поле абзаца: рамка охватывает абзац целиком,
+    /// а `Paragraph` в раскладке — одна строка. Лежит в потоке перед строками
+    /// своего абзаца, поэтому линия уходит под текст, а не поверх него.
+    Borders(ParagraphBorderLayout),
     /// Таблица — фрагмент на одной странице.
     ///
     /// Таблица, не поместившаяся на странице, приходит несколькими элементами:
@@ -264,9 +273,13 @@ impl MarginsLayout {
     pub fn from_margins(margins: &Margins) -> Self {
         Self {
             top: twips_to_px(margins.top),
-            right: twips_to_px(margins.right),
+            // Левая и правая границы `Page.PrtArea` в PDF-координатах LO:
+            // PrtLeft = pgMar.left + 2 twips, PrtRight = (PageW - pgMar.right) + 3 twips
+            // (проверено на 13 значениях pgMar.left и 5 значениях pgMar.right в LO 26.8).
+            // Поэтому ширина правого поля PrtArea равна pgMar.right - 3 twips.
+            right: twips_to_px(Twips::new(margins.right.value() - 3)),
             bottom: twips_to_px(margins.bottom),
-            left: twips_to_px(margins.left),
+            left: twips_to_px(Twips::new(margins.left.value() + 2)),
             header: margins.header.map_or(0.0, twips_to_px),
             footer: margins.footer.map_or(0.0, twips_to_px),
             gutter: margins.gutter.map_or(0.0, twips_to_px),
@@ -490,6 +503,7 @@ fn layout_pass(
     // Анкоры, которым не хватило места на их странице: очередь переживает
     // смену страницы, в отличие от `placed_floats`, которые она очищает.
     let mut deferred_floats: Vec<DeferredFloat> = Vec::new();
+    let mut floating_text_offset = 0.0;
 
     let first_section = section_at(document, 0);
     let mut paginator = Paginator::new(&first_section);
@@ -511,14 +525,16 @@ fn layout_pass(
     // `TextRunWire::paragraph_index`, и нумеруются только
     // `BlockItem::Paragraph` (абзацы таблиц и колонтитулов не входят).
     let mut paragraph_index = 0u32;
+    let mut previous_paragraph_after = None;
 
-    for block in &document.body.items {
+    for (block_index, block) in document.body.items.iter().enumerate() {
         // Отмена проверяется между блоками: документ из десятков тысяч блоков
         // отменяется на первом же после взведения флага (ADR-0032).
         if cancelled.get() {
             return Err(LayoutError::Cancelled);
         }
         if let BlockItem::SectPr(_sect_pr) = block {
+            previous_paragraph_after = None;
             // Блочный `w:sectPr` закрывает последнюю секцию и описывает её
             // свойства, а не разрывает документ: новой секции за ним нет,
             // поэтому лишней пустой страницы не появляется.
@@ -545,6 +561,7 @@ fn layout_pass(
         layout_block(
             document,
             block,
+            document.body.items.get(block_index + 1),
             options,
             fonts,
             &mut cache,
@@ -552,14 +569,17 @@ fn layout_pass(
             &mut placed_floats,
             &mut deferred_floats,
             &mut state,
+            &mut floating_text_offset,
             &mut pass,
             address,
+            &mut previous_paragraph_after,
         );
 
         // Абзац со встроенным `w:sectPr` закрывает секцию: он сам ещё
         // принадлежит ей, а следующая начинается после него.
         if let BlockItem::Paragraph(paragraph) = block {
             if paragraph.section_break.is_some() {
+                previous_paragraph_after = None;
                 section_index += 1;
                 enter_section(
                     document,
@@ -572,7 +592,10 @@ fn layout_pass(
         }
     }
 
-    let (pages, page_sections) = paginator.finish_with_sections();
+    let (mut pages, page_sections) = paginator.finish_with_sections();
+    for page in &mut pages {
+        snap_items_to_twips_grid(&mut page.items);
+    }
     let chrome = layout_chrome(document, &pages, &page_sections, options, fonts, &mut pass);
 
     let total_height = pages.iter().map(|page| page.height).sum();
@@ -600,6 +623,7 @@ fn layout_pass(
 fn layout_block(
     document: &Document,
     block: &BlockItem,
+    next_block: Option<&BlockItem>,
     options: &LayoutOptions,
     fonts: &mut FontRegistry,
     cache: &mut StyleCache,
@@ -607,8 +631,10 @@ fn layout_block(
     placed_floats: &mut Vec<FloatElement>,
     deferred_floats: &mut Vec<DeferredFloat>,
     state: &mut LayoutState,
+    floating_text_offset: &mut f32,
     pass: &mut FieldPass,
     paragraph_index: Option<u32>,
+    previous_paragraph_after: &mut Option<f32>,
 ) {
     match block {
         BlockItem::Paragraph(paragraph) => {
@@ -625,7 +651,7 @@ fn layout_block(
             let paragraph = resolved.as_ref().unwrap_or(paragraph);
 
             let mut line_breaker = LineBreaker::new(fonts, FontId::default());
-            let layout = match paragraph_index {
+            let mut layout = match paragraph_index {
                 Some(index) => layout_paragraph_addressed(
                     document,
                     paragraph,
@@ -646,12 +672,39 @@ fn layout_block(
                 ),
             };
 
+            // `w:between` рисуется, когда следующий блок — абзац с теми же
+            // границами (ECMA-376 §17.3.1.24). Сравнение идёт по резолвленным
+            // границам: прямое форматирование и стиль могут дать одну и ту же
+            // рамку.
+            if let Some(BlockItem::Paragraph(next_paragraph)) = next_block {
+                let next_resolved =
+                    crate::layout::cascade::resolve_paragraph(document, next_paragraph, cache);
+                layout.borders.between_next = crate::layout::borders::same_borders(
+                    layout.borders.borders.as_ref(),
+                    next_resolved.ppr.p_bdr.as_ref(),
+                );
+            }
+
             let empty_line = empty_paragraph_line(&mut line_breaker, state.x);
             let lines: Vec<&Line> = if layout.lines.is_empty() {
                 vec![&empty_line]
             } else {
                 layout.lines.iter().collect()
             };
+
+            // Пустой абзац после плавающей таблицы ложится в полосу смещения
+            // `tblpY` и сдвигает следующий блок за него только если сам выходит
+            // за нижнюю границу этого смещения: его шаг в потоке полностью
+            // поглощает высоту полосы `tblpY` (проверено пробником LO на ряде
+            // пустых абзацев `w:after` между плавающей таблицей и следующей).
+            if *floating_text_offset > 0.0 && paragraph_has_no_content(paragraph) {
+                let paragraph_height = layout.space_before
+                    + layout.space_after
+                    + lines.iter().map(|line| line.height).sum::<f32>();
+                paginator.advance(-paragraph_height);
+                *floating_text_offset = (*floating_text_offset - paragraph_height).max(0.0);
+                sync_frame(paginator, state);
+            }
 
             let placement = place_lines(
                 paginator,
@@ -661,6 +714,7 @@ fn layout_block(
                 &document.media,
                 placed_floats,
                 state,
+                previous_paragraph_after,
             );
 
             // Плавающие рисунки встают после строк абзаца: их база —
@@ -676,17 +730,21 @@ fn layout_block(
             );
         }
         BlockItem::Table(table) => {
-            place_table(
+            *previous_paragraph_after = None;
+            *floating_text_offset = place_table(
                 table,
                 &document.styles,
                 fonts,
                 paginator,
                 placed_floats,
                 state,
+                document.settings.compat.compatibility_mode.unwrap_or(0),
             );
         }
         // Секции в поток колонтитула не попадают, чужие блоки раскладке не видны.
-        BlockItem::SectPr(_) | BlockItem::Unknown { .. } => {}
+        BlockItem::SectPr(_) | BlockItem::Unknown { .. } => {
+            *previous_paragraph_after = None;
+        }
     }
 }
 
@@ -698,6 +756,28 @@ fn model_run_indices(paragraph: &Paragraph) -> HashMap<NodeId, u32> {
     let mut indices = HashMap::new();
     collect_model_runs(&paragraph.runs, &mut indices);
     indices
+}
+
+/// Пустой абзац не имеет ни видимого текста, ни объекта, занимающего строку.
+/// Пробельный `w:t` — содержимое: его ширина участвует в раскладке форм.
+fn paragraph_has_no_content(paragraph: &Paragraph) -> bool {
+    fn empty_inlines(inlines: &[Inline]) -> bool {
+        inlines.iter().all(|inline| match inline {
+            Inline::Run(run) => run.content.iter().all(|content| match content {
+                RunContent::Text(text) => text.is_empty(),
+                RunContent::Unknown { .. } => true,
+                RunContent::Tab
+                | RunContent::Break(_)
+                | RunContent::Drawing(_)
+                | RunContent::Symbol { .. } => false,
+            }),
+            Inline::Hyperlink(link) => empty_inlines(&link.runs),
+            Inline::Field(field) => empty_inlines(&field.result),
+            Inline::Bookmark(_) | Inline::Unknown { .. } => true,
+            Inline::Break(_) | Inline::Tab | Inline::Symbol { .. } | Inline::Drawing(_) => false,
+        })
+    }
+    empty_inlines(&paragraph.runs)
 }
 
 /// Собрать адреса runs из inline-потока (см. [`model_run_indices`]).
@@ -753,6 +833,7 @@ fn empty_paragraph_line(line_breaker: &mut LineBreaker, x: f32) -> Line {
 /// строка — в Word метка абзаца идёт за картинкой, — а у абзаца с текстом
 /// рисунки встают после строк (место внутри строки — отдельный долг, см.
 /// [`LayoutItem::Image`]).
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn place_lines(
     paginator: &mut Paginator,
     paragraph: &Paragraph,
@@ -761,6 +842,7 @@ fn place_lines(
     media: &[MediaPart],
     placed_floats: &mut Vec<FloatElement>,
     state: &mut LayoutState,
+    previous_paragraph_after: &mut Option<f32>,
 ) -> ParagraphPlacement {
     let images = collect_inline_images(paragraph);
     let images_first = layout.lines.is_empty() && !images.is_empty();
@@ -775,6 +857,7 @@ fn place_lines(
     // Явный разрыв стоит до строк абзаца: знак абзаца Word оставляет
     // уже на новой странице.
     if has_page_break(paragraph) {
+        *previous_paragraph_after = None;
         paginator
             .current_page_mut()
             .items
@@ -784,6 +867,7 @@ fn place_lines(
 
     // Явный разрыв колонки: знак абзаца Word оставляет уже в следующей колонке.
     if has_column_break(paragraph) {
+        *previous_paragraph_after = None;
         paginator
             .current_page_mut()
             .items
@@ -813,9 +897,17 @@ fn place_lines(
     // страницы, а не от начала абзаца на предыдущей.
     let mut fragment_top = paginator.current_y();
     let mut page_number = paginator.current_page().number;
+    // Рамка абзаца (`w:pBdr`) рисуется по полосе текста, без интервалов
+    // `w:spacing`: верхняя линия — над первой строкой фрагмента, нижняя — под
+    // последней. `w:between` — на стыке со следующим абзацем, если у того те же
+    // границы (флаг ставит `layout_block`).
+    let borders = layout.borders.clone();
+    let mut border_top: Option<f32> = None;
+    let mut trailing_after = 0.0;
 
     for (index, line) in lines.iter().enumerate() {
         if index == kept {
+            *previous_paragraph_after = None;
             break_frame(paginator, placed_floats, state);
             fragment_top = state.y;
         }
@@ -824,8 +916,19 @@ fn place_lines(
         // Интервалы идут в те же единицы, что и `advance`: место занимает
         // не только строка, но и промежуток вокруг неё.
         let mut height = line.height;
+        // Соседние абзацы схлопывают вертикальный интервал: выбирается больший
+        // из `after` предыдущего и `before` следующего, а не их сумма. `after`
+        // предыдущего уже добавлен в курсор, поэтому здесь добавляется только
+        // превышение `before`. Таблица и разрыв страницы пару разрывают.
+        let previous_after = if first {
+            previous_paragraph_after.take()
+        } else {
+            None
+        };
         if first && !starts_page {
-            height += layout.space_before;
+            height += previous_after.map_or(layout.space_before, |after| {
+                (layout.space_before - after).max(0.0)
+            });
         }
         // `w:pageBreakBefore` — разрыв перед абзацем, флагом в `add_item`;
         // после уже сделанного разрыва он не нужен: страница и так новая.
@@ -848,10 +951,16 @@ fn place_lines(
         } else {
             0.0
         };
+        if last {
+            trailing_after = after;
+        }
         // Верх строки: курсор стоит за её нижней границей, а интервал перед
         // учтён в `height`. Он сдвигает первую строку, интервал после остаётся
         // под последней — из курсора его нужно вычесть.
         let top = paginator.current_y() - line.height - after;
+        if border_top.is_none() {
+            border_top = Some(top);
+        }
         paginator
             .current_page_mut()
             .items
@@ -876,11 +985,36 @@ fn place_lines(
                 rtl: line.rtl,
                 heading_level: layout.heading_level,
             });
+        // Нижняя граница и черта `w:bar` — за последней строкой фрагмента.
+        let fragment_end = last || index + 1 == kept;
+        if fragment_end {
+            if let Some(fragment_top_y) = border_top {
+                let bottom = paginator.current_y() - after;
+                let between = last && borders.between_next;
+                let layout_borders = crate::layout::borders::layout_paragraph_borders(
+                    borders.borders.as_ref(),
+                    fragment_top_y,
+                    bottom,
+                    borders.left + (state.column_x - paragraph_column_x),
+                    borders.right + (state.column_x - paragraph_column_x),
+                    between,
+                );
+                if !layout_borders.is_empty() {
+                    paginator
+                        .current_page_mut()
+                        .items
+                        .push(LayoutItem::Borders(layout_borders));
+                }
+            }
+            border_top = None;
+        }
     }
 
     if !images_first {
         place_inline_images(paginator, &images, media, placed_floats, state);
     }
+
+    *previous_paragraph_after = Some(trailing_after);
 
     ParagraphPlacement {
         top: fragment_top,
@@ -1083,10 +1217,32 @@ fn place_table(
     paginator: &mut Paginator,
     placed_floats: &mut Vec<FloatElement>,
     state: &mut LayoutState,
-) {
+    compat_mode: u32,
+) -> f32 {
     // Таблица ложится в текущую колонку: её левый край и ширину задаёт она.
     sync_frame(paginator, state);
-    let frame = compute_table_frame(table, state.column_x, state.column_width);
+    let mut frame = compute_table_frame(table, state.column_x, state.column_width);
+    if compat_mode >= 15 && table.position.is_none() && !table.bidi_visual {
+        // LO DomainMapperTableHandler: ветка compatibilityMode >= 15 для таблицы
+        // верхнего уровня задаёт LeftMargin = tblInd + половина левой границы,
+        // отсчитанный от Page.PrtArea.Left (state.column_x уже на Page.PrtLeft).
+        let (left_margin_tw, insets) =
+            table_c15_inset_defaults(table, frame.col_widths.len().saturating_sub(1), styles);
+        frame.x = state.column_x + twips_to_px(Twips::new(left_margin_tw));
+        frame.compat_c15_insets = Some(insets);
+    }
+    if let Some(position) = &table.position {
+        if let Some(x) = position.x {
+            let base = match position.horizontal {
+                TableHorizontalAnchor::Margin => {
+                    MarginsLayout::from_margins(&paginator.current_section().margins).left
+                }
+                TableHorizontalAnchor::Column => state.column_x,
+                TableHorizontalAnchor::Page => 0.0,
+            };
+            frame.x = base + twips_to_px(x);
+        }
+    }
     let first = PageBand {
         top: paginator.current_y(),
         height: (paginator.content_bottom() - paginator.current_y()).max(0.0),
@@ -1099,22 +1255,63 @@ fn place_table(
     };
     let fragments = layout_table_fragments(table, &frame, first, next, fonts, styles);
 
-    for fragment in fragments {
+    let last_bottom_line = fragments
+        .last()
+        .map_or(0.0, |fragment| fragment_bottom_line_size(&fragment.rows));
+    let fragment_count = fragments.len();
+    let mut text_offset = 0.0;
+    for (fragment_index, fragment) in fragments.into_iter().enumerate() {
         // Пустая страница — предел: фрагмент не влез в неё, но новых страниц
         // под него не будет, и разрыв оставил бы лист с одной таблицей за полем.
         //
         // Продолжение таблицы переходит на новую страницу, а не в соседнюю
         // колонку: ячейки фрагмента разложены по левому краю той колонки, в
         // которой таблица начиналась, и сдвиг одной рамки увёл бы их от неё.
-        if fragment.starts_new_page && paginator.current_y() > paginator.content_top() {
+        let broke_page =
+            fragment.starts_new_page && paginator.current_y() > paginator.content_top();
+        if broke_page {
             break_page(paginator, placed_floats, state);
         }
-        paginator.advance(fragment.height);
-        paginator
-            .current_page_mut()
-            .items
-            .push(table_item(table, &frame, fragment));
+        // `fragment.height` — сумма высот `Row.FrameArea` строк фрагмента: их
+        // верх `piece.y` уже равен `Row.FrameArea.Top` (у стартовой таблицы в
+        // потоке `paginator.current_y()` уже включает `w:after` предыдущего
+        // абзаца — ровно то, что LO передаёт через `nUpper_tab` в `PrtTop`).
+        // Следующий блок в LO стартует на `Table.FrameArea.Bottom` — на полной
+        // ширине нижних линий последнего ряда ниже `Row_last.FrameArea.Bottom`.
+        let bottom_strip = if fragment_index + 1 == fragment_count {
+            last_bottom_line
+        } else {
+            0.0
+        };
+        paginator.advance(fragment.height + bottom_strip);
+        if fragment_index == 0 {
+            if let Some(position) = &table.position {
+                if position.vertical == TableVerticalAnchor::Text {
+                    if let Some(y) = position.y {
+                        text_offset = twips_to_px(y);
+                        paginator.advance(text_offset);
+                    }
+                }
+            }
+        }
+        let fragment_y = fragment.y;
+        let mut item = table_item(table, &frame, fragment);
+        if fragment_index == 0 {
+            if let Some(position) = &table.position {
+                if let Some(y) = position.y {
+                    let base = match position.vertical {
+                        TableVerticalAnchor::Text => fragment_y,
+                        TableVerticalAnchor::Margin => state.content_top,
+                        TableVerticalAnchor::Page => 0.0,
+                    };
+                    let target = base + twips_to_px(y);
+                    translate_items(std::slice::from_mut(&mut item), target - fragment_y);
+                }
+            }
+        }
+        paginator.current_page_mut().items.push(item);
     }
+    text_offset
 }
 
 /// Положить на страницу фрагмент высотой `height` и продвинуть курсор.
@@ -1531,11 +1728,14 @@ fn layout_chrome_items(
     let mut cache = StyleCache::new();
     let mut placed_floats = Vec::new();
     let mut deferred_floats = Vec::new();
+    let mut floating_text_offset = 0.0;
     let mut height = 0.0;
+    let mut previous_paragraph_after = None;
     for block in &content.body.items {
         layout_block(
             document,
             block,
+            None,
             options,
             fonts,
             &mut cache,
@@ -1543,8 +1743,10 @@ fn layout_chrome_items(
             &mut placed_floats,
             &mut deferred_floats,
             &mut state,
+            &mut floating_text_offset,
             pass,
             None,
+            &mut previous_paragraph_after,
         );
         // Курсор — высота содержимого вместе с отбивкой за последним блоком.
         // Берётся только с первой страницы полосы: колонтитул выше страницы —
@@ -1710,6 +1912,11 @@ fn item_bottom(item: &LayoutItem) -> f32 {
         | LayoutItem::Image { rect, .. }
         | LayoutItem::Table { rect, .. } => rect.y + rect.height,
         LayoutItem::Float(float) => float.rect.y + float.rect.height,
+        LayoutItem::Borders(borders) => borders
+            .lines
+            .iter()
+            .map(|line| line.y + line.width / 2.0)
+            .fold(0.0, f32::max),
         LayoutItem::PageBreak | LayoutItem::ColumnBreak => 0.0,
     }
 }
@@ -1737,9 +1944,64 @@ fn translate_items(items: &mut [LayoutItem], dy: f32) {
                     }
                 }
             }
+            LayoutItem::Borders(borders) => {
+                for line in &mut borders.lines {
+                    line.y += dy;
+                }
+                if let Some(bar) = &mut borders.bar {
+                    bar.1 += dy;
+                    bar.2 += dy;
+                }
+            }
             LayoutItem::PageBreak | LayoutItem::ColumnBreak => {}
         }
     }
+}
+
+/// Twips в пикселе раскладки (`96 dpi`): `1440 / 96 = 15`.
+const SNAP_TWIPS_PER_PX: f32 = 15.0;
+
+/// Округлить вертикальную координату до целого twip от верха страницы.
+#[must_use]
+fn snap_to_twips(y: f32) -> f32 {
+    (y * SNAP_TWIPS_PER_PX).round() / SNAP_TWIPS_PER_PX
+}
+
+/// Привязать верхние координаты строк и ячеек к общей twip-решётке страницы,
+/// не меняя высоты строк, кегли или ширины (переносы и высоты уже посчитаны).
+///
+/// У `LibreOffice` все базовые линии страницы лежат на одной twip-решётке (все
+/// `Td` Y эталона имеют один остаток `pdf_y*20 mod 1`). Полусмещения границ,
+/// `vAlign` и `tblpY` оставляют дробную часть twip в `rect.y`; после округления
+/// `ascent` до целого twip в PDF эта дробная часть напрямую сдвигает фазу
+/// базовой линии. Привязка после раскладки меняет только точку постановки строки
+/// (не более половины twip) и не влияет на переносы и разрывы страниц.
+fn snap_items_to_twips_grid(items: &mut [LayoutItem]) {
+    for item in items {
+        match item {
+            LayoutItem::Paragraph { rect, .. } => rect.y = snap_to_twips(rect.y),
+            LayoutItem::Table {
+                rect, cells, rows, ..
+            } => {
+                rect.y = snap_to_twips(rect.y);
+                for cell in cells.iter_mut() {
+                    snap_cell_to_twips_grid(cell);
+                }
+                for row in rows.iter_mut() {
+                    for cell in &mut row.cells {
+                        snap_cell_to_twips_grid(cell);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn snap_cell_to_twips_grid(cell: &mut TableCellLayout) {
+    cell.rect.y = snap_to_twips(cell.rect.y);
+    cell.rect.height = snap_to_twips(cell.rect.height);
+    snap_items_to_twips_grid(&mut cell.content);
 }
 
 /// Ошибка раскладки.
@@ -2004,10 +2266,10 @@ mod tests {
             .count()
     }
 
-    /// Две строки по 19.53125 px (12 pt × 2500/2048 em): 2 × 19.53125 =
-    /// 39.0625 px = 585.9 twips; целый ряд выше — 586 twips, в нём строки
+    /// Две строки по 16.276041 px (10 pt × 2500/2048 em): 2 × 16.276041 =
+    /// 32.552082 px = 488.3 twips; целый ряд выше — 489 twips, в нём строки
     /// помещаются впритык, третья — уже нет.
-    const TWO_LINE_PAGE_TWIPS: i32 = 586;
+    const TWO_LINE_PAGE_TWIPS: i32 = 489;
 
     #[test]
     fn cancelled_flag_stops_layout_between_blocks() {
@@ -2199,8 +2461,8 @@ mod tests {
         assert_eq!(paragraph_rects(&layout.pages[0]).len(), 2, "колонки заняты");
         let second = paragraph_rects(&layout.pages[1]);
         assert_eq!(second.len(), 1);
-        assert_eq!(
-            second[0].x, layout.pages[1].margins.left,
+        assert!(
+            (second[0].x - layout.pages[1].margins.left).abs() < 1e-4,
             "новая страница начинается с первой колонки"
         );
         assert_eq!(second[0].y, layout.pages[1].margins.top);
@@ -2261,8 +2523,8 @@ mod tests {
         assert_eq!(layout.pages.len(), 2, "колонки кончились — нужна страница");
         let second = paragraph_rects(&layout.pages[1]);
         assert_eq!(second.len(), 1);
-        assert_eq!(
-            second[0].x, layout.pages[1].margins.left,
+        assert!(
+            (second[0].x - layout.pages[1].margins.left).abs() < 1e-4,
             "новая страница начинается с первой колонки"
         );
     }
@@ -2625,14 +2887,18 @@ mod tests {
         // Полоса ровно в две строки: заполнитель оставляет под последнюю
         // строку абзаца ровно одну строку, а интервалу в 24 pt (480 twips)
         // места уже нет.
-        let document = document_with(
+        let mut document = document_with(
             vec![
                 BlockItem::Paragraph(paragraph(1, "filler")),
                 BlockItem::Paragraph(paragraph_with_spacing(3, "last", 0, 480)),
                 BlockItem::Paragraph(paragraph(5, "next")),
             ],
-            vec![section_without_margins(TWO_LINE_PAGE_TWIPS)],
+            vec![section_without_margins(660)],
         );
+        // 13.5 pt (sz 27) в модели MSO1 Carlito даёт строку 330 twips (ровно
+        // 22.0 px), две строки — ровно 660 twips (44.0 px); тест проверяет
+        // отбрасывание `after`, а не кегль по умолчанию.
+        document.styles.doc_defaults.r_pr.sz = Some(HalfPoint::new(27));
         let layout = layout_of(&document);
 
         assert_eq!(layout.pages.len(), 2, "третья строка не помещается");
@@ -3090,8 +3356,8 @@ mod tests {
 
         assert_eq!(cells.len(), 4, "в таблице 2×2 четыре ячейки");
         assert!(
-            (rect.x - 68.4).abs() < 0.01,
-            "таблица начинается на левом поле: {}",
+            (rect.x - twips_to_px(Twips::new(1028))).abs() < 0.01,
+            "таблица начинается на левом крае PrtArea (pgMar.left 1026 + 2 twips): {}",
             rect.x
         );
 
@@ -3129,8 +3395,8 @@ mod tests {
 
         assert_eq!(cells.len(), 4, "в таблице 2×2 четыре ячейки");
         assert!(
-            (rect.x - 68.4).abs() < 0.01,
-            "таблица начинается на левом поле: {}",
+            (rect.x - twips_to_px(Twips::new(1028))).abs() < 0.01,
+            "таблица начинается на левом крае PrtArea (pgMar.left 1026 + 2 twips): {}",
             rect.x
         );
         let texts: Vec<Vec<String>> = cells.iter().map(cell_texts).collect();
@@ -3172,6 +3438,7 @@ mod tests {
                     height: None,
                     cant_split,
                     header: false,
+                    grid_before: 0,
                 }
             })
             .collect();
@@ -3191,6 +3458,7 @@ mod tests {
             indent: None,
             cell_margins: CellMargins::default(),
             bidi_visual: false,
+            position: None,
         }
     }
 
@@ -3202,6 +3470,137 @@ mod tests {
             } => Some((rect, rows.as_slice(), cells.as_slice())),
             _ => None,
         })
+    }
+
+    #[test]
+    fn floating_text_offset_moves_the_table_and_following_flow() {
+        fn place(table: Table) -> (Rect, Rect) {
+            let document = document_with(
+                vec![
+                    BlockItem::Table(table),
+                    BlockItem::Paragraph(paragraph(500, "after")),
+                ],
+                Vec::new(),
+            );
+            let mut fonts = FontRegistry::new(64);
+            let layout = layout_document(&document, &LayoutOptions::default(), &mut fonts)
+                .expect("плавающая таблица раскладывается");
+            let rect = *table_fragment(&layout.pages[0])
+                .expect("таблица на странице")
+                .0;
+            let after = paragraph_rects(&layout.pages[0])
+                .into_iter()
+                .last()
+                .expect("абзац после таблицы");
+            (rect, after)
+        }
+
+        let normal = place(synthetic_table(100, 1, false));
+        let mut floating = synthetic_table(100, 1, false);
+        floating.position = Some(crate::model::TablePosition {
+            horizontal: TableHorizontalAnchor::Margin,
+            vertical: TableVerticalAnchor::Text,
+            x: Some(Twips::new(108)),
+            y: Some(Twips::new(190)),
+        });
+        let positioned = place(floating);
+        let section = default_section();
+        let expected_x =
+            MarginsLayout::from_margins(&section.margins).left + twips_to_px(Twips::new(108));
+
+        assert!((positioned.0.x - expected_x).abs() < 0.01);
+        assert!((positioned.0.y - normal.0.y - twips_to_px(Twips::new(190))).abs() < 0.01);
+        assert!((positioned.1.y - normal.1.y - twips_to_px(Twips::new(190))).abs() < 0.01);
+    }
+
+    #[test]
+    fn laid_line_tops_and_cells_lie_on_twips_grid() {
+        fn check_items(items: &[LayoutItem], checked: &mut usize) {
+            for item in items {
+                match item {
+                    LayoutItem::Paragraph { rect, .. } => {
+                        let tw = rect.y * 15.0;
+                        assert!(
+                            (tw - tw.round()).abs() < 1e-3,
+                            "line rect.y off twip grid: {}",
+                            rect.y
+                        );
+                        assert!(rect.height > 0.0);
+                        *checked += 1;
+                    }
+                    LayoutItem::Table { cells, .. } => {
+                        for cell in cells {
+                            let tw_y = cell.rect.y * 15.0;
+                            let tw_h = cell.rect.height * 15.0;
+                            assert!((tw_y - tw_y.round()).abs() < 1e-3);
+                            assert!((tw_h - tw_h.round()).abs() < 1e-3);
+                            check_items(&cell.content, checked);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut table = synthetic_table(700, 2, false);
+        for cell in &mut table.rows[0].cells {
+            cell.v_align = crate::model::CellVAlign::Center;
+        }
+        let document = document_with(
+            vec![
+                BlockItem::Table(table),
+                BlockItem::Paragraph(paragraph(701, "tail")),
+            ],
+            Vec::new(),
+        );
+        let layout = layout_of(&document);
+        let mut checked = 0usize;
+        for page in &layout.pages {
+            check_items(&page.items, &mut checked);
+        }
+        assert!(checked > 0);
+    }
+
+    #[test]
+    fn an_empty_paragraph_absorbs_a_floating_table_offset() {
+        fn following_y(table: Table, include_empty: bool) -> f32 {
+            let mut items = vec![BlockItem::Table(table)];
+            if include_empty {
+                items.push(BlockItem::Paragraph(Paragraph::default()));
+            }
+            items.push(BlockItem::Paragraph(paragraph(500, "after")));
+            let document = document_with(items, Vec::new());
+            let mut fonts = FontRegistry::new(64);
+            let layout = layout_document(&document, &LayoutOptions::default(), &mut fonts)
+                .expect("плавающая таблица и пустой абзац раскладываются");
+            paragraph_rects(&layout.pages[0])
+                .last()
+                .expect("текст после пустого абзаца")
+                .y
+        }
+
+        let mut floating = synthetic_table(100, 1, false);
+        floating.position = Some(crate::model::TablePosition {
+            horizontal: TableHorizontalAnchor::Margin,
+            vertical: TableVerticalAnchor::Text,
+            x: None,
+            y: Some(Twips::new(190)),
+        });
+
+        // Пробник `LibreOffice`: один пустой абзац между плавающей таблицей с
+        // `tblpY` и следующим блоком не сдвигает следующий блок вниз — его шаг
+        // поглощается полосой `tblpY`. У обычной таблицы тот же пустой абзац
+        // место занимает.
+        let float_with_empty = following_y(floating.clone(), true);
+        let float_without_empty = following_y(floating, false);
+        assert!(
+            (float_with_empty - float_without_empty).abs() < 0.01,
+            "with_empty={float_with_empty} without_empty={float_without_empty}"
+        );
+
+        let normal_with_empty = following_y(synthetic_table(100, 1, false), true);
+        let normal_without_empty = following_y(synthetic_table(100, 1, false), false);
+        assert!(normal_with_empty > normal_without_empty + 0.01);
     }
 
     /// Строка, которой остатка страницы не хватило, режется разрывом.
@@ -4052,5 +4451,113 @@ mod tests {
             layout.pages[0].margins.top,
             layout.pages[1].margins.top
         );
+    }
+
+    /// Абзац с `w:pBdr` получает линии рамки в потоке элементов страницы.
+    ///
+    /// Эталон — абзацы `(месяц, год)` в КС-11: `w:top single sz=4 space=1`
+    /// при отступах `w:ind left=1985 right=4109` даёт горизонтальную черту
+    /// над текстом от левого отступа до правого.
+    #[test]
+    fn paragraph_borders_emit_lines_at_the_text_band() {
+        use crate::model::raw::{Border, BorderStyle, Ind, ParagraphBorders};
+
+        let mut first = paragraph(1, "(месяц, год)");
+        first.ppr.ind = Some(Ind {
+            left: Some(Twips::new(1985)),
+            right: Some(Twips::new(4109)),
+            ..Ind::default()
+        });
+        first.ppr.p_bdr = Some(ParagraphBorders {
+            top: Some(Border {
+                val: BorderStyle::Single,
+                sz: Some(4),
+                space: Some(1),
+                color: None,
+            }),
+            ..ParagraphBorders::default()
+        });
+        let document = document_with(vec![BlockItem::Paragraph(first)], Vec::new());
+        let mut fonts = FontRegistry::new(64);
+        let layout = layout_document(&document, &LayoutOptions::default(), &mut fonts)
+            .expect("раскладка не должна падать");
+
+        let borders: Vec<&crate::layout::borders::ParagraphBorderLayout> = layout.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                LayoutItem::Borders(borders) => Some(borders),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(borders.len(), 1, "одна рамка на абзац");
+        assert_eq!(borders[0].lines.len(), 1, "одна верхняя линия");
+        let line = borders[0].lines[0];
+        let paragraph_rect = paragraph_rects(&layout.pages[0])[0];
+        assert_px(
+            paragraph_rect.y,
+            layout.pages[0].margins.top + 1.5 * PX_PER_POINT,
+            "w:space и толщина линии входят в высоту абзаца",
+        );
+        // Линия — на 1 pt отступа и полпункта толщины выше текста.
+        let expected_y = paragraph_rect.y - 1.5 * PX_PER_POINT;
+        assert!(
+            (line.y - expected_y).abs() < 0.5,
+            "верхняя линия над текстом: ожидалось {expected_y} px, получено {} px",
+            line.y
+        );
+        // Полоса набора: левый край страницы + поля + `w:ind`.
+        let left = layout.pages[0].margins.left + twips_to_px(Twips::new(1985));
+        let right =
+            layout.pages[0].width - layout.pages[0].margins.right - twips_to_px(Twips::new(4109));
+        assert_px(line.x1, left, "левый край линии");
+        assert_px(line.x2, right, "правый край линии");
+        assert_px(line.width, 0.5 * PX_PER_POINT, "толщина линии");
+    }
+
+    /// `w:between` появляется только на стыке абзацев с одинаковой рамкой.
+    #[test]
+    fn between_border_is_drawn_only_between_identical_paragraphs() {
+        use crate::model::raw::{Border, BorderStyle, ParagraphBorders};
+
+        let borders = || {
+            Some(ParagraphBorders {
+                top: Some(Border {
+                    val: BorderStyle::Single,
+                    sz: Some(4),
+                    space: Some(1),
+                    color: None,
+                }),
+                between: Some(Border {
+                    val: BorderStyle::Single,
+                    sz: Some(4),
+                    space: Some(1),
+                    color: None,
+                }),
+                ..ParagraphBorders::default()
+            })
+        };
+        let mut first = paragraph(1, "first");
+        first.ppr.p_bdr = borders();
+        let mut second = paragraph(3, "second");
+        second.ppr.p_bdr = borders();
+        let document = document_with(
+            vec![BlockItem::Paragraph(first), BlockItem::Paragraph(second)],
+            Vec::new(),
+        );
+        let mut fonts = FontRegistry::new(64);
+        let layout = layout_document(&document, &LayoutOptions::default(), &mut fonts)
+            .expect("раскладка не должна падать");
+
+        let count: usize = layout.pages[0]
+            .items
+            .iter()
+            .map(|item| match item {
+                LayoutItem::Borders(borders) => borders.lines.len(),
+                _ => 0,
+            })
+            .sum();
+        // У первого абзаца — верхняя и `between`, у второго — только верхняя.
+        assert_eq!(count, 3, "верхние линии обоих абзацев и одна between");
     }
 }

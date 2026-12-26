@@ -220,8 +220,16 @@ fn test_layout_page_dimensions() {
     let first_page = &layout.pages[0];
     assert_px(first_page.width, page_width, "ширина страницы");
     assert_px(first_page.height, page_height, "высота страницы");
-    assert_px(first_page.margins.left, margin, "левое поле");
-    assert_px(first_page.margins.right, margin, "правое поле");
+    assert_px(
+        first_page.margins.left,
+        (1134.0 + 2.0) / 15.0,
+        "левое поле PrtArea (pgMar.left + 2 twips)",
+    );
+    assert_px(
+        first_page.margins.right,
+        (1134.0 - 3.0) / 15.0,
+        "правое поле PrtArea (pgMar.right - 3 twips)",
+    );
     assert_px(first_page.margins.top, margin, "верхнее поле");
     assert_px(first_page.margins.bottom, margin, "нижнее поле");
     assert_px(

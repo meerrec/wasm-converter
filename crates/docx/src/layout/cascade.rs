@@ -28,7 +28,8 @@ use crate::layout::line_break::LineRule;
 use crate::model::{
     CharacterStyle, Color, Document, HalfPoint, Highlight, Ind, Justification, LineSpacing,
     LineSpacingRule, NumPr, Paragraph, ParagraphBorders, ParagraphSpacing, RawPPr, RawRPr, Run,
-    Shading, ShadingPattern, StyleId, StyleTable, Toggle, Twips, Underline, VertAlign,
+    Shading, ShadingPattern, StyleId, StyleTable, TabStop, TabStopKind, Toggle, Twips, Underline,
+    VertAlign,
 };
 
 /// Предел глубины цепочки `basedOn` — как в `model::validate` (ADR-0016 §2).
@@ -37,9 +38,11 @@ use crate::model::{
 /// обходить её не должна: цикл `a → b → a` предупреждениями не чинится.
 const MAX_BASED_ON_DEPTH: usize = 32;
 
-/// Кегль, когда `w:sz` не задан нигде, — 12 pt: столько же подставляет раскладка,
-/// которой каскад ещё не передан.
-const DEFAULT_SIZE_HALF_POINTS: i32 = 24;
+/// Кегль, когда `w:sz` не задан нигде, — 10 pt (`w:sz=20`).
+///
+/// ISO/IEC 29500 оставляет этот кегль приложению; 10 pt — сознательная политика
+/// совместимости с `LibreOffice`, назначенным эталонным приложением раскладки.
+const DEFAULT_SIZE_HALF_POINTS: i32 = 20;
 
 /// Отступы абзаца в пикселях раскладки.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -157,6 +160,8 @@ pub struct ResolvedPPr {
     pub shd: Option<Shading>,
     /// Границы абзаца (`w:pBdr`).
     pub p_bdr: Option<ParagraphBorders>,
+    /// Явные позиции табуляции после слияния стилей и `clear`.
+    pub tabs: Vec<TabStop>,
     /// Базовое направление абзаца — справа налево (`w:bidi`).
     pub bidi: bool,
 }
@@ -177,6 +182,7 @@ impl Default for ResolvedPPr {
             num_pr: None,
             shd: None,
             p_bdr: None,
+            tabs: Vec::new(),
             bidi: false,
         }
     }
@@ -213,6 +219,12 @@ impl ResolvedPPr {
         }
         if let Some(p_bdr) = &ppr.p_bdr {
             self.p_bdr = Some(p_bdr.clone());
+        }
+        for stop in &ppr.tabs {
+            self.tabs.retain(|existing| existing.val != stop.val);
+            if stop.kind != TabStopKind::Clear {
+                self.tabs.push(stop.clone());
+            }
         }
         apply_toggle(&mut self.bidi, ppr.bidi);
     }
@@ -990,6 +1002,35 @@ mod tests {
         assert!(resolved.bold, "жирный из знакового стиля");
         assert_eq!(resolved.underline, Some(Underline::Single), "из Base");
         assert_eq!(resolved.color, Some(0x59_59_59));
+    }
+
+    #[test]
+    fn direct_tab_stops_replace_and_clear_inherited_positions() {
+        let stop = |position, kind| TabStop {
+            val: Twips::new(position),
+            kind,
+            leader: crate::model::TabLeader::None,
+        };
+        let styles = paragraph_styles(vec![paragraph_style(
+            "p",
+            None,
+            RawPPr {
+                tabs: vec![stop(4153, TabStopKind::Center)],
+                ..RawPPr::default()
+            },
+            RawRPr::default(),
+        )]);
+        let mut paragraph = paragraph(Some("p"));
+        paragraph.ppr.tabs = vec![
+            stop(4153, TabStopKind::Clear),
+            stop(1985, TabStopKind::Left),
+        ];
+
+        let resolved = resolve_paragraph(&document(styles), &paragraph, &mut StyleCache::new());
+
+        assert_eq!(resolved.ppr.tabs.len(), 1);
+        assert_eq!(resolved.ppr.tabs[0].val, Twips::new(1985));
+        assert_eq!(resolved.ppr.tabs[0].kind, TabStopKind::Left);
     }
 
     #[test]

@@ -15,6 +15,7 @@ use doc_converter_core::wire::{
     CellEditWire, DocxRunEditWire, OrientationWire, PageSizeWire, PdfOptionsWire,
 };
 use doc_converter_pdf::{Margins, PageOrientation, PageSize, PdfExporter, PdfOptions};
+use doc_converter_render::font::{FontFaceKey, FontStyle};
 use doc_converter_xlsx::CellRef;
 use wasm_bindgen::prelude::*;
 
@@ -357,7 +358,10 @@ pub fn export_docx_pdf_with(
 /// Разбор ручной, а не через `serde`: `Vec<u8>` в serde идёт поэлементной
 /// последовательностью, и шрифт в 180 КБ стоил бы столько же переходов
 /// JS → Rust. `Uint8Array::to_vec` копирует буфер одним вызовом.
-fn parse_fonts(fonts: JsValue) -> Result<Vec<(String, Vec<u8>)>, JsValue> {
+///
+/// Запись — `{ family, bytes, weight?, style? }`: без `weight`/`style` это
+/// regular 400, как до появления лиц.
+fn parse_fonts(fonts: JsValue) -> Result<Vec<(String, FontFaceKey, Vec<u8>)>, JsValue> {
     if fonts.is_undefined() || fonts.is_null() {
         return Ok(Vec::new());
     }
@@ -373,7 +377,26 @@ fn parse_fonts(fonts: JsValue) -> Result<Vec<(String, Vec<u8>)>, JsValue> {
             .dyn_into::<js_sys::Uint8Array>()
             .map_err(|_| JsValue::from_str("font bytes must be a Uint8Array"))?
             .to_vec();
-        parsed.push((family, bytes));
+        // Лицо необязательно: без `weight`/`style` запись — regular, как до
+        // появления лиц.
+        let weight = match js_sys::Reflect::get(&entry, &JsValue::from_str("weight"))? {
+            value if value.is_undefined() || value.is_null() => 400,
+            value => value
+                .as_f64()
+                .ok_or_else(|| JsValue::from_str("font weight must be a number"))?
+                as u16,
+        };
+        let style = match js_sys::Reflect::get(&entry, &JsValue::from_str("style"))? {
+            value if value.is_undefined() || value.is_null() => FontStyle::Normal,
+            value => {
+                let name = value
+                    .as_string()
+                    .ok_or_else(|| JsValue::from_str("font style must be a string"))?;
+                FontStyle::parse(&name)
+                    .ok_or_else(|| JsValue::from_str("font style must be normal or italic"))?
+            }
+        };
+        parsed.push((family, FontFaceKey::new(weight, style), bytes));
     }
     Ok(parsed)
 }

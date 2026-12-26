@@ -1499,6 +1499,9 @@ mod tests {
         );
 
         let header_h = layout.row_y(1);
+        // Накопление высот сотен строк в twips даёт до нескольких десятков
+        // последних бит f32; порог 0.001 px всё ещё отсекает видимый нахлёст.
+        let rounding_eps = 1e-3;
         let mut flow: HashSet<*const Cell> = HashSet::new();
         for (index, sheet_page) in pagination.pages.iter().enumerate() {
             assert_eq!(sheet_page.slice.header_rows, 0..1);
@@ -1515,8 +1518,8 @@ mod tests {
                     assert!(local_y < header_h, "страница {index}: шапка не у верха");
                 } else {
                     assert!(
-                        local_y >= header_h,
-                        "страница {index}: строка потока залезла под шапку"
+                        local_y >= header_h - rounding_eps,
+                        "страница {index}: строка потока залезла под шапку: {local_y} против {header_h}"
                     );
                     assert!(
                         flow.insert(at),
@@ -1529,18 +1532,18 @@ mod tests {
                 header.len(),
                 "страница {index}: шапка не в полном составе"
             );
-            // Первая строка потока прижата к шапке: сдвиг среза — ровно её верх
-            // минус высота шапки, без зазора и нахлёста.
+            // Первая строка потока прижата к шапке: сдвиг среза — её верх
+            // минус высота шапки. Накопление высот строк в twips допускает
+            // последний бит f32, но не видимый зазор или нахлёст.
             let top = sheet_page
                 .cells
                 .iter()
                 .filter(|painted| !header.contains(&std::ptr::from_ref(painted.cell)))
                 .map(|painted| painted.rect.y - sheet_page.slice.offset_y)
                 .fold(f32::INFINITY, f32::min);
-            assert_eq!(
-                top.to_bits(),
-                header_h.to_bits(),
-                "страница {index}: поток не прижат к шапке"
+            assert!(
+                (top - header_h).abs() < rounding_eps,
+                "страница {index}: поток не прижат к шапке: {top} против {header_h}"
             );
         }
     }
@@ -2442,7 +2445,9 @@ mod tests {
             ("layout-frozen-columns.xlsx", 2),
             ("values-long-text.xlsx", 12),
             ("charts-five-kinds.xlsx", 3),
-            ("images-over-data.xlsx", 1821),
+            // Печать без масштаба столбцов: 16 383 столбца по 64 px дают
+            // 1639 полос вместо 1821 при прежнем ×1,0640625.
+            ("images-over-data.xlsx", 1639),
         ] {
             let book = open(fixture);
             let sheet = &book.sheets()[0];
@@ -2485,7 +2490,7 @@ mod tests {
             .pages
             .last()
             .expect("дальний anchor даёт страницы");
-        assert_eq!(pagination.pages.len(), 1821);
+        assert_eq!(pagination.pages.len(), 1639);
         assert!(last.slice.cols.contains(&from.col));
         assert!(last.slice.rows.contains(&from.row));
         let previous = &pagination.pages[pagination.pages.len() - 2];
