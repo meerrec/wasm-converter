@@ -24,8 +24,8 @@
 раскладка DOCX и XLSX, оба транспорта кадра first-class, просмотрщики,
 экспорт PDF/Markdown/HTML/текста, CLI с батч-конвертацией, оракул против
 LibreOffice, бенчмарки против JS-библиотек; спайк LibreOffice-WASM закрыт
-решением no-go. Текущий релиз — `2.3.1`, тег `v2.3.1`: пятнадцать пакетов
-`@meerrec/*@2.3.1` в npmjs.org — основной реестр, установка без токена
+решением no-go. Текущий релиз — `2.4.0`, тег `v2.4.0`: пятнадцать пакетов
+`@meerrec/*@2.4.0` в npmjs.org — основной реестр, установка без токена
 ([ADR-0027](docs/adr/0027-npmjs-primary-registry.md); GitHub Packages —
 зеркало, crates.io — non-goal,
 [ADR-0026](docs/adr/0026-rust-crates-distribution.md)). В релиз вошли
@@ -35,6 +35,17 @@ DOM-overlay для доступности
 ([ADR-0040](docs/adr/0040-bidi-strategy.md)), RTL-fallback шрифтов
 ([ADR-0042](docs/adr/0042-rtl-font-coverage.md)) и обёртки
 `@meerrec/react`/`@meerrec/vue`/`@meerrec/svelte`.
+
+В `2.4.0` добавлены гибридная загрузка шрифтов и четыре лица метрических
+заменителей (regular, bold, italic, bold italic у Arimo и Tinos), рантайм-загрузка
+шрифтов и расширенный каталог заменителей в `@meerrec/fonts`, пакетная регистрация
+лиц `registerFontFaceBatch`/`relayoutFonts` с одной перераскладкой и системная
+подстановка `loadSystemFontsForDocument`. Выделение в TextLayer DOCX не
+схлопывается на пустых полях между строками. В раскладке DOCX исправлены стиль
+абзаца по умолчанию, `w:tblHeader`, табуляторы с лидерами, разбор `w:sdt` и
+кэшированные поля; в XLSX — печатные области `Print_Area` и авто-высоты строк.
+Остаточный паритет со строгими эталонами Word и LibreOffice релиз полностью не
+закрывает.
 
 В `2.3.1` код пакетов не менялся: релиз фиксирует lockstep-версии вместе с
 инфраструктурой эталонов строгого просмотрщика — корпус из 76 фикстур
@@ -98,7 +109,7 @@ GitHub Pages не отдаёт заголовки cross-origin isolation (COOP/C
 
 ### Установка
 
-Пятнадцать пакетов `@meerrec/*` версии `2.3.1`: `core`, `fonts`, `wasm`,
+Пятнадцать пакетов `@meerrec/*` версии `2.4.0`: `core`, `fonts`, `wasm`,
 `wasm-docx`, `wasm-pdf`, `wasm-pptx`, `wasm-pptx-pdf`, `wasm-xlsb`, `wasm-ods`,
 `wasm-odt`, `wasm-odp`, `cli`, `react`, `vue`, `svelte`.
 Основной реестр — `registry.npmjs.org`, установка без токена
@@ -116,8 +127,8 @@ npm install -g @meerrec/cli
 ```
 
 Тарболы — в ассетах
-релиза [`v2.3.1`](https://github.com/meerrec/wasm-converter/releases/tag/v2.3.1)
-(`meerrec-*.tgz`, ставится как `npm install ./meerrec-core-2.3.1.tgz`).
+релиза [`v2.4.0`](https://github.com/meerrec/wasm-converter/releases/tag/v2.4.0)
+(`meerrec-*.tgz`, ставится как `npm install ./meerrec-core-2.4.0.tgz`).
 
 `wasm-docx`, `wasm-pdf`, `wasm-pptx`, `wasm-pptx-pdf`, `wasm-xlsb`, `wasm-ods`,
 `wasm-odt` и `wasm-odp` — ленивые модули: воркер грузит их по URL при открытии

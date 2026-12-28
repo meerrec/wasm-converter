@@ -1,5 +1,14 @@
 # @meerrec/svelte
 
+## 2.4.0
+
+### Patch Changes
+
+- Updated dependencies [78054db]
+- Updated dependencies [ee8dd1c]
+- Updated dependencies [8670cf9]
+  - @meerrec/core@2.4.0
+
 ## 2.3.1
 
 ### Patch Changes
