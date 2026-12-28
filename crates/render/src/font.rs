@@ -728,9 +728,43 @@ impl FontRegistry {
         }
         let id = if self.has(id) { id } else { DEFAULT_FONT_ID };
         let (ascender, descender, line_gap) = self.line_metrics_face(id, key, size_px);
+        let apply_kern = self.pair_kerning_applies(size_px);
+        // Быстрый путь без кернинга: если все символы уже в кэше advance,
+        // таблицы шрифта (`FontRef`, `cmap`, `hmtx`) заново не разбираются.
+        if !apply_kern {
+            let symbol_font = is_symbol_font_family(self.family_name(id));
+            let mut cached_width = 0.0;
+            let mut all_cached = true;
+            for ch in text.chars() {
+                let glyph_key = GlyphKey {
+                    font: id,
+                    face: key,
+                    ch: u32::from(if symbol_font {
+                        symbol_glyph_char(ch)
+                    } else {
+                        ch
+                    }),
+                    size_bits: size_px.to_bits(),
+                };
+                match self.glyph_cache.peek(&glyph_key) {
+                    Some(advance) => cached_width += *advance,
+                    None => {
+                        all_cached = false;
+                        break;
+                    }
+                }
+            }
+            if all_cached {
+                return TextMetrics {
+                    width: cached_width,
+                    ascent: ascender,
+                    descent: descender,
+                    line_height: ascender - descender + line_gap,
+                };
+            }
+        }
         // Пары берутся до `FontRef`: кэш требует изменяемого `self`, а байты
         // лица заимствуются ниже. `Arc` не копирует карту на строку.
-        let apply_kern = self.pair_kerning_applies(size_px);
         let pairs = if apply_kern {
             Some(self.kern_pairs_face(id, key))
         } else {
@@ -770,13 +804,6 @@ impl FontRegistry {
                     let mut next = chars.next();
                     while let Some(ch) = next {
                         next = chars.next();
-                        let glyph = charmap.map(ch).or_else(|| {
-                            if symbol_font {
-                                charmap.map(symbol_glyph_char(ch))
-                            } else {
-                                None
-                            }
-                        });
                         let glyph_key = GlyphKey {
                             font: id,
                             face: key,
@@ -789,9 +816,22 @@ impl FontRegistry {
                         };
                         // `peek`, а не `get`: на горячем пути промахов почти
                         // нет, а продвижение элемента в начало LRU — лишняя
-                        // работа на каждый глиф.
-                        width += match self.glyph_cache.peek(&glyph_key) {
-                            Some(advance) => *advance,
+                        // работа на каждый глиф. Поиск в `cmap` — только при
+                        // промахе или для пары кернинга, не на каждом символе.
+                        let cached = self.glyph_cache.peek(&glyph_key).copied();
+                        let glyph = if cached.is_none() || apply_kern {
+                            charmap.map(ch).or_else(|| {
+                                if symbol_font {
+                                    charmap.map(symbol_glyph_char(ch))
+                                } else {
+                                    None
+                                }
+                            })
+                        } else {
+                            None
+                        };
+                        let advance = match cached {
+                            Some(advance) => advance,
                             None => {
                                 let advance = glyph
                                     .and_then(|glyph| glyph_metrics.advance_width(glyph))
@@ -801,6 +841,7 @@ impl FontRegistry {
                                 advance
                             }
                         };
+                        width += advance;
                         // gid нужен как `left` следующей паре и как `right`
                         // уже накопленной: первый знак одиночной строки и без
                         // кернинга gid не ищется вовсе.
@@ -1691,5 +1732,99 @@ mod tests {
             .register_face("TestFace", FontFaceKey::of(true, false), bytes)
             .expect("валидный шрифт");
         assert!(fonts.generation() > g1);
+    }
+
+    #[test]
+    fn cached_measure_matches_cold_measure_on_full_and_partial_hits() {
+        // Маленький LRU вытесняет часть глифов: второй замер идёт то по
+        // быстрому пути (все попадания), то через смешанный промах/попадание.
+        for kerning in [false, true] {
+            let mut warm = FontRegistry::new(16);
+            warm.set_pair_kerning(kerning);
+            let italic = FontFaceKey::of(false, true);
+            warm.register_face("Liberation Serif", italic, ITALIC_FONT.to_vec())
+                .expect("валидный TTF");
+            let id = warm.resolve_family(Some("Liberation Serif"));
+            for text in ["AVATAR", "Фё", "0123", "aЖb"] {
+                let _ = warm.measure_face(id, FontFaceKey::REGULAR, PX_11PT, text);
+            }
+
+            let mut cold = FontRegistry::new(4096);
+            cold.set_pair_kerning(kerning);
+            cold.register_face("Liberation Serif", italic, ITALIC_FONT.to_vec())
+                .expect("валидный TTF");
+            let cold_id = cold.resolve_family(Some("Liberation Serif"));
+            assert_eq!(id, cold_id);
+
+            for (face, size, text) in [
+                (FontFaceKey::REGULAR, PX_11PT, ""),
+                (FontFaceKey::REGULAR, PX_11PT, "AVATAR To"),
+                (FontFaceKey::REGULAR, PX_11PT, "Фёд"),
+                (FontFaceKey::REGULAR, PX_11PT, "aЖbВ"),
+                (FontFaceKey::REGULAR, PX_11PT, "🦀AV"),
+                (FontFaceKey::REGULAR, 13.5, "AVATAR"),
+                (italic, PX_11PT, "ФёAV"),
+            ] {
+                let expected = cold.measure_face(cold_id, face, size, text);
+                let mixed = warm.measure_face(id, face, size, text);
+                let cached = warm.measure_face(id, face, size, text);
+                assert_eq!(
+                    mixed, expected,
+                    "смешанные попадания: {text:?}, kern={kerning}"
+                );
+                assert_eq!(
+                    cached, expected,
+                    "полные попадания: {text:?}, kern={kerning}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn symbol_fallback_advance_is_cached_under_mapped_char_key() {
+        let symbol_bytes =
+            include_bytes!("../../../packages/fonts/fonts/opensymbol-regular.ttf").to_vec();
+        let mut warm = FontRegistry::new(64);
+        warm.register_family("Symbol", symbol_bytes.clone())
+            .expect("валидный OpenSymbol");
+        let mut cold = FontRegistry::new(64);
+        cold.register_family("Symbol", symbol_bytes)
+            .expect("валидный OpenSymbol");
+
+        let symbol_id = warm.resolve_family(Some("Symbol"));
+        let first = warm.measure_face(symbol_id, FontFaceKey::REGULAR, PX_11PT, "¾");
+        let cached = warm.measure_face(symbol_id, FontFaceKey::REGULAR, PX_11PT, "¾");
+        let expected = cold.measure_face(symbol_id, FontFaceKey::REGULAR, PX_11PT, "¾");
+        assert_eq!(first, expected);
+        assert_eq!(cached, expected);
+
+        // `¾` в Symbol-кодировке заменяется на минус U+2212: advance кэшируется
+        // под ключом этого кода, поэтому сам `−` попадает в ту же запись.
+        let mapped = u32::from(symbol_glyph_char('¾'));
+        assert_eq!(mapped, u32::from('−'));
+        let mapped_key = GlyphKey {
+            font: symbol_id,
+            face: FontFaceKey::REGULAR,
+            ch: mapped,
+            size_bits: PX_11PT.to_bits(),
+        };
+        assert_eq!(warm.glyph_cache.peek(&mapped_key), Some(&expected.width));
+        assert!(warm
+            .glyph_cache
+            .peek(&GlyphKey {
+                ch: u32::from('¾'),
+                ..mapped_key
+            })
+            .is_none());
+        let minus_width = warm
+            .measure_face(symbol_id, FontFaceKey::REGULAR, PX_11PT, "−")
+            .width;
+        assert_eq!(minus_width, expected.width);
+        assert_eq!(
+            warm.measure_face(symbol_id, FontFaceKey::REGULAR, PX_11PT, "¾−")
+                .width,
+            cold.measure_face(symbol_id, FontFaceKey::REGULAR, PX_11PT, "¾−")
+                .width,
+        );
     }
 }
