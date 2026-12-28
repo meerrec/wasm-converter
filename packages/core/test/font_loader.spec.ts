@@ -643,4 +643,111 @@ describe('loadFontsForDocument с faces', () => {
 
     expect(seen).toEqual(['Arial']);
   });
+
+  it('batch hooks register all faces without per-face relayout and flush once at end', async () => {
+    const { target, calls, setMissingFonts } = faceTarget(['Arial', 'Calibri']);
+    stubFaceFetch();
+    const batchCalls: string[] = [];
+    target.registerFontFaceBatch = (family, weight, style) => {
+      batchCalls.push(`${family}:${weight}:${style}`);
+      return Promise.resolve();
+    };
+    target.relayoutFonts = () => {
+      batchCalls.push('relayout');
+      setMissingFonts([]);
+      return Promise.resolve();
+    };
+
+    const result = await loadFontsForDocument(
+      target,
+      (family, face) => `/fonts/${family}-${face}.ttf`,
+      { faces: ['regular', 'bold'] },
+    );
+
+    expect(calls).toEqual([]);
+    expect(batchCalls).toEqual([
+      'Arial:400:normal',
+      'Arial:700:normal',
+      'Calibri:400:normal',
+      'Calibri:700:normal',
+      'relayout',
+    ]);
+    expect(result).toEqual({ loaded: ['Arial', 'Calibri'], failed: [], missing: [] });
+  });
+
+  it('batch mode flushes relayout once after partial failure and keeps family failure once', async () => {
+    const { target, setMissingFonts } = faceTarget(['Arial', 'Calibri']);
+    stubFaceFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const batchCalls: string[] = [];
+    target.registerFontFaceBatch = (family, weight, style) => {
+      batchCalls.push(`${family}:${weight}:${style}`);
+      if (family === 'Arial' && weight === 700) return Promise.reject(new Error('bad bold'));
+      return Promise.resolve();
+    };
+    target.relayoutFonts = () => {
+      batchCalls.push('relayout');
+      setMissingFonts(['Arial']);
+      return Promise.resolve();
+    };
+
+    const result = await loadFontsForDocument(
+      target,
+      (family, face) => `/fonts/${family}-${face}.ttf`,
+      { faces: ['regular', 'bold'] },
+    );
+
+    expect(batchCalls).toEqual([
+      'Arial:400:normal',
+      'Arial:700:normal',
+      'Calibri:400:normal',
+      'Calibri:700:normal',
+      'relayout',
+    ]);
+    expect(result).toEqual({ loaded: ['Calibri'], failed: ['Arial'], missing: ['Arial'] });
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it('batch mode on abort does not relayout stale generation and never masks AbortError', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('new generation started', 'AbortError');
+    const relayoutSpy = vi.fn(() => Promise.reject(new Error('viewer destroyed by new open')));
+    const target: FontTarget = {
+      missingFonts: ['Arial', 'Calibri'],
+      registerFont: () => Promise.resolve([]),
+      registerFontFaceBatch: () => {
+        controller.abort(reason);
+        return Promise.resolve();
+      },
+      relayoutFonts: relayoutSpy,
+    };
+    vi.stubGlobal('fetch', () => Promise.resolve(okResponse([1])));
+
+    const pending = loadFontsForDocument(
+      target,
+      (family, face) => `/fonts/${family}-${face}.ttf`,
+      { faces: ['regular'], signal: controller.signal },
+    );
+
+    await expect(pending).rejects.toBe(reason);
+    expect(relayoutSpy).not.toHaveBeenCalled();
+  });
+
+  it('batch mode keeps original registration error when cleanup relayout also fails', async () => {
+    const relayoutSpy = vi.fn(() => Promise.reject(new Error('relayout failed')));
+    const target: FontTarget = {
+      missingFonts: ['Arial'],
+      registerFont: () => Promise.resolve([]),
+      registerFontFaceBatch: (_family, weight) =>
+        weight === 400 ? Promise.resolve() : Promise.reject(new Error('bad ttf')),
+      relayoutFonts: relayoutSpy,
+    };
+    vi.stubGlobal('fetch', () => Promise.resolve(okResponse([1])));
+
+    await expect(loadFontsForDocument(
+      target,
+      (family, face) => `/fonts/${family}-${face}.ttf`,
+      { faces: ['regular', 'bold'], onError: 'throw' },
+    )).rejects.toThrow('bad ttf');
+  });
 });

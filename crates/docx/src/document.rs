@@ -611,6 +611,130 @@ fn parse_block_fragment(
     parse_blocks(&mut reader, rels, ctx, part, xml_path)
 }
 
+/// Read-only проекция `w:sdt/w:sdtContent` для раскладки блока `Unknown`.
+///
+/// В модели и при сериализации блок остаётся `BlockItem::Unknown` (ADR-0014 §3
+/// и round-trip не меняются). Только раскладка разбирает детей `w:sdtContent`
+/// тем же [`parse_blocks`], что и тело/ячейки: контент-контрол (например,
+/// оглавление в `w:sdt`) не должен быть невидимым. Другие `Unknown` (`None`)
+/// или незакрытый/битый контент не ломают основной документ.
+pub(crate) fn project_sdt_layout_blocks(
+    xml: &str,
+    rels: &Relationships,
+    part: &str,
+) -> Option<Vec<BlockItem>> {
+    let mut reader = XmlReader::preserving(xml.as_bytes(), part);
+    // Корень фрагмента — только `w:sdt`: прочие Unknown-блоки не проецируем.
+    loop {
+        match reader.next_significant().ok()? {
+            Some(Event::Start(start)) if local_name(start.name().into_inner()) == b"sdt" => break,
+            Some(Event::Start(_)) => {
+                skip_element(&mut reader, false, part).ok()?;
+                return None;
+            }
+            None => return None,
+            Some(_) => {}
+        }
+    }
+
+    let mut depth_guard = 0u32;
+    loop {
+        depth_guard += 1;
+        if depth_guard > 64 {
+            return None;
+        }
+        match reader.next_significant().ok()? {
+            Some(Event::Start(start)) if local_name(start.name().into_inner()) == b"sdtContent" => {
+                let mut ctx = ParseCtx::new();
+                // `parse_blocks` остановится на `End` элемента `w:sdtContent`.
+                let items =
+                    parse_blocks(&mut reader, rels, &mut ctx, part, "w:sdt/w:sdtContent").ok()?;
+                return if items.is_empty() { None } else { Some(items) };
+            }
+            Some(Event::Start(_)) => {
+                skip_element(&mut reader, false, part).ok()?;
+            }
+            Some(Event::End(_)) | None => return None,
+            Some(_) => {}
+        }
+    }
+}
+
+// --- Read-only проекция `w:sdt` для раскладки DOCX (ADR-0069) ---
+//
+// Живёт здесь, а не в `layout/engine.rs`, рядом с `parse_blocks`: потребители
+// раскладки без DOCX XML-парсера (ODT/ODF) вызывают обычный `layout_document`,
+// и LTO выкидывает `parse_blocks` и проекцию из их wasm-бинаря.
+
+fn project_sdt_owned(xml: &str, rels: &Relationships, depth: u32) -> Option<Vec<BlockItem>> {
+    if depth >= 8 {
+        return None;
+    }
+    let inner = project_sdt_layout_blocks(xml, rels, "word/document.xml")?;
+    let mut out = Vec::new();
+    for block in inner {
+        if let BlockItem::Unknown { xml: inner_xml, .. } = &block {
+            if let Some(nested) = project_sdt_owned(inner_xml, rels, depth + 1) {
+                out.extend(nested);
+                continue;
+            }
+        }
+        out.push(block);
+    }
+    Some(out)
+}
+
+/// Список блоков для раскладки тела DOCX: заимствованные исходные блоки (флаг
+/// `true`) и read-only проекция `w:sdtContent` (флаг `false` — проецируемые
+/// абзацы не занимают модельные индексы правок `paragraph_index` и не двигают
+/// `section_index`). Модель `document.body.items` не меняется.
+fn body_layout_blocks(document: &crate::model::Document) -> Vec<(Cow<'_, BlockItem>, bool)> {
+    let mut out = Vec::with_capacity(document.body.items.len());
+    for block in &document.body.items {
+        if let BlockItem::Unknown { xml, .. } = block {
+            if let Some(inner) = project_sdt_owned(xml, &document.rels, 0) {
+                for projected in inner {
+                    out.push((Cow::Owned(projected), false));
+                }
+                continue;
+            }
+        }
+        out.push((Cow::Borrowed(block), true));
+    }
+    out
+}
+
+/// Раскладка DOCX с read-only проекцией `w:sdt` в теле (`BlockItem::Unknown` в модели
+/// и при сериализации остаётся как был, ADR-0069).
+///
+/// # Errors
+/// Возвращает [`crate::layout::LayoutError`] раскладки документа (тот же набор
+/// ошибок, что у [`crate::layout::layout_document`]).
+pub fn layout_document_sdt(
+    document: &crate::model::Document,
+    options: &crate::layout::LayoutOptions,
+    fonts: &mut doc_converter_render::font::FontRegistry,
+) -> std::result::Result<crate::layout::PageLayout, crate::layout::LayoutError> {
+    layout_document_with_cancel_sdt(document, options, fonts, &std::cell::Cell::new(false))
+}
+
+/// [`layout_document_sdt`] с кооперативным флагом отмены (ADR-0032).
+///
+/// # Errors
+/// [`crate::layout::LayoutError::Cancelled`], если `cancelled` взведён между
+/// блоками тела; иначе ошибки раскладки как у [`layout_document_sdt`].
+pub fn layout_document_with_cancel_sdt(
+    document: &crate::model::Document,
+    options: &crate::layout::LayoutOptions,
+    fonts: &mut doc_converter_render::font::FontRegistry,
+    cancelled: &std::cell::Cell<bool>,
+) -> std::result::Result<crate::layout::PageLayout, crate::layout::LayoutError> {
+    let blocks = body_layout_blocks(document);
+    crate::layout::engine::layout_document_with_cancel_blocks(
+        document, options, fonts, cancelled, &blocks,
+    )
+}
+
 /// Разобрать `w:p`: свойства, знак абзаца и inline-содержимое.
 ///
 /// # Errors
@@ -4166,6 +4290,31 @@ mod tests {
 
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(paragraph_text(paragraphs(&body)[0]), "\u{2011}\u{00ad}");
+    }
+
+    #[test]
+    fn sdt_unknown_block_projects_layout_blocks_without_changing_model() {
+        let (body, _warnings) = parse_xml(
+            "<w:sdt><w:sdtPr/><w:sdtContent><w:p><w:r><w:t>Внутри контрола</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl></w:sdtContent></w:sdt>",
+        );
+        assert!(
+            matches!(body.items[0], BlockItem::Unknown { .. }),
+            "модель по-прежнему хранит w:sdt как Unknown"
+        );
+        let BlockItem::Unknown { xml, .. } = &body.items[0] else {
+            unreachable!();
+        };
+        let rels = Relationships::default();
+        let projected = project_sdt_layout_blocks(xml, &rels, "word/document.xml")
+            .expect("sdt с непустым sdtContent проецируется");
+        assert_eq!(projected.len(), 2, "абзац и таблица из sdtContent");
+        assert!(matches!(projected[0], BlockItem::Paragraph(_)));
+        assert!(matches!(projected[1], BlockItem::Table(_)));
+
+        // Чужой Unknown не проецируется.
+        assert!(project_sdt_layout_blocks("<w:customXml/>", &rels, "word/document.xml").is_none());
+        // Модель после проекции не изменилась (round-trip по-прежнему по исходному XML).
+        assert!(matches!(&body.items[0], BlockItem::Unknown { xml: stored, .. } if stored == xml));
     }
 
     #[test]

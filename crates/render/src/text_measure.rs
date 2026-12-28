@@ -68,18 +68,25 @@ pub fn break_lines_face(
     text: &str,
     max_width: f32,
 ) -> Vec<Range<usize>> {
-    if text.is_empty() || max_width <= 0.0 {
+    if text.is_empty() || text.trim().is_empty() || max_width <= 0.0 {
         return Vec::new();
     }
 
     let space = measure_text_face(fonts, font_id, key, size_px, " ");
 
     let mut lines = Vec::new();
-    // Байтовый диапазон собираемой строки: от первого символа первого слова
-    // до последнего символа последнего; пробелы в диапазон не входят.
+    // Байтовый диапазон собираемой строки: от начала текста/абзаца (включая
+    // ведущие пробелы абзаца) или от первого слова авто-перенесённой строки до
+    // конца последнего слова.
     let mut line_start: Option<usize> = None;
     let mut line_end = 0usize;
     let mut line_width = 0.0;
+    let mut after_newline = false;
+    // Смещение начала текущего абзаца (сразу после `\n`): ведущие пробелы
+    // первой строки абзаца `LibreOffice` сохраняет в строке (отступ в исходном
+    // тексте, например `" - пункт"`), в отличие от пробела на месте авто-переноса.
+    let mut para_start_byte = 0usize;
+    let mut para_has_line = false;
 
     let mut byte = 0usize;
     while byte < text.len() {
@@ -88,11 +95,19 @@ pub fn break_lines_face(
             .next()
             .expect("byte is a char boundary");
         if ch == '\n' {
-            byte += 1;
+            // Пустой абзац (последовательные `\n` или `\n` сразу после текста)
+            // занимает строку макета: `LibreOffice` резервирует её высоту и
+            // межстрочный шаг, просто не рисует глифов на ней.
             if let Some(start) = line_start.take() {
                 lines.push(start..line_end);
+            } else {
+                lines.push(byte..byte);
             }
             line_width = 0.0;
+            byte += 1;
+            para_start_byte = byte;
+            para_has_line = false;
+            after_newline = true;
             continue;
         }
         if ch.is_whitespace() {
@@ -115,14 +130,21 @@ pub fn break_lines_face(
         }
         let width = measure_text_face(fonts, font_id, key, size_px, &text[word_start..word_end]);
         byte = word_end;
+        after_newline = false;
 
         // Слово встаёт в текущую строку; слишком широкое для пустой строки
         // режется посимвольно, для занятой — открывает новую.
         let fits = width <= max_width;
         match line_start {
             None => {
+                let begin = if para_has_line {
+                    word_start
+                } else {
+                    para_start_byte
+                };
+                para_has_line = true;
                 if fits {
-                    line_start = Some(word_start);
+                    line_start = Some(begin);
                     line_end = word_end;
                     line_width = width;
                 } else {
@@ -166,8 +188,30 @@ pub fn break_lines_face(
     }
     if let Some(start) = line_start {
         lines.push(start..line_end);
+    } else if after_newline {
+        lines.push(text.len()..text.len());
     }
     lines
+}
+
+/// Диапазоны строк без переноса по ширине: разбиение ровно по `\n`, включая
+/// пустые строки между последовательными переводами строк и последнюю пустую
+/// строку после финального `\n`.
+#[must_use]
+pub fn paragraph_ranges(text: &str) -> Vec<Range<usize>> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    for (byte, ch) in text.char_indices() {
+        if ch == '\n' {
+            out.push(start..byte);
+            start = byte + 1;
+        }
+    }
+    out.push(start..text.len());
+    out
 }
 
 /// Режет слово шире `max_width` по символам; каждый кусок непустой.
@@ -289,5 +333,15 @@ mod tests {
         let max = measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "a") - 0.01;
         let lines = break_lines(&mut fonts, DEFAULT_FONT_ID, PX_11PT, text, max);
         assert_eq!(ranges(text, &lines), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn paragraph_leading_spaces_and_blank_lines_survive_wrap() {
+        let mut fonts = FontRegistry::new(64);
+        let text = "a\n  b\n\nc";
+        let lines = break_lines(&mut fonts, DEFAULT_FONT_ID, PX_11PT, text, 1000.0);
+        assert_eq!(ranges(text, &lines), vec!["a", "  b", "", "c"]);
+        let lead = break_lines(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "   x", 1000.0);
+        assert_eq!(ranges("   x", &lead), vec!["   x"]);
     }
 }

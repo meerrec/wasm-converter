@@ -287,16 +287,20 @@ fn page_counts_are_pinned() {
 /// кегля и trunc glyph advances пересчитали текстовые эталоны; пустой лист не изменился.
 /// Точный unscaled hmtx advance (`Size::unscaled()` × `size_px/upem` вместо
 /// 26.6 fixed-point `Size::new`) пересчитал текстовые эталоны повторно.
+/// Паритет XLSX с LibreOffice пересчитал текстовые эталоны: межстрочный шаг в
+/// целых 1/100 mm, слоты пустых абзацев и ведущие пробелы абзацев в переносе,
+/// контрастный авто-цвет текста на тёмной заливке, авто-высоты без `customHeight`
+/// и отсечение исходных сторон рамок полосой без фиктивных рёбер среза.
 const DRAWING: &[(&str, u64)] = &[
-    ("scale-ten-pages.xlsx", 0xbccd_9e3f_85cd_1a6a),
-    ("edge-many-rows.xlsx", 0x10a5_ff02_cbee_c638),
-    ("content-dense.xlsx", 0x619a_8f64_d1ee_9fbb),
-    ("size-20x100x1.xlsx", 0x4916_ed48_9d11_34e0),
-    // Overflow теперь клиппуется текущей полосой страницы (регрессия #76).
-    ("values-strings.xlsx", 0x4e2c_667e_a0a3_9bc8),
-    ("layout-column-widths.xlsx", 0x813f_3e86_06ac_4130),
-    ("edge-merged-styled.xlsx", 0x83a0_f21f_3dfa_24fc),
-    ("content-empty-sheet.xlsx", 0x0a06_e1e5_c37a_af6d),
+    ("scale-ten-pages.xlsx", 0xbccd9e3f85cd1a6a),
+    ("edge-many-rows.xlsx", 0x10a5ff02cbeec638),
+    ("content-dense.xlsx", 0x619a8f64d1ee9fbb),
+    ("size-20x100x1.xlsx", 0x4916ed489d1134e0),
+    // Overflow клиппуется текущей полосой страницы (регрессия #76).
+    ("values-strings.xlsx", 0x7a169d03daee6d32),
+    ("layout-column-widths.xlsx", 0x813f3e8606ac4130),
+    ("edge-merged-styled.xlsx", 0x83a0f21f3dfa24fc),
+    ("content-empty-sheet.xlsx", 0x0a06e1e5c37aaf6d),
 ];
 
 #[test]

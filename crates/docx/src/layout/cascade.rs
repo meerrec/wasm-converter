@@ -2,8 +2,8 @@
 //!
 //! Порядок применения — от слабого к сильному:
 //!
-//! - `pPr`: `docDefaults` → цепочка `basedOn` абзацного стиля (от корня к листу) →
-//!   прямое форматирование абзаца;
+//! - `pPr`: `docDefaults` → стиль абзаца по умолчанию (`w:default="1"`, если нет `w:pStyle`)
+//!   → цепочка `basedOn` абзацного стиля (от корня к листу) → прямое форматирование абзаца;
 //! - `rPr`: `docDefaults` → `rPr` абзацного стиля (та же цепочка) → цепочка `basedOn`
 //!   знакового стиля → прямое форматирование run'а.
 //!
@@ -434,7 +434,11 @@ pub(crate) fn resolve_paragraph_styled(
         .style_ref
         .as_ref()
         .or(paragraph.ppr.style.as_ref());
-    let (mut ppr, rpr) = match style {
+    // Абзац без `w:pStyle` наследует стиль абзаца по умолчанию (`w:default="1"`),
+    // а не голые `docDefaults`: кегль и интервалы умолчания живут именно в нём
+    // (ECMA-376 §17.7.6.2). Когда и его нет — остаются `docDefaults` и 10 pt рубеж.
+    let default_style = styles.defaults.paragraph.as_ref();
+    let (mut ppr, rpr) = match style.or(default_style) {
         Some(id) => paragraph_base(styles, id, cache),
         None => cache.defaults(styles).clone(),
     };
@@ -758,6 +762,54 @@ mod tests {
         assert!(resolved.rpr.bold, "w:b из Heading1");
         assert!(resolved.rpr.italic, "w:i из Heading3");
         assert_eq!(resolved.rpr.color, Some(0x1F_3763), "цвет из Heading3");
+    }
+
+    #[test]
+    fn unstyled_paragraph_inherits_default_paragraph_style() {
+        let mut document = fixture_document("doc_defaults.docx");
+        let normal_id = document
+            .styles
+            .defaults
+            .paragraph
+            .clone()
+            .expect("у doc_defaults.docx есть стиль абзаца по умолчанию");
+        document
+            .styles
+            .paragraph
+            .get_mut(&normal_id)
+            .expect("стиль Normal есть в таблице")
+            .rpr
+            .sz = Some(HalfPoint::new(24));
+        document.styles.doc_defaults.r_pr.sz = Some(HalfPoint::new(20));
+
+        let unstyled = resolve_paragraph(&document, &paragraph(None), &mut StyleCache::new());
+        assert_eq!(
+            unstyled.rpr.size,
+            HalfPoint::new(24),
+            "кегль берётся из стиля абзаца по умолчанию, а не 10 pt fallback и не docDefaults"
+        );
+
+        let other_id = StyleId::new("ExplicitNoBase");
+        let mut other = document.styles.paragraph[&normal_id].clone();
+        other.id = other_id.clone();
+        other.based_on = None;
+        other.is_default = false;
+        other.rpr = RawRPr {
+            b: Some(Toggle::On),
+            ..RawRPr::default()
+        };
+        document.styles.paragraph.insert(other_id.clone(), other);
+        let explicit = resolve_paragraph(
+            &document,
+            &paragraph(Some("ExplicitNoBase")),
+            &mut StyleCache::new(),
+        );
+        assert!(explicit.rpr.bold);
+        assert_eq!(
+            explicit.rpr.size,
+            HalfPoint::new(20),
+            "явный pStyle без basedOn наследует docDefaults по цепочке, а не стиль по умолчанию"
+        );
     }
 
     #[test]

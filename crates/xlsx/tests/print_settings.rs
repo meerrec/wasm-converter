@@ -176,3 +176,29 @@ fn incomplete_page_margins_are_ignored() {
 
     assert_eq!(book.sheets()[0].print.margins, None);
 }
+
+#[test]
+fn print_areas_come_from_defined_names_per_sheet() {
+    let book = open(package(
+        "<sheetData/>",
+        "<sheetData/>",
+        r#"<definedNames>
+             <definedName name="_xlnm.Print_Area" localSheetId="0">'Первый'!$B$2:$C$3</definedName>
+             <definedName name="_xlnm.Print_Area" localSheetId="1">'Второй'!$A$1,'Второй'!$C$4</definedName>
+           </definedNames>"#,
+    ))
+    .unwrap();
+
+    let first = &book.sheets()[0].print.print_areas;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].first.row, 1);
+    assert_eq!(first[0].first.col, 1);
+    assert_eq!(first[0].last.row, 2);
+    assert_eq!(first[0].last.col, 2);
+
+    let second = &book.sheets()[1].print.print_areas;
+    assert_eq!(second.len(), 2);
+    assert_eq!(second[0].first, second[0].last);
+    assert_eq!(second[1].first.row, 3);
+    assert_eq!(second[1].first.col, 2);
+}

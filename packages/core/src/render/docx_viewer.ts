@@ -112,12 +112,21 @@ export interface DocxViewerHandle {
     style: 'normal' | 'italic',
     bytes: ArrayBuffer | Uint8Array,
   ): Promise<PageInfo[]>;
+  /** Зарегистрировать лицо без перераскладки (для пакетного загрузчика). */
+  registerFontFaceBatch?(
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<void>;
   /**
    * Перераскладывать документ текущим набором шрифтов, не регистрируя новых.
    * Нужно, когда шрифты пришли другим путём (например, `register_virtual_font`
    * напрямую через wasm-модуль).
    */
   relayout(): Promise<PageInfo[]>;
+  /** Перераскладка после пакетной серии `registerFontFaceBatch` (синоним `relayout`). */
+  relayoutFonts?(): Promise<PageInfo[]>;
   /** Подписка на метрики кадров. */
   onTick(handler: (stats: PaintStats) => void): () => void;
   /** Остановить воркер и убрать за собой разметку. */
@@ -265,11 +274,12 @@ export async function createDocxViewer(
    * перестроить стопку, переустановить распорку и слой, вернуть индекс
    * видимой страницы.
    */
-  function applyPages(st: ViewerState<DocxState>, pages: PageInfo[]): void {
+  function applyPages(st: ViewerState<DocxState>, pages: PageInfo[], mode: 'open' | 'relayout' = 'open'): void {
     st.data.pages = pages;
     layoutStack(st);
     st.applyLayout();
-    st.textLayer?.configure(pages, st.data.pageTops);
+    if (mode === 'relayout') st.textLayer?.relayout(pages, st.data.pageTops);
+    else st.textLayer?.configure(pages, st.data.pageTops);
     st.data.pageIndex = pageAt(st, st.scroller.scrollTop);
     st.schedule();
   }
@@ -360,7 +370,9 @@ export async function createDocxViewer(
         st.textLayer?.updateWindow(st.scroller.scrollTop, st.scroller.clientHeight, st.zoom);
         return;
       }
-      void st.requestTextLayer(page);
+      if (page >= 0 && page < st.data.pages.length) {
+        void st.requestTextLayer(page).catch(() => undefined);
+      }
     },
     extraInit(st, _canvas, scroller) {
       // Доступный слой создаётся до первого кадра: он живёт в layout-координатах
@@ -404,6 +416,14 @@ export async function createDocxViewer(
       }
       // Адресная ошибка правки отклоняет свой промис; общая пусть идёт в ядро.
       if (msg.type === 'error' && msg.id !== undefined) {
+        const layerReq = st.pendingTextLayer.get(msg.id);
+        if (layerReq) {
+          // Слой уже ловит отказ страницы (`catch(() => null)` в text_layer.ts):
+          // устаревший page-запрос на границе смены документа не должен писать console.error.
+          st.pendingTextLayer.delete(msg.id);
+          layerReq.reject(new Error(msg.message));
+          return true;
+        }
         const pending = st.data.pendingEdit.get(msg.id);
         if (pending) {
           st.data.pendingEdit.delete(msg.id);
@@ -470,12 +490,12 @@ export async function createDocxViewer(
    * Отдельной функцией по той же причине, что и `relayout`: `registerFont`
    * зовёт её до возврата ручки.
    */
-  const registerFontFace = async (
+  const registerFontFaceBatch = async (
     family: string,
     weight: 400 | 700,
     style: 'normal' | 'italic',
     bytes: ArrayBuffer | Uint8Array,
-  ): Promise<PageInfo[]> => {
+  ): Promise<void> => {
     if (st.destroyed) throw new Error('viewer is destroyed');
     // Копия в обычный `ArrayBuffer`: `Uint8Array` может смотреть в
     // `SharedArrayBuffer`, а `postMessage` с transfer его не примет.
@@ -501,6 +521,15 @@ export async function createDocxViewer(
     );
     await registered;
     if (pageBytes !== null) await registerFamilyFace(family, pageBytes, weight, style);
+  };
+
+  const registerFontFace = async (
+    family: string,
+    weight: 400 | 700,
+    style: 'normal' | 'italic',
+    bytes: ArrayBuffer | Uint8Array,
+  ): Promise<PageInfo[]> => {
+    await registerFontFaceBatch(family, weight, style, bytes);
     return relayout();
   };
 
@@ -522,7 +551,7 @@ export async function createDocxViewer(
     st.worker.postMessage({ type: 'relayout', id } satisfies InMsg);
     const result = await relayouted;
     st.data.missingFonts = result.missingFonts;
-    applyPages(st, result.pages);
+    applyPages(st, result.pages, 'relayout');
     return result.pages;
   };
 
@@ -604,6 +633,10 @@ export async function createDocxViewer(
     },
 
     registerFontFace,
+
+    registerFontFaceBatch,
+
+    relayoutFonts: relayout,
 
     relayout,
 

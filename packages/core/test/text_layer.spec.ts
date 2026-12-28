@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { PageInfo, TextLayer, TextRun } from '../src/protocol.js';
 import { createTextLayer } from '../src/render/text_layer.js';
@@ -169,5 +169,79 @@ describe('createTextLayer', () => {
 
     const visual = controller.element.querySelector('.dc-text-visual');
     expect(visual?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('relayout не снимает бокс страницы из DOM и не трогает spans под активным выделением', async () => {
+    let revision = 0;
+    const controller = createTextLayer({
+      fetchPage: async (page) => {
+        revision += 1;
+        return layer([run({ page, text: `rev-${revision}-${page}` })]);
+      },
+      fetchAll: async () => layer([]),
+    });
+    document.body.append(controller.element);
+    try {
+      controller.configure(PAGES, TOPS);
+      controller.updateWindow(0, 100, 1);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const node0 = controller.element.querySelector('[data-page="0"]') as HTMLDivElement;
+      expect(node0).not.toBeNull();
+      const spanBefore = node0.querySelector('.dc-text-line')?.textContent;
+
+      const spy = vi.spyOn(window, 'getSelection').mockReturnValue({
+        rangeCount: 1,
+        isCollapsed: false,
+        getRangeAt: () => ({ intersectsNode: (n: Node) => n === node0 || node0.contains(n) }),
+      } as unknown as Selection);
+      try {
+        controller.relayout(PAGES, TOPS);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        // Бокс остался тем же DOM-узлом (без зазора CANVAS), а spans с выделением не пересобраны.
+        expect(controller.element.querySelector('[data-page="0"]')).toBe(node0);
+        expect(node0.isConnected).toBe(true);
+        expect(node0.querySelector('.dc-text-line')?.textContent).toBe(spanBefore);
+      } finally {
+        spy.mockRestore();
+      }
+      // После снятия выделения отложенное обновление применяется тем же боксом.
+      document.dispatchEvent(new Event('selectionchange'));
+      expect(controller.element.querySelector('[data-page="0"]')).toBe(node0);
+      expect(node0.querySelector('.dc-text-line')?.textContent).not.toBe(spanBefore);
+    } finally {
+      controller.destroy();
+      controller.element.remove();
+    }
+  });
+
+  it('устаревший ответ fetchPage до relayout не портит кэш нового поколения', async () => {
+    const pendingCalls: Array<{ page: number; resolve: (l: TextLayer) => void }> = [];
+    const controller = createTextLayer({
+      fetchPage: (page) => new Promise<TextLayer>((resolve) => pendingCalls.push({ page, resolve })),
+      fetchAll: async () => layer([]),
+    });
+    controller.configure(PAGES, TOPS);
+    controller.updateWindow(0, 100, 1);
+    const oldCalls = pendingCalls.splice(0);
+
+    controller.relayout(PAGES, TOPS);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const newCalls = pendingCalls.splice(0);
+    expect(newCalls.length).toBeGreaterThan(0);
+    for (const call of newCalls) {
+      call.resolve(layer([run({ page: call.page, text: 'NEW-LAYER' })]));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Старые ответы доходят последними: не должны переписать кэш нового поколения.
+    for (const call of oldCalls) {
+      call.resolve(layer([run({ page: call.page, text: 'STALE-LAYER' })]));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const spanText = (page: number): string | null | undefined =>
+      controller.element.querySelector(`[data-page="${page}"] .dc-text-line`)?.textContent;
+    expect(spanText(0)).toBe('NEW-LAYER');
   });
 });

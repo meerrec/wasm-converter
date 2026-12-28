@@ -70,6 +70,9 @@ pub struct CellStyle {
     pub font_size_pt: f32,
     /// Цвет текста.
     pub text_color: Color,
+    /// Цвет текста автоматический (`<color>` в `<font>` не задан): многострочный
+    /// текст может получить контрастный цвет по заливке ячейки.
+    pub text_color_auto: bool,
     /// Цвет заливки; `None` — заливки нет.
     pub fill: Option<Color>,
     /// Выравнивание по горизонтали.
@@ -105,6 +108,7 @@ pub fn resolve(book: &Workbook, cell: &Cell) -> CellStyle {
         family: (!font.name.is_empty()).then_some(font.name),
         font_size_pt: font.size,
         text_color: resolve_color(book.theme(), font.color).unwrap_or(Color::BLACK),
+        text_color_auto: font.color == doc_converter_xlsx::model::Color::None,
         fill: styles
             .fill(format.fill)
             .and_then(|fill| fill_color(book, fill)),

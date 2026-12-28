@@ -75,6 +75,63 @@ test.describe('DOCX selection', () => {
     expect(text).toContain(((await last.textContent()) ?? '').slice(0, 10));
   });
 
+  test('drag через пустое поле страницы не падает в canvas и не теряет выделение', async ({ page }) => {
+    await boot(page, '/docx', { a11y: true });
+    await openFixture(page, 'a11y/a11y_audit.docx');
+    await page.evaluate(() => {
+      const bridge = window.docConverter;
+      if (bridge?.kind !== 'docx') throw new Error('нет DOCX-вьюера');
+      bridge.viewer.setZoom(0.2);
+    });
+    await page.waitForTimeout(200);
+
+    const startSpan = page.locator('.dc-text-page[data-page="0"] .dc-text-line').first();
+    const endSpan = page.locator('.dc-text-page[data-page="2"] .dc-text-line').nth(2);
+    await expect(startSpan).toBeVisible();
+    await expect(endSpan).toBeVisible();
+
+    const page0Box = await page.locator('.dc-text-page[data-page="0"]').boundingBox();
+    const from = await startSpan.boundingBox();
+    const to = await endSpan.boundingBox();
+    if (!page0Box || !from || !to) throw new Error('нет геометрии слоя');
+
+    // Точки внутри пустого поля бокса страницы 0: ниже последней строки и
+    // ближе к правому полю — там нет span'ов с текстом. Регрессия: когда бокс
+    // `.dc-text-page` имел `pointer-events:none`, курсор попадал в `<canvas>`
+    // под слоем, и Chromium схлопывал выделение обратно к якорю (length 0).
+    const waypoints: [number, number][] = [
+      [page0Box.x + page0Box.width * 0.85, page0Box.y + page0Box.height * 0.35],
+      [page0Box.x + page0Box.width * 0.85, page0Box.y + page0Box.height * 0.8],
+      [page0Box.x + page0Box.width * 0.9, page0Box.y + page0Box.height * 0.95],
+    ];
+    const hits = await page.evaluate(
+      (pts) => pts.map(([x, y]) => {
+        const el = document.elementFromPoint(x, y);
+        return { tag: el?.tagName, cls: (el as HTMLElement | null)?.className ?? '' };
+      }),
+      waypoints,
+    );
+    for (const hit of hits) {
+      expect(hit.tag).not.toBe('CANVAS');
+      expect(hit.cls).toBe('dc-text-page');
+    }
+
+    const startPrefix = ((await startSpan.textContent()) ?? '').slice(0, 10);
+    const endPrefix = ((await endSpan.textContent()) ?? '').slice(0, 10);
+    await page.mouse.move(from.x + 1, from.y + from.height / 2);
+    await page.mouse.down();
+    for (const [x, y] of waypoints) {
+      await page.mouse.move(x, y);
+    }
+    await page.mouse.move(to.x + to.width * 0.8, to.y + to.height / 2, { steps: 4 });
+    await page.mouse.up();
+
+    const text = await page.evaluate(() => window.getSelection()?.toString() ?? '');
+    expect(text.length).toBeGreaterThan(10);
+    expect(text).toContain(startPrefix);
+    expect(text).toContain(endPrefix);
+  });
+
   test('таблица копируется как TSV', async ({ page }) => {
     await boot(page, '/docx', { a11y: true });
     await openFixture(page, 'a11y/a11y_audit.docx');

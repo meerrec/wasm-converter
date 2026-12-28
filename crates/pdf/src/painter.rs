@@ -24,7 +24,7 @@ use doc_converter_render::display_list::Color;
 use doc_converter_render::font::{
     FontFaceKey, FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_ID,
 };
-use doc_converter_render::text_measure::measure_text;
+use doc_converter_xlsx::cellref::Range as CellRange;
 use doc_converter_xlsx::layout::{SheetLayout, PX_PER_POINT};
 use doc_converter_xlsx::paint::{anchor_rect, display_text_edited};
 use doc_converter_xlsx::{
@@ -37,7 +37,9 @@ use crate::image;
 use crate::layout::{PageGeometry, RectPx};
 use crate::options::{Margins, PageConfig, PageOrientation, PdfOptions};
 use crate::overlay::{self, Align, OverlayMargins, PageContext, Watermark, WatermarkLayer};
-use crate::pagination::{paginate, print_book_scale, PageSlice, PaintedCell, SheetPage};
+use crate::pagination::{
+    paginate_in_area, print_book_scale_for_area, PageSlice, PaintedCell, SheetPage,
+};
 use crate::pdf::content;
 use crate::pdf::export;
 use crate::pdf::ops::{
@@ -64,7 +66,7 @@ const COORD_EPS: f32 = 1e-3;
 ///
 /// Абсолютный, без масштаба печати: колонтитул живёт в поле страницы, а не в
 /// полосе набора, и при `fit_to_width` не должен ужиматься вместе с ячейками.
-const STAMP_FONT_SIZE_PT: f32 = 10.0;
+const STAMP_FONT_SIZE_PT: f32 = 11.0;
 
 /// Имя `/GS` водяного знака в ресурсах документа.
 ///
@@ -434,6 +436,50 @@ struct SheetFrame<'a> {
     footer: &'a str,
 }
 
+/// Полоса (и печатная область, если задана) в локальных координатах страницы,
+/// за пределы которой заливки и рамки ячеек не выводятся; `None` — без предела.
+fn cell_paint_limit_rect(sheet: SheetFrame<'_>, sheet_page: &SheetPage<'_>) -> Option<RectPx> {
+    let cols = &sheet_page.slice.cols;
+    if cols.is_empty() || !sheet_page.slice.repeat_cols.is_empty() {
+        return None;
+    }
+    let x0 = sheet.layout.column_x(cols.start);
+    let w = (sheet.layout.column_x(cols.end) - x0).max(0.0);
+    let has_area = sheet
+        .book
+        .sheets()
+        .get(sheet.index)
+        .is_some_and(|s| !s.print.print_areas.is_empty());
+    let (y0, y1) = if has_area {
+        let r0 = sheet_page
+            .slice
+            .header_rows
+            .start
+            .min(sheet_page.slice.rows.start);
+        let r1 = sheet_page
+            .slice
+            .rows
+            .end
+            .max(sheet_page.slice.header_rows.end);
+        (sheet.layout.row_y(r0), sheet.layout.row_y(r1))
+    } else {
+        (0.0, sheet.layout.row_y(sheet.layout.rows()))
+    };
+    Some(page_rect(
+        RectPx::new(x0, y0, w, (y1 - y0).max(0.0)),
+        &sheet_page.slice,
+    ))
+}
+
+/// Пересечение двух прямоугольников в одних координатах; пустое пересечение — `None`.
+fn intersect_px(a: RectPx, b: RectPx) -> Option<RectPx> {
+    let left = a.x.max(b.x);
+    let top = a.y.max(b.y);
+    let right = (a.x + a.w).min(b.x + b.w);
+    let bottom = (a.y + a.h).min(b.y + b.h);
+    (right > left && bottom > top).then_some(RectPx::new(left, top, right - left, bottom - top))
+}
+
 /// Записать ячейки страницы в её операции.
 ///
 /// Начертание выбирается по стилю ячейки, но лишь для записи текста: кегль и
@@ -446,6 +492,7 @@ struct SheetFrame<'a> {
 // шрифтов — связывать их структурой ради порога clippy значит прятать порядок
 // слоёв, который здесь и читается.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)] // отрисовка страницы: заливки, рамки и текст ячеек одним проходом
 fn draw_page(
     ops: &mut Vec<Op>,
     registry: &mut FontRegistry,
@@ -471,21 +518,28 @@ fn draw_page(
     }
     let book = sheet.book;
     let on_page = |painted: &PaintedCell<'_>| page_rect(painted.rect, &sheet_page.slice);
+    // Заливки и рамки не выходят за правый край полосы столбцов страницы (и за
+    // строки среза при печати по `_xlnm.Print_Area`): следующая полоса печатает
+    // свою часть объединения, а в правом поле страницы не рисуются линии соседних
+    // полос. Координаты ограничиваем локально, не меняя `painted.rect` и не
+    // вводя лишних PDF clip-областей (клипы ставят только диаграммы и overflow).
+    let limit_clip = cell_paint_limit_rect(sheet, sheet_page);
+    let paint_rect = |painted: &PaintedCell<'_>| {
+        let r = on_page(painted);
+        limit_clip.map_or(Some(r), |c| intersect_px(r, c))
+    };
     for painted in &sheet_page.cells {
-        if let Some(color) = painted.style.fill {
-            background::fill_rect(
-                ops,
-                page.rect_to_pt(on_page(painted)),
-                page.height_pt(),
-                color,
-            );
+        if let (Some(color), Some(cr)) = (painted.style.fill, paint_rect(painted)) {
+            background::fill_rect(ops, page.rect_to_pt(cr), page.height_pt(), color);
         }
     }
+    let limit_clip_pt = limit_clip.map(|c| page.rect_to_pt(c));
     for painted in &sheet_page.cells {
         if border::is_visible(&painted.style.border) {
-            border::draw_border(
+            border::draw_border_clipped(
                 ops,
                 page.rect_to_pt(on_page(painted)),
+                limit_clip_pt,
                 page.height_pt(),
                 &painted.style.border,
                 book.theme(),
@@ -538,6 +592,11 @@ fn draw_page(
             ))
         } else {
             None
+        };
+        let clip = match (clip, limit_clip) {
+            (Some(a), Some(b)) => intersect_px(a, b),
+            (Some(a), None) => Some(a),
+            (None, _) => None,
         };
         text::draw_cell_text(
             ops,
@@ -648,20 +707,49 @@ fn draw_header_footer(
     sheet: SheetFrame<'_>,
     stamp: PageStamp<'_>,
 ) {
+    const PT_PER_MM: f32 = 72.0 / 25.4;
     let ctx = PageContext::new(stamp.page_no, stamp.page_count);
+    let print = sheet.book.sheets().get(sheet.index).map(|s| &s.print);
+    let margins = print.and_then(|p| p.margins).map_or(stamp.margins, |m| {
+        OverlayMargins::from_mm(m.top_mm, m.right_mm, m.bottom_mm, m.left_mm)
+    });
+    // По умолчанию колонтитул печатается основным шрифтом книги (в ECMA — шрифт
+    // стиля Normal; у наших книг это font 0, Calibri 11 pt → Carlito 11 pt).
+    let font_size_pt = sheet
+        .book
+        .styles()
+        .font(0)
+        .map_or(STAMP_FONT_SIZE_PT, |f| f.size);
+    let size_px = font_size_pt * PX_PER_POINT;
+    // Колонтитул рисуется шрифтом `DEFAULT_FONT_FAMILY` (Carlito regular):
+    // метрики вертикального положения и ширины обязаны меряться тем же лицом,
+    // а не лицом по умолчанию `DEFAULT_FONT_ID`.
+    let stamp_face = registry.resolve_family(Some(DEFAULT_FONT_FAMILY));
+    let (typo_asc, typo_desc) =
+        registry.typo_line_metrics_face(stamp_face, FontFaceKey::REGULAR, size_px);
+    let ascent_pt = typo_asc / PX_PER_POINT;
+    let descent_pt = (-typo_desc).max(0.0) / PX_PER_POINT;
+    // Базовая линия колонтитула привязана к его отступу `<pageMargins header/footer>`
+    // (дефолт схемы — 0,3 дюйма = 7,62 мм), а не к внутреннему полю страницы:
+    // верхний на `header_margin + ascent` ниже верха страницы, нижний на
+    // `footer_margin + descent` выше низа. Так печатает LibreOffice.
+    let header_baseline_y = page.height_pt()
+        - (print.and_then(|p| p.header_mm).unwrap_or(7.62) * PT_PER_MM + ascent_pt);
+    let footer_baseline_y =
+        print.and_then(|p| p.footer_mm).unwrap_or(7.62) * PT_PER_MM + descent_pt;
     let blocks = [
         (
             overlay::parse_header_footer(sheet.header, ctx),
-            overlay::header_band(page.width_pt(), page.height_pt(), stamp.margins),
-            true,
+            overlay::header_band(page.width_pt(), page.height_pt(), margins),
+            header_baseline_y,
         ),
         (
             overlay::parse_header_footer(sheet.footer, ctx),
-            overlay::footer_band(page.width_pt(), stamp.margins),
-            false,
+            overlay::footer_band(page.width_pt(), margins),
+            footer_baseline_y,
         ),
     ];
-    for (parts, band, is_header) in blocks {
+    for (parts, band, baseline_y) in blocks {
         for (align, text) in [
             (Align::Left, &parts.left),
             (Align::Center, &parts.center),
@@ -670,28 +758,36 @@ fn draw_header_footer(
             if text.is_empty() {
                 continue;
             }
-            draw_stamp_text(ops, registry, fonts, text, band, is_header, align);
+            draw_stamp_text(
+                ops,
+                registry,
+                fonts,
+                text,
+                band,
+                align,
+                baseline_y,
+                font_size_pt,
+                stamp_face,
+            );
         }
     }
 }
 
 /// Секция колонтитула: выравнивание по полосе и базовая линия кегля.
+#[allow(clippy::too_many_arguments)]
 fn draw_stamp_text(
     ops: &mut Vec<Op>,
     registry: &mut FontRegistry,
     fonts: &EmbeddedFonts,
     text: &str,
     band: overlay::Band,
-    is_header: bool,
     align: Align,
+    y: f32,
+    font_size_pt: f32,
+    stamp_face: doc_converter_render::font::FontId,
 ) {
-    let width_pt = stamp_text_width_pt(registry, text);
+    let width_pt = stamp_text_width_pt(registry, text, font_size_pt, stamp_face);
     let x = overlay::anchor_x(band, align, width_pt);
-    let y = if is_header {
-        overlay::header_baseline(band, STAMP_FONT_SIZE_PT)
-    } else {
-        overlay::footer_baseline(band, STAMP_FONT_SIZE_PT)
-    };
     let font = fonts.id(Face::Regular).clone();
     ops.push(Op::SetFillColor {
         col: to_pdf_color(Color::BLACK),
@@ -701,7 +797,7 @@ fn draw_stamp_text(
         pos: Point { x: Pt(x), y: Pt(y) },
     });
     ops.push(Op::SetFontSize {
-        size: Pt(STAMP_FONT_SIZE_PT),
+        size: Pt(font_size_pt),
         font: font.clone(),
     });
     ops.push(Op::WriteText {
@@ -717,9 +813,20 @@ fn draw_stamp_text(
 /// У `overlay` метрик нет, и [`overlay::estimate_text_width`] оценивает ширину
 /// средним глифом; painter считает точнее — от ширины зависит выравнивание
 /// центральной и правой секций.
-fn stamp_text_width_pt(registry: &mut FontRegistry, text: &str) -> f32 {
-    let size_px = STAMP_FONT_SIZE_PT * PX_PER_POINT;
-    measure_text(registry, DEFAULT_FONT_ID, size_px, text) / PX_PER_POINT
+fn stamp_text_width_pt(
+    registry: &mut FontRegistry,
+    text: &str,
+    font_size_pt: f32,
+    stamp_face: doc_converter_render::font::FontId,
+) -> f32 {
+    let size_px = font_size_pt * PX_PER_POINT;
+    doc_converter_render::text_measure::measure_text_face(
+        registry,
+        stamp_face,
+        FontFaceKey::REGULAR,
+        size_px,
+        text,
+    ) / PX_PER_POINT
 }
 
 /// Водяной знак: текст под углом, по центру страницы.
@@ -939,6 +1046,8 @@ fn prepare_sheet<'a>(
     book: &'a Workbook,
     sheet_index: usize,
     options: &PdfOptions,
+    area: Option<CellRange>,
+    metric_registry: &mut FontRegistry,
 ) -> Result<PreparedSheet<'a>, PdfError> {
     let sheet = book
         .sheets()
@@ -947,7 +1056,8 @@ fn prepare_sheet<'a>(
     // Печатные ширины столбцов Excel отличаются от экранных. Одна раскладка
     // проходит через extent, pagination и painter, поэтому границы полос,
     // ячейки и двухъячеечные anchors не расходятся между собой.
-    let layout = SheetLayout::new(sheet).for_print();
+    let mut layout = SheetLayout::new(sheet).for_print();
+    layout.apply_auto_row_heights(book, sheet, metric_registry);
     let mut page_cfg = options.page.clone();
     // Поля лист несёт сам (`<pageMargins>`): приложение печатает лист с ними, и
     // без этой подстановки лист уезжает от эталона на разницу полей. Заданные
@@ -991,11 +1101,11 @@ fn prepare_sheet<'a>(
     resolve_page_scale(&mut page_cfg, sheet);
     // `fit_to_width` пересчитывает масштаб до сборки геометрии: от него зависят
     // и полосы, и координаты ячеек.
-    page_cfg.scale = print_book_scale(&page_cfg, book, sheet, &layout);
+    page_cfg.scale = print_book_scale_for_area(&page_cfg, book, sheet, &layout, area);
     let page = PageGeometry::new(&page_cfg);
     // `page_cfg` несёт и масштаб, и повтор шапки/первых столбцов: пагинация
     // читает их одним конфигом, а геометрия — уже с итоговым масштабом.
-    let pagination = paginate(book, sheet, &layout, &page, &page_cfg);
+    let pagination = paginate_in_area(book, sheet, &layout, &page, &page_cfg, area);
     let charts = chart_layouts(sheet, &layout);
     Ok(PreparedSheet {
         sheet,
@@ -1044,7 +1154,8 @@ pub(crate) fn export_book_to<W: Write>(
             .register_face(family, *key, bytes.clone())
             .map_err(|err| PdfError::Font(format!("{family}: {err}")))?;
     }
-    let (mut prepared, title, mut registry) = prepare_book(book, sheets, options)?;
+    let (mut prepared, title, mut registry) =
+        prepare_book(book, sheets, options, &mut metric_registry)?;
     write_book(
         &mut prepared,
         book,
@@ -1065,6 +1176,7 @@ fn prepare_book<'a>(
     book: &'a Workbook,
     sheets: &[usize],
     options: &PdfOptions,
+    metric_registry: &mut FontRegistry,
 ) -> Result<(Vec<PreparedSheet<'a>>, String, image::Registry), PdfError> {
     // «Вся книга» — это видимые листы: скрытые Excel и LibreOffice в печать не
     // отдают. Явно названный лист печатается, даже если он скрыт: вызывающий
@@ -1076,10 +1188,21 @@ fn prepare_book<'a>(
     } else {
         sheets.to_vec()
     };
-    let mut prepared = selection
-        .iter()
-        .map(|&index| prepare_sheet(book, index, options))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut prepared = Vec::new();
+    for index in selection {
+        let sheet = book
+            .sheets()
+            .get(index)
+            .ok_or(PdfError::NoSuchSheet(index))?;
+        let areas: Vec<Option<CellRange>> = if sheet.print.print_areas.is_empty() {
+            vec![None]
+        } else {
+            sheet.print.print_areas.iter().copied().map(Some).collect()
+        };
+        for area in areas {
+            prepared.push(prepare_sheet(book, index, options, area, metric_registry)?);
+        }
+    }
     prepared.first().ok_or(PdfError::NoSheets)?;
 
     // Заголовок документа: заданный пользователем, иначе — имя листа, если он
@@ -1222,7 +1345,11 @@ fn write_book<W: Write>(
             .get(&(family.to_owned(), face))
             .cloned()
             .unwrap_or_default();
-        let name = session.add_font(bytes, &used)?;
+        let name = session.add_font_with_symbol(
+            bytes,
+            &used,
+            doc_converter_render::font::is_symbol_font_family(family),
+        )?;
         debug_assert_eq!(
             name,
             embedded.id_for(Some(family), face).0,

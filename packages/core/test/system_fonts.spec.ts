@@ -100,6 +100,50 @@ afterEach(() => {
 });
 
 describe('loadSystemFontsForDocument', () => {
+  it('использует пакетную регистрацию с одним relayoutFonts на всю серию лиц', async () => {
+    const arial = fakeFont('Arial');
+    const { target } = fakeTarget([]);
+    const batch: string[] = [];
+    const regularSpy = vi.spyOn(target, 'registerFont');
+    target.registerFontFaceBatch = (_family, weight, style) => {
+      batch.push(`${weight}:${style}`);
+      return Promise.resolve();
+    };
+    target.relayoutFonts = () => {
+      batch.push('relayout');
+      return Promise.resolve();
+    };
+
+    const result = await loadSystemFontsForDocument(target, {
+      queryLocalFonts: () => Promise.resolve([arial.data]),
+    });
+
+    expect(regularSpy).not.toHaveBeenCalled();
+    expect(batch).toEqual(['400:normal', '400:normal', 'relayout']);
+    expect(result.substitutions.some((s) => s.requested === 'Calibri')).toBe(true);
+  });
+
+  it('при отмене старого пакета не делает relayout и не подменяет AbortError ошибкой relayout', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('cancelled by new source', 'AbortError');
+    const arial = fakeFont('Arial');
+    const { target } = fakeTarget([]);
+    const relayoutSpy = vi.fn(() => Promise.reject(new Error('relayout rejected')));
+    target.registerFontFaceBatch = () => {
+      controller.abort(reason);
+      return Promise.resolve();
+    };
+    target.relayoutFonts = relayoutSpy;
+
+    const pending = loadSystemFontsForDocument(target, {
+      signal: controller.signal,
+      queryLocalFonts: () => Promise.resolve([arial.data]),
+    });
+
+    await expect(pending).rejects.toBe(reason);
+    expect(relayoutSpy).not.toHaveBeenCalled();
+  });
+
   it('без Local Font Access API бросает понятную ошибку', async () => {
     const { target } = fakeTarget([]);
 

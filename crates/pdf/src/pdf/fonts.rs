@@ -16,6 +16,7 @@ use skrifa::{FontRef, MetadataProvider};
 use subsetter::GlyphRemapper;
 
 use crate::PdfError;
+use doc_converter_render::font::symbol_glyph_char;
 
 /// Ширина CID, для которого нет записи в `/W` (ISO 32000, таблица 116).
 const DEFAULT_WIDTH: i64 = 1000;
@@ -114,7 +115,16 @@ impl PreparedFont {
 ///
 /// [`PdfError::Font`], если байты не разбираются как TrueType или `subsetter`
 /// отказал на таблицах шрифта.
+#[cfg(test)]
 pub(crate) fn prepare(bytes: &[u8], used: &BTreeSet<char>) -> Result<PreparedFont, PdfError> {
+    prepare_with_symbol(bytes, used, false)
+}
+
+pub(crate) fn prepare_with_symbol(
+    bytes: &[u8],
+    used: &BTreeSet<char>,
+    symbol_encoding: bool,
+) -> Result<PreparedFont, PdfError> {
     let font = FontRef::new(bytes).map_err(|err| PdfError::Font(format!("parse: {err}")))?;
     let metrics = font.metrics(Size::unscaled(), LocationRef::default());
     // Валидный TTF несёт `head`; нулевой upem — защита от деления на ноль.
@@ -134,7 +144,14 @@ pub(crate) fn prepare(bytes: &[u8], used: &BTreeSet<char>) -> Result<PreparedFon
     // `BTreeSet` обходится по возрастанию символа — порядок CID детерминирован.
     let mut mapped: Vec<(char, skrifa::GlyphId, u16)> = Vec::with_capacity(used.len());
     for &ch in used {
-        if let Some(glyph) = charmap.map(ch) {
+        let glyph = charmap.map(ch).or_else(|| {
+            if symbol_encoding {
+                charmap.map(symbol_glyph_char(ch))
+            } else {
+                None
+            }
+        });
+        if let Some(glyph) = glyph {
             // У TTF глифов не больше `u16::MAX`: `numGlyphs` — u16.
             let old = u16::try_from(glyph.to_u32()).unwrap_or(0);
             let new = remapper.remap(old);
@@ -369,7 +386,7 @@ mod tests {
 
     use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
-    use super::{prepare, write_font, PreparedFont};
+    use super::{prepare, prepare_with_symbol, write_font, PreparedFont};
     use crate::pdf::writer::StreamWriter;
 
     /// Символы строки — множество для подрезки.
@@ -634,5 +651,20 @@ mod tests {
         let cid = doc.get_dictionary(cid_id).unwrap();
         // Ширина `.notdef` пишется всегда, `/W` остаётся непустым.
         assert!(cid.get(b"W").unwrap().as_array().unwrap().len() >= 2);
+    }
+
+    #[test]
+    fn symbol_three_quarters_maps_to_opensymbol_minus_and_keeps_tounicode() {
+        let bytes: &[u8] =
+            include_bytes!("../../../../packages/fonts/fonts/opensymbol-regular.ttf");
+        let used = used_of("¾");
+        let plain = prepare(bytes, &used).unwrap();
+        assert_eq!(encoded(&plain, "¾"), vec![0, 0]);
+
+        let symbol = prepare_with_symbol(bytes, &used, true).unwrap();
+        let encoded_sym = encoded(&symbol, "¾");
+        assert_eq!(encoded_sym.len(), 2);
+        assert_ne!([encoded_sym[0], encoded_sym[1]], [0, 0]);
+        assert!(symbol.to_unicode_cmap().contains("<00BE>"));
     }
 }

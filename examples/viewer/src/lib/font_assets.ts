@@ -118,6 +118,15 @@ export function fontTargetWithFamilies(
     adapter.registerFontFace = (family, weight, style, bytes) =>
       registerFace.call(target, family, weight, style, bytes);
   }
+  const registerBatch = target.registerFontFaceBatch;
+  if (registerBatch !== undefined) {
+    adapter.registerFontFaceBatch = (family, weight, style, bytes) =>
+      registerBatch.call(target, family, weight, style, bytes);
+  }
+  const relayoutBatch = target.relayoutFonts;
+  if (relayoutBatch !== undefined) {
+    adapter.relayoutFonts = () => relayoutBatch.call(target);
+  }
   return adapter;
 }
 

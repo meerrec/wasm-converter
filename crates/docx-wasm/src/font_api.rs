@@ -15,7 +15,7 @@
 
 use std::cell::RefCell;
 
-use doc_converter_docx::layout::layout_document_with_cancel;
+use doc_converter_docx::layout::layout_document_with_cancel_sdt;
 use doc_converter_docx::{LayoutError, LayoutOptions};
 use doc_converter_render::font::{is_valid_font, FontFaceKey, FontRegistry};
 use wasm_bindgen::prelude::*;
@@ -176,7 +176,7 @@ pub fn docx_font_families(bytes: Vec<u8>) -> Result<JsValue, JsValue> {
 pub fn docx_relayout() -> Result<JsValue, JsValue> {
     crate::docx_api::with_open(|open| {
         let laid_out = crate::docx_api::cancel_flag(|cancelled| {
-            layout_document_with_cancel(
+            layout_document_with_cancel_sdt(
                 &open.document,
                 &LayoutOptions::default(),
                 &mut open.fonts,

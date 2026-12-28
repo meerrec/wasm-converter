@@ -22,7 +22,7 @@ use std::cell::Cell as CancelCell;
 use doc_converter_render::display_list::{
     Color, DisplayList, DrawCommand, LineStyle, StringRef, TextAlign, TextBaseline,
 };
-use doc_converter_render::font::FontFaceKey;
+use doc_converter_render::font::{is_symbol_font_family, symbol_glyph_char, FontFaceKey};
 use doc_converter_render::font::{FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_FAMILY};
 use doc_converter_render::text_measure::{break_lines_face, measure_text_face};
 use doc_converter_render::viewport::Viewport;
@@ -91,7 +91,8 @@ struct FrameCaches {
     /// отпечаток её входов: адрес листа после `open` стабилен, но аллокатор
     /// может отдать адрес выброшенной книги следующей, и без сверки входов
     /// кэш отдал бы раскладку чужого листа.
-    layouts: HashMap<*const Sheet, (u64, SheetLayout)>,
+    /// Значение — `(отпечаток листа, поколение шрифтов, раскладка)`.
+    layouts: HashMap<*const Sheet, (u64, u64, SheetLayout)>,
     /// Разобранные форматы чисел: `numFmtId` → (код, формат). Код сверяется на
     /// каждом попадании — у разных книг один и тот же `numFmtId` может нести
     /// разные `numFmts`, и чужой формат не должен подменить свой. `Rc` —
@@ -194,23 +195,48 @@ fn sheet_layout_identity(sheet: &Sheet) -> u64 {
     hasher.finish()
 }
 
-/// Раскладка листа из кэша кадра: попадание — только при совпавшем отпечатке
-/// входов, иначе раскладка пересчитывается.
+/// Раскладка последнего построенного кадра листа для hit-test (у hit-test нет
+/// ссылок на `Workbook` и `FontRegistry`): берётся та же раскладка с теми же
+/// авто-высотами, по которой нарисован кадр; до первого кадра — базовая.
 #[must_use]
 fn sheet_layout(sheet: &Sheet) -> SheetLayout {
     let identity = sheet_layout_identity(sheet);
     CACHES.with(|caches| {
-        let mut caches = caches.borrow_mut();
+        let caches = caches.borrow();
         let key = std::ptr::from_ref(sheet);
         match caches.layouts.get(&key) {
-            Some((fingerprint, layout)) if *fingerprint == identity => layout.clone(),
-            _ => {
-                let layout = SheetLayout::full(sheet);
-                caches.layouts.insert(key, (identity, layout.clone()));
-                layout
-            }
+            Some((fp, _, layout)) if *fp == identity => layout.clone(),
+            _ => SheetLayout::full(sheet),
         }
     })
+}
+
+/// Раскладка интерактивного кадра с тем же алгоритмом авто-подбора высот строк,
+/// что применяется при экспорте PDF (`apply_auto_row_heights`). Кэшируется по
+/// отпечатку листа и поколению реестра шрифтов: регистрация нового шрифта в
+/// рантайме меняет `fonts.generation()` и автоматически пересчитывает высоты.
+#[must_use]
+fn sheet_layout_for_frame(sheet: &Sheet, book: &Workbook, fonts: &mut FontRegistry) -> SheetLayout {
+    let identity = sheet_layout_identity(sheet);
+    let generation = fonts.generation();
+    let key = std::ptr::from_ref(sheet);
+    // Заимствование `CACHES` держим только на время чтения/записи HashMap:
+    // `apply_auto_row_heights` через `display_text` сам обращается к кэшу
+    // форматов чисел в `CACHES` — вложенный `borrow_mut` паниковал бы RefCell.
+    if let Some(hit) = with_caches(book, |c| {
+        c.layouts.get(&key).and_then(|(fp, gen, layout)| {
+            (*fp == identity && *gen == generation).then(|| layout.clone())
+        })
+    }) {
+        return hit;
+    }
+    let mut layout = SheetLayout::full(sheet);
+    layout.apply_auto_row_heights(book, sheet, fonts);
+    with_caches(book, |c| {
+        c.layouts
+            .insert(key, (identity, generation, layout.clone()));
+    });
+    layout
 }
 
 /// Разобранный формат числа из кэша кадра.
@@ -433,7 +459,15 @@ struct Geometry {
 
 impl Geometry {
     fn new(sheet: &Sheet, viewport: Viewport, show_headers: bool) -> Self {
-        let layout = sheet_layout(sheet);
+        Self::from_layout(sheet, sheet_layout(sheet), viewport, show_headers)
+    }
+
+    fn from_layout(
+        sheet: &Sheet,
+        layout: SheetLayout,
+        viewport: Viewport,
+        show_headers: bool,
+    ) -> Self {
         let scale = if viewport.scale > 0.0 {
             viewport.scale
         } else {
@@ -682,7 +716,12 @@ pub fn build_with_selection_and_fonts(
         frozen_h,
         view_left,
         view_top,
-    } = Geometry::new(sheet, viewport, options.show_headers);
+    } = Geometry::from_layout(
+        sheet,
+        sheet_layout_for_frame(sheet, book, fonts),
+        viewport,
+        options.show_headers,
+    );
 
     // Условное форматирование: индекс строится раз на кадр, в нём только
     // правила, меняющие оформление.
@@ -2099,6 +2138,16 @@ fn draw_text(
     } else {
         text
     };
+    // На canvas семейство `Symbol` зарегистрировано файлом OpenSymbol (или
+    // системным Symbol.ttf), в Unicode-cmap которых нет байта `0xBE` (`¾`):
+    // подменяем текстовый код его Unicode-глифом (`−`), чтобы браузер нарисовал
+    // настоящий знак минуса вместо `.notdef`. Метрики в `measure_face` тот же
+    // код сопоставляют тем же глифом.
+    let text = if is_symbol_font_family(&font.name) {
+        text.chars().map(symbol_glyph_char).collect::<String>()
+    } else {
+        text
+    };
 
     // Правка — текст, как введён: общее выравнивание ведёт себя как у строки.
     let value = if edited {
@@ -2135,9 +2184,21 @@ fn draw_text(
         ) else {
             return;
         };
+        // Автоматический цвет шрифта (`<color>` в `<font>` опущен) на
+        // многострочном тексте: `LibreOffice` выбирает белый при тёмной
+        // заливке ячейки, на одной строке и на светлом фоне — чёрный.
+        let text_color = if font.color == CellColor::None && lines.len() > 1 {
+            auto_contrast_text_color(fill_color(book, style, options))
+        } else {
+            color
+        };
 
         out.push(DrawCommand::PushClip { x, y, w, h });
         for range in &lines {
+            if range.is_empty() {
+                ty += line_step;
+                continue;
+            }
             let text_ref = out.intern(&text[range.clone()]);
             out.push(DrawCommand::Text {
                 x: tx,
@@ -2145,7 +2206,7 @@ fn draw_text(
                 text: text_ref,
                 font: font_ref,
                 size,
-                color,
+                color: text_color,
                 align,
                 baseline: TextBaseline::Top,
                 bold: font.bold,
@@ -2350,7 +2411,85 @@ pub fn resolve_color(theme: &Theme, color: CellColor) -> Option<Color> {
         CellColor::Rgb(value) => Some(Color::from_argb32(value)),
         CellColor::Theme(index) => theme_color(theme, index),
         CellColor::Indexed(index) => indexed_color(index).map(Color),
+        CellColor::ThemeTint(index, micro) => {
+            theme_color(theme, index).map(|c| apply_tint(c, micro))
+        }
+        CellColor::RgbTint(value, micro) => Some(apply_tint(Color::from_argb32(value), micro)),
+        CellColor::IndexedTint(index, micro) => {
+            indexed_color(index).map(|c| apply_tint(Color(c), micro))
+        }
     }
+}
+
+/// Сдвиг светлоты цвета по правилу OOXML `tint` (HSL luminance):
+/// `tint < 0` — `L * (1 + tint)`, `tint > 0` — `L * (1 - tint) + tint`.
+fn apply_tint(color: Color, tint_micro: i32) -> Color {
+    let [red8, green8, blue8, alpha] = color.0.to_be_bytes();
+    let red = f32::from(red8) / 255.0;
+    let green = f32::from(green8) / 255.0;
+    let blue = f32::from(blue8) / 255.0;
+    let max = red.max(green).max(blue);
+    let min = red.min(green).min(blue);
+    #[allow(clippy::manual_midpoint)] // MSRV 1.82; f32::midpoint стабилизирован в 1.85
+    let light0 = (max + min) / 2.0;
+    #[allow(clippy::cast_precision_loss)]
+    let tint = tint_micro as f32 / 1_000_000.0;
+    let light = if tint < 0.0 {
+        light0 * (1.0 + tint)
+    } else {
+        light0 * (1.0 - tint) + tint
+    };
+    if (max - min).abs() < 1e-6 {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let value = (light.clamp(0.0, 1.0) * 255.0).round() as u8;
+        return Color::rgba(value, value, value, alpha);
+    }
+    let chroma = max - min;
+    let sat = if light0 > 0.5 {
+        chroma / (2.0 - max - min)
+    } else {
+        chroma / (max + min)
+    };
+    let hue_sector = if (max - red).abs() < 1e-6 {
+        (green - blue) / chroma + if green < blue { 6.0 } else { 0.0 }
+    } else if (max - green).abs() < 1e-6 {
+        (blue - red) / chroma + 2.0
+    } else {
+        (red - green) / chroma + 4.0
+    };
+    let hue_turns = hue_sector / 6.0;
+    let q_val = if light < 0.5 {
+        light * (1.0 + sat)
+    } else {
+        light + sat - light * sat
+    };
+    let p_val = 2.0 * light - q_val;
+    let channel_at = |turns: f32| {
+        let mut wrapped = turns;
+        if wrapped < 0.0 {
+            wrapped += 1.0;
+        }
+        if wrapped > 1.0 {
+            wrapped -= 1.0;
+        }
+        if wrapped < 1.0 / 6.0 {
+            p_val + (q_val - p_val) * 6.0 * wrapped
+        } else if wrapped < 0.5 {
+            q_val
+        } else if wrapped < 2.0 / 3.0 {
+            p_val + (q_val - p_val) * (2.0 / 3.0 - wrapped) * 6.0
+        } else {
+            p_val
+        }
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let out = Color::rgba(
+        (channel_at(hue_turns + 1.0 / 3.0).clamp(0.0, 1.0) * 255.0).round() as u8,
+        (channel_at(hue_turns).clamp(0.0, 1.0) * 255.0).round() as u8,
+        (channel_at(hue_turns - 1.0 / 3.0).clamp(0.0, 1.0) * 255.0).round() as u8,
+        alpha,
+    );
+    out
 }
 
 /// Цвет темы: палитра уже разрешила индекс до `Color::Rgb`, остаётся
@@ -2359,7 +2498,12 @@ fn theme_color(theme: &Theme, index: u32) -> Option<Color> {
     match theme.color(index)? {
         CellColor::Rgb(value) => Some(Color::from_argb32(value)),
         // Палитра хранит только RGB — прочие варианты означают пустой слот.
-        CellColor::None | CellColor::Theme(_) | CellColor::Indexed(_) => None,
+        CellColor::None
+        | CellColor::Theme(_)
+        | CellColor::Indexed(_)
+        | CellColor::ThemeTint(_, _)
+        | CellColor::RgbTint(_, _)
+        | CellColor::IndexedTint(_, _) => None,
     }
 }
 
@@ -2429,6 +2573,27 @@ fn mix(from: Color, to: Color, step: u32) -> Color {
         u32::try_from(value.clamp(0, 255)).unwrap_or_default()
     };
     Color((channel(24) << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0))
+}
+
+/// Автоматический цвет текста многострочной ячейки (`<color>` в `<font>`
+/// опущен) по фоновой заливке ячейки — правило контраста `LibreOffice` для пути
+/// `EditEngine`: белый текст, если относительная яркость фона по Rec. 601
+/// `0.299·R + 0.587·G + 0.114·B` не превышает `0.62`, иначе чёрный.
+///
+/// Порог и поведение сверены контрольными конвертациями `LibreOffice`: серая
+/// заливка 158 → белый текст, 159 → чёрный; зелёный `(0,255,0)` → белый, жёлтый
+/// `(200,200,0)` и пурпурный `(255,0,255)` → чёрный/белый соответственно яркости.
+/// Однострочный вывод вне `EditEngine` в `LibreOffice` остаётся чёрным.
+#[must_use]
+pub fn auto_contrast_text_color(fill: Option<Color>) -> Color {
+    let bg = fill.unwrap_or(Color::WHITE);
+    let [r, g, b, _] = bg.0.to_be_bytes();
+    let luminance = (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0;
+    if luminance <= 0.62 {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    }
 }
 
 /// Поднять контраст текста с фоном до [`MIN_TEXT_CONTRAST`].
@@ -5125,5 +5290,123 @@ mod tests {
             assert_eq!(baseline, TextBaseline::Top);
             assert!((y - want).abs() < 1e-3, "{text}: y={y}, ожидался {want}");
         }
+    }
+
+    #[test]
+    fn theme_tint_adjusts_hsl_lightness_for_fill_and_font_colors() {
+        let theme = Theme::new([CellColor::Rgb(0xFFFF_FFFF); crate::model::THEME_COLOR_COUNT]);
+        assert_eq!(
+            resolve_color(&theme, CellColor::ThemeTint(0, -500_000)),
+            Some(Color::rgba(128, 128, 128, 255))
+        );
+        assert_eq!(
+            resolve_color(&theme, CellColor::Theme(0)),
+            Some(Color::rgba(255, 255, 255, 255))
+        );
+        let black_theme =
+            Theme::new([CellColor::Rgb(0xFF00_0000); crate::model::THEME_COLOR_COUNT]);
+        assert_eq!(
+            resolve_color(&black_theme, CellColor::ThemeTint(0, 500_000)),
+            Some(Color::rgba(128, 128, 128, 255))
+        );
+    }
+
+    #[test]
+    fn frame_layout_auto_fit_shares_cache_with_hit_test_and_survives_format_lookup() {
+        let styles = crate::styles::parse(
+            br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <fonts count="1"><font><sz val="11"/><name val="Arial"/></font></fonts>
+                <fills count="1"><fill><patternFill patternType="none"/></fill></fills>
+                <borders count="1"><border/></borders>
+                <cellXfs count="2">
+                  <xf fontId="0" fillId="0" borderId="0"/>
+                  <xf fontId="0" fillId="0" borderId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+                </cellXfs>
+              </styleSheet>"#,
+            "xl/styles.xml",
+        )
+        .unwrap();
+        let content = crate::worksheet::parse(
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <sheetFormatPr defaultRowHeight="15"/>
+                <cols><col min="1" max="1" width="6" customWidth="1"/></cols>
+                <sheetData>
+                  <row r="1" ht="18"><c r="A1" s="1" t="inlineStr"><is><t>alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi</t></is></c></row>
+                  <row r="2" ht="50" customHeight="1"><c r="A2" s="1" t="inlineStr"><is><t>short</t></is></c></row>
+                </sheetData>
+              </worksheet>"#,
+            PART,
+            None,
+        )
+        .unwrap();
+        let sheet = Sheet::new(
+            WorksheetMeta {
+                name: "Лист1".into(),
+                part: PART.into(),
+                state: crate::SheetState::Visible,
+            },
+            content,
+        );
+        let book = Workbook::new(
+            vec![sheet],
+            crate::SharedStrings::default(),
+            styles,
+            crate::Theme::default(),
+            false,
+        );
+        let sheet = &book.sheets()[0];
+        let mut fonts = FontRegistry::new(64);
+        let l1 = sheet_layout_for_frame(sheet, &book, &mut fonts);
+        let base_default = l1.default_row_height();
+        assert!(l1.row_height(0) > base_default * 2.0);
+        // Hit-test путь без Workbook/FontRegistry читает ту же закэшированную раскладку.
+        let cached_hit = sheet_layout(sheet);
+        assert!((cached_hit.row_height(0) - l1.row_height(0)).abs() < 1e-4);
+        // Повторный вызов и смена поколения шрифтов (внешняя инвалидация кэша) не паникуют.
+        let gen_bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../packages/fonts/fonts/arimo-regular.ttf"),
+        )
+        .expect("arimo font bytes available");
+        let g0 = fonts.generation();
+        fonts
+            .register_family("Arial", gen_bytes)
+            .expect("valid arimo ttf");
+        assert!(fonts.generation() > g0);
+        let l2 = sheet_layout_for_frame(sheet, &book, &mut fonts);
+        assert!((l2.row_height(0) - l1.row_height(0)).abs() > 1e-3);
+        let mut fresh = SheetLayout::full(sheet);
+        fresh.apply_auto_row_heights(&book, sheet, &mut fonts);
+        assert!((l2.row_height(0) - fresh.row_height(0)).abs() < 1e-4);
+        let l3 = sheet_layout_for_frame(sheet, &book, &mut fonts);
+        assert!((l3.row_height(0) - l2.row_height(0)).abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
+mod auto_contrast_tests {
+    use super::auto_contrast_text_color;
+    use doc_converter_render::display_list::Color;
+
+    #[test]
+    fn auto_contrast_matches_lo_luminance_threshold() {
+        let gray = |v: u32| Some(Color((v << 24) | (v << 16) | (v << 8) | 0xFF));
+        assert_eq!(auto_contrast_text_color(gray(128)), Color::WHITE);
+        assert_eq!(auto_contrast_text_color(gray(158)), Color::WHITE);
+        assert_eq!(auto_contrast_text_color(gray(159)), Color::BLACK);
+        assert_eq!(auto_contrast_text_color(gray(190)), Color::BLACK);
+        assert_eq!(auto_contrast_text_color(None), Color::BLACK);
+        assert_eq!(
+            auto_contrast_text_color(Some(Color(0x00FF_00FF))),
+            Color::WHITE
+        );
+        assert_eq!(
+            auto_contrast_text_color(Some(Color(0xC8C8_00FF))),
+            Color::BLACK
+        );
+        assert_eq!(
+            auto_contrast_text_color(Some(Color(0xFF00_FFFF))),
+            Color::WHITE
+        );
     }
 }

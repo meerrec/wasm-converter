@@ -12,7 +12,7 @@
 use doc_converter_core::xml::XmlReader;
 use quick_xml::events::Event;
 
-use crate::cellref::{MAX_COL, MAX_ROW};
+use crate::cellref::{Range as CellRange, MAX_COL, MAX_ROW};
 use crate::error::{Result, XlsxError};
 use crate::xml::{find, is_true, resolve_reference, Attr};
 
@@ -100,6 +100,15 @@ pub struct PrintSettings {
     pub repeat_header_rows: Option<Span>,
     /// Повторяемые первые столбцы из `_xlnm.Print_Titles` книги (`$A:$B`).
     pub repeat_first_columns: Option<Span>,
+    /// Печатаемые области из `_xlnm.Print_Area` книги (включительно, 0-based).
+    ///
+    /// Пустой список — печатается весь используемый диапазон листа. Несколько
+    /// областей выводятся подряд, каждая со своих страниц, как в Excel и Calc.
+    pub print_areas: Vec<CellRange>,
+    /// Отступ верхнего колонтитула от края бумаги (`<pageMargins header>`), мм.
+    pub header_mm: Option<f32>,
+    /// Отступ нижнего колонтитула от нижнего края бумаги (`<pageMargins footer>`), мм.
+    pub footer_mm: Option<f32>,
 }
 
 impl Default for PrintSettings {
@@ -122,6 +131,9 @@ impl Default for PrintSettings {
             odd_footer: None,
             repeat_header_rows: None,
             repeat_first_columns: None,
+            print_areas: Vec::new(),
+            header_mm: None,
+            footer_mm: None,
         }
     }
 }
@@ -193,6 +205,8 @@ pub(crate) fn read_page_margins(print: &mut PrintSettings, attrs: &[Attr<'_>]) {
         top_mm,
         bottom_mm,
     });
+    print.header_mm = millimetres(attrs, "header");
+    print.footer_mm = millimetres(attrs, "footer");
 }
 
 /// Прочитать `<printOptions>`: сетка, заголовки строк и столбцов,
@@ -269,6 +283,41 @@ pub(crate) fn read_element_text(
         part,
         format!("unexpected end of file inside <{tag}>"),
     ))
+}
+
+/// Печатаемая область одного листа из `_xlnm.Print_Area`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrintArea {
+    /// Имя листа из ссылки.
+    pub sheet: String,
+    /// Диапазон ячеек (одиночная ссылка `$A$1` даёт диапазон из одной ячейки).
+    pub range: CellRange,
+}
+
+/// Разобрать значение `_xlnm.Print_Area` в прямоугольные области по листам.
+///
+/// Повторяющиеся и обратные ссылки (`$B$2:$A$1`) приводятся к нормализованному
+/// виду; чужие/нечитаемые ссылки (именованные диапазоны, формулы) пропускаются.
+pub(crate) fn parse_print_areas(value: &str) -> Vec<PrintArea> {
+    let mut areas = Vec::new();
+    for item in split_references(value) {
+        let Some((sheet, range)) = split_sheet(item) else {
+            continue;
+        };
+        let Ok(range) = CellRange::parse_ref(range.trim()) else {
+            continue;
+        };
+        let range = range.normalized();
+        if range.first.row > MAX_ROW
+            || range.last.row > MAX_ROW
+            || range.first.col > MAX_COL
+            || range.last.col > MAX_COL
+        {
+            continue;
+        }
+        areas.push(PrintArea { sheet, range });
+    }
+    areas
 }
 
 /// Разобрать значение `_xlnm.Print_Titles` в заголовки по листам.

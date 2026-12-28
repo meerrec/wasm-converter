@@ -10,7 +10,9 @@ use quick_xml::events::{BytesStart, Event};
 
 use crate::error::{Result, XlsxError};
 use crate::model::{SheetState, WorksheetMeta};
-use crate::print_settings::{parse_print_titles, read_element_text, PrintTitles};
+use crate::print_settings::{
+    parse_print_areas, parse_print_titles, read_element_text, PrintArea, PrintTitles,
+};
 use crate::xml::{attributes, find, is_true, Attr};
 
 /// Окончание `Type` связи, ведущей на обычный лист.
@@ -18,6 +20,8 @@ const WORKSHEET_REL: &str = "/worksheet";
 
 /// Имя `<definedName>` с печатаемыми заголовками.
 const PRINT_TITLES_NAME: &str = "_xlnm.Print_Titles";
+/// Имя `<definedName>` с печатаемыми областями.
+const PRINT_AREA_NAME: &str = "_xlnm.Print_Area";
 
 /// То, что `xl/workbook.xml` сообщает о книге.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,6 +32,8 @@ pub struct WorkbookMeta {
     pub date1904: bool,
     /// Печатаемые заголовки листов из `_xlnm.Print_Titles` в `definedNames`.
     pub print_titles: Vec<PrintTitles>,
+    /// Печатаемые области листов из `_xlnm.Print_Area` в `definedNames`.
+    pub print_areas: Vec<PrintArea>,
 }
 
 impl WorkbookMeta {
@@ -80,11 +86,10 @@ impl WorkbookMeta {
     }
 }
 
-/// Прочитать `<definedName>`, если это печатаемые заголовки листа.
+/// Прочитать `<definedName>` с печатаемыми заголовками или областью.
 ///
-/// Заголовки лежат в книге, а не в части листа, потому что ссылаются на имя
-/// листа. Остальные определённые имена (`_xlnm.Print_Area`, пользовательские)
-/// пропускаются вместе с текстом: внешний цикл на текст не смотрит.
+/// Печатные имена живут в книге, а не в части листа, потому что ссылаются на
+/// имя листа. Прочие имена пропускаются вместе с текстом.
 fn read_defined_name(
     meta: &mut WorkbookMeta,
     element: &BytesStart<'_>,
@@ -92,11 +97,18 @@ fn read_defined_name(
     part: &str,
 ) -> Result<()> {
     let attrs = attributes(element, part)?;
-    if find(&attrs, "name") != Some(PRINT_TITLES_NAME) {
+    let name = find(&attrs, "name");
+    if name != Some(PRINT_TITLES_NAME) && name != Some(PRINT_AREA_NAME) {
+        // Текст всё равно нужно прочитать до конца тега.
+        let _ = read_element_text(reader, part, "definedName")?;
         return Ok(());
     }
     let value = read_element_text(reader, part, "definedName")?;
-    meta.print_titles.extend(parse_print_titles(&value));
+    if name == Some(PRINT_AREA_NAME) {
+        meta.print_areas.extend(parse_print_areas(&value));
+    } else {
+        meta.print_titles.extend(parse_print_titles(&value));
+    }
     Ok(())
 }
 
@@ -335,16 +347,24 @@ mod tests {
     }
 
     #[test]
-    fn defined_names_without_print_titles_are_ignored() {
+    fn print_area_parsed_and_user_defined_names_ignored() {
         let meta = parse(
             r#"<definedNames>
                  <definedName name="Total">Лист1!$D$10</definedName>
-                 <definedName name="_xlnm.Print_Area">'Лист1'!$A$1:$B$2</definedName>
+                 <definedName name="_xlnm.Print_Area">'Лист1'!$A$1:$B$2,'Лист1'!$D$1</definedName>
                </definedNames>"#,
         )
         .unwrap();
 
         assert!(meta.print_titles.is_empty());
+        assert_eq!(meta.print_areas.len(), 2);
+        assert_eq!(meta.print_areas[0].sheet, "Лист1");
+        assert_eq!(meta.print_areas[0].range.last.col, 1);
+        assert_eq!(meta.print_areas[1].range.first.col, 3);
+        assert_eq!(
+            meta.print_areas[1].range.first,
+            meta.print_areas[1].range.last
+        );
     }
 
     #[test]

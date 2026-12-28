@@ -71,6 +71,13 @@ test('XLSX сам догружает системные семейства, со
       target.__xlsxFontRegistrations.push({ family, byteLength: bytes.byteLength });
       return original.call(viewer, family, bytes);
     };
+    const originalBatch = viewer.registerFontFaceBatch!.bind(viewer);
+    viewer.registerFontFaceBatch = async (family, weight, style, bytes) => {
+      if (weight === 400 && style === 'normal') {
+        target.__xlsxFontRegistrations.push({ family, byteLength: bytes.byteLength });
+      }
+      return originalBatch(family, weight, style, bytes);
+    };
   });
 
   // Держим ответ каталога до первой проверки: иначе автозагрузка может

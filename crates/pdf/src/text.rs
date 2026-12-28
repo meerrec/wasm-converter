@@ -14,12 +14,12 @@ use std::ops::Range;
 
 use doc_converter_render::display_list::TextAlign;
 use doc_converter_render::font::{FontFaceKey, FontRegistry};
-use doc_converter_render::text_measure::{break_lines_face, measure_text_face};
+use doc_converter_render::text_measure::{break_lines_face, measure_text_face, paragraph_ranges};
 use doc_converter_xlsx::layout::PX_PER_POINT;
 use doc_converter_xlsx::model::VerticalAlign;
 
 use crate::layout::{PageGeometry, RectPx};
-use crate::pdf::ops::{FontId, Op, PaintMode, Point, Pt, TextItem};
+use crate::pdf::ops::{FontId, Op, Point, Pt, TextItem};
 use crate::styles::{to_pdf_color, CellStyle};
 
 /// Поля текста внутри ячейки, пиксели раскладки.
@@ -27,6 +27,7 @@ use crate::styles::{to_pdf_color, CellStyle};
 /// То же число, что `TEXT_PADDING` canvas-пути (`xlsx::paint`): текст в ячейке
 /// на экране и в PDF должен стоять одинаково.
 const TEXT_PADDING_PX: f32 = 4.0 / 3.0;
+const PX_PER_MM100: f32 = 96.0 / 2540.0;
 
 /// Кегль XLSX в пункте PDF, как его пишет `LibreOffice`.
 ///
@@ -91,8 +92,9 @@ pub fn clip_number(
 /// из стиля при 100 %: перенос не зависит от масштаба, как и в Excel, — а
 /// масштаб печати применяется к готовым координатам и к кеглю при записи
 /// операций. Пустой текст, нулевая ячейка и текст без единой строки после
-/// переноса не рисуют ничего. `clip` ограничивает overflow видимой частью
-/// текущей полосы и всегда закрывается восстановлением graphics state.
+/// переноса не рисуют ничего. `clip` ограничивает видимую часть строк (по
+/// вертикали и по горизонтали по символам), эмитируя только видимые символы без
+/// PDF clip path.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_cell_text(
     ops: &mut Vec<Op>,
@@ -119,18 +121,20 @@ pub fn draw_cell_text(
     let lines: Vec<Range<usize>> = if style.wrap {
         break_lines_face(fonts, font_id, key, size_px, text, inner_w_px)
     } else {
-        std::iter::once(0..text.len()).collect()
+        paragraph_ranges(text)
     };
     if lines.is_empty() {
         return;
     }
 
     let metrics = fonts.measure_face(font_id, key, size_px, "");
-    // LO переносит строки по em-боксу (`ascent - descent`). `lineGap` не
-    // сдвигает ни Top, ни Bottom: у Liberation Serif 12 его 0.509766 pt —
-    // ровно постоянный residual страниц 5–6 при ошибочном вычитании у Bottom.
-    // Center центрирует сами em-боксы.
-    let em_height_px = metrics.ascent - metrics.descent;
+    // `LibreOffice` EditEngine ведёт шаг строки в целых 1/100 mm: переводит
+    // em-бокс (`ascent - descent`) в mm100 вверх до целого и накапливает базовые
+    // линии в целых mm100. Измерено на PDF LibreOffice: 10 pt (Arial) → 395
+    // mm100 (11,19685 pt), 12 pt → 473 mm100 (13,40551 pt) — вместо дробных
+    // 394,1 / 472,9 mm100 сырого hhea.
+    let em_mm100 = ((metrics.ascent - metrics.descent) / PX_PER_POINT * (2540.0 / 72.0)).ceil();
+    let em_height_px = em_mm100 * PX_PER_MM100;
     // Число строк много меньше 2^24 — точность f32 достаточна.
     #[allow(clippy::cast_precision_loss)]
     let em_block_h_px = em_height_px * lines.len() as f32;
@@ -144,14 +148,13 @@ pub fn draw_cell_text(
         }
     };
 
-    if let Some(clip) = clip {
-        ops.push(Op::SaveGraphicsState);
-        ops.push(Op::DrawPolygon {
-            polygon: crate::chart::rect_polygon(page, clip, PaintMode::Clip),
-        });
-    }
+    let text_color = if style.text_color_auto && lines.len() > 1 {
+        doc_converter_xlsx::paint::auto_contrast_text_color(style.fill)
+    } else {
+        style.text_color
+    };
     ops.push(Op::SetFillColor {
-        col: to_pdf_color(style.text_color),
+        col: to_pdf_color(text_color),
     });
 
     for (index, range) in lines.iter().enumerate() {
@@ -164,7 +167,26 @@ pub fn draw_cell_text(
         };
         #[allow(clippy::cast_precision_loss)]
         let baseline_px = first_baseline_px + em_height_px * index as f32;
-        let cursor_x_pt = page.px_to_pt(line_x_px) + page.origin_x_pt();
+        let draw_x_px = line_x_px;
+        if let Some(clip) = clip {
+            // Пропускаем только строки целиком вне области клипа: выбирая
+            // видимые строки, но сохраняя полную строку в PDF-потоке, мы не
+            // ломаем извлечение текста и ToUnicode (как в потоке LibreOffice,
+            // где текст строки цел, а края режет клип).
+            let line_top = baseline_px - metrics.ascent;
+            let line_bottom = baseline_px - metrics.descent;
+            if line_top >= clip.y + clip.h || line_bottom <= clip.y {
+                continue;
+            }
+            let line_right = line_x_px + width_px;
+            if line_right <= clip.x || line_x_px >= clip.x + clip.w {
+                continue;
+            }
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let cursor_x_pt = page.px_to_pt(draw_x_px) + page.origin_x_pt();
         let baseline_y_pt = page.y_px_to_pt(baseline_px) + page.origin_y_pt();
 
         // Каждый фрагмент — своё `BT`/`ET`: `Td` внутри текстовой секции
@@ -186,9 +208,6 @@ pub fn draw_cell_text(
             font: pdf_font.clone(),
         });
         ops.push(Op::EndTextSection);
-    }
-    if clip.is_some() {
-        ops.push(Op::RestoreGraphicsState);
     }
 }
 
@@ -220,6 +239,7 @@ mod tests {
             family: Some("Liberation Sans".to_owned()),
             font_size_pt: 10.0,
             text_color: crate::styles::Color(0x0000_00ff),
+            text_color_auto: false,
             fill: None,
             align: TextAlign::Left,
             vertical: VerticalAlign::Top,
@@ -378,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn top_baselines_use_padding_ascent_and_em_box_pitch() {
+    fn top_baselines_use_padding_ascent_and_lo_mm100_pitch() {
         let rect = RectPx {
             x: 10.0,
             y: 20.0,
@@ -388,11 +408,9 @@ mod tests {
         let (baselines, metrics) = baselines(&style(), "Top1\nTop2", rect);
 
         assert_eq!(baselines.len(), 2);
-        let em_height = metrics.ascent - metrics.descent;
-        assert!(
-            metrics.line_height > em_height,
-            "у probe-шрифта есть lineGap"
-        );
+        // Liberation Sans 10 pt: LO EditEngine line step = 395 mm100.
+        let em_height = 395.0 * (96.0 / 2540.0);
+        assert!(metrics.line_height > metrics.ascent - metrics.descent);
         for (index, baseline) in baselines.iter().enumerate() {
             #[allow(clippy::cast_precision_loss)]
             let expected = rect.y + TEXT_PADDING_PX + metrics.ascent + em_height * index as f32;
@@ -401,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn center_baselines_center_em_boxes_without_line_gap() {
+    fn center_baselines_center_em_boxes_without_line_gap_mm100_pitch() {
         let mut style = style();
         style.vertical = VerticalAlign::Center;
         let rect = RectPx {
@@ -413,7 +431,8 @@ mod tests {
         let (baselines, metrics) = baselines(&style, "Center1\nCenter2\nCenter3", rect);
 
         assert_eq!(baselines.len(), 3);
-        let em_height = metrics.ascent - metrics.descent;
+        // Liberation Sans 10 pt: LO EditEngine line step = 395 mm100.
+        let em_height = 395.0 * (96.0 / 2540.0);
         let first = rect.y + (rect.h - 3.0 * em_height) / 2.0 + metrics.ascent;
         for (index, baseline) in baselines.iter().enumerate() {
             #[allow(clippy::cast_precision_loss)]
@@ -439,6 +458,7 @@ mod tests {
 
         assert_eq!(baselines.len(), 1);
         assert!(metrics.descent < 0.0, "descent шрифта отрицателен");
+        // Liberation Sans 10 pt: LO EditEngine line step = 395 mm100.
         let em_height = metrics.ascent - metrics.descent;
         assert!(
             metrics.line_height - em_height > 0.5,
@@ -451,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn wrapped_bottom_text_anchors_last_em_box_and_steps_by_em_height() {
+    fn wrapped_bottom_text_anchors_last_em_box_and_steps_by_mm100_pitch() {
         let mut style = style();
         style.vertical = VerticalAlign::Bottom;
         let rect = RectPx {
@@ -463,12 +483,71 @@ mod tests {
         let (baselines, metrics) = baselines(&style, "Bottom1\nBottom2\nBottom3", rect);
 
         assert_eq!(baselines.len(), 3);
-        let em_height = metrics.ascent - metrics.descent;
+        // Liberation Sans 10 pt: LO EditEngine line step = 395 mm100.
+        let em_height = 395.0 * (96.0 / 2540.0);
         let last = rect.y + rect.h - TEXT_PADDING_PX + metrics.descent;
         for (index, baseline) in baselines.iter().enumerate() {
             #[allow(clippy::cast_precision_loss)]
             let expected = last - em_height * (baselines.len() - 1 - index) as f32;
             assert_px(*baseline, expected);
         }
+    }
+
+    #[test]
+    fn blank_paragraph_lines_reserve_slots_without_emitting_empty_strings() {
+        let mut fonts = test_fonts();
+        let page = PageGeometry::new(&PageConfig::default());
+        let style = style();
+        let mut ops = Vec::new();
+        let rect = RectPx {
+            x: 10.0,
+            y: 20.0,
+            w: 200.0,
+            h: 120.0,
+        };
+        draw_cell_text(
+            &mut ops,
+            &mut fonts,
+            &FontId("F1".to_owned()),
+            &page,
+            "one\n\nthree",
+            &style,
+            rect,
+            None,
+        );
+        let font_id = fonts.resolve_family(style.family.as_deref());
+        let metrics = fonts.measure_face(
+            font_id,
+            FontFaceKey::REGULAR,
+            quantize_font_size_pt(style.font_size_pt) * PX_PER_POINT,
+            "",
+        );
+        let em_height = 395.0 * (96.0 / 2540.0);
+        let first_baseline_px = rect.y + TEXT_PADDING_PX + metrics.ascent;
+        let mut cursors = Vec::new();
+        let mut strings = Vec::new();
+        for op in &ops {
+            match op {
+                Op::SetTextCursor { pos } => {
+                    cursors.push((pos.x.0, pos.y.0));
+                }
+                Op::WriteText { items, .. } => {
+                    if let Some(crate::pdf::ops::TextItem::Text(s)) = items.first() {
+                        strings.push(s.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(strings, vec!["one".to_owned(), "three".to_owned()]);
+        assert_eq!(cursors.len(), 2);
+        let y1_top = page.height_pt() - cursors[0].1;
+        let y3_top = page.height_pt() - cursors[1].1;
+        assert!(
+            (y1_top - (page.y_px_to_pt(first_baseline_px) + page.origin_y_pt())).abs() < 1e-3,
+            "y1_top={y1_top} expected={} baseline_px={first_baseline_px}",
+            page.y_px_to_pt(first_baseline_px) + page.origin_y_pt()
+        );
+        assert!(((y3_top - y1_top) - 2.0 * page.px_to_pt(em_height)).abs() < 1e-3);
     }
 }

@@ -272,6 +272,7 @@ fn open_archive(mut archive: Archive) -> Result<Workbook> {
         sheets: metas,
         date1904,
         print_titles,
+        print_areas,
     } = catalog;
     let mut media = MediaRegistry::new(MAX_IMAGE_BYTES, MAX_TOTAL_MEDIA_BYTES);
     let mut sheets = Vec::with_capacity(metas.len());
@@ -282,6 +283,11 @@ fn open_archive(mut archive: Archive) -> Result<Workbook> {
         let mut content = worksheet::parse(&archive.part(&meta.part)?, &meta.part, rels.as_ref())?;
         // Печатаемые заголовки лежат в `definedNames` книги, а не в листе.
         apply_print_titles(&mut content.print, &print_titles, &meta.name);
+        for area in print_areas.iter().filter(|area| area.sheet == meta.name) {
+            if !content.print.print_areas.contains(&area.range) {
+                content.print.print_areas.push(area.range);
+            }
+        }
         // Чертёж — отдельная часть: сам лист на него только ссылается.
         let (images, charts) = read_drawing_objects(&mut archive, &meta.part, rels.as_ref())?;
         content.images = images;

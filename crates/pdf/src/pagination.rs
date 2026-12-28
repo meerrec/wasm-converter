@@ -108,8 +108,23 @@ fn extend_range(range: &mut CellRange, first: CellRef, last: CellRef) {
 
 /// Печатная область поверх экранных ячеек: объекты и видимый overflow текста.
 /// Экранный `Sheet::visible_used_range` намеренно не изменяется.
+#[cfg(test)]
 #[must_use]
 pub fn print_extent(book: &Workbook, sheet: &Sheet, layout: &SheetLayout) -> Option<CellRange> {
+    print_extent_in_area(
+        book,
+        sheet,
+        layout,
+        sheet.print.print_areas.first().copied(),
+    )
+}
+
+fn print_extent_in_area(
+    book: &Workbook,
+    sheet: &Sheet,
+    layout: &SheetLayout,
+    area: Option<CellRange>,
+) -> Option<CellRange> {
     let mut used = sheet.visible_used_range();
     let sheet_index = book.sheet_index(sheet).unwrap_or(usize::MAX);
     let mut fonts = FontRegistry::new(1024);
@@ -160,6 +175,21 @@ pub fn print_extent(book: &Workbook, sheet: &Sheet, layout: &SheetLayout) -> Opt
         };
         let range = used.get_or_insert(CellRange { first, last });
         extend_range(range, first, last);
+    }
+    if let Some(area) = area {
+        let a = area.normalized();
+        return Some(match used {
+            Some(u)
+                if u.first.row.max(a.first.row) <= u.last.row.min(a.last.row)
+                    && u.first.col.max(a.first.col) <= u.last.col.min(a.last.col) =>
+            {
+                CellRange {
+                    first: CellRef::new(u.first.row.max(a.first.row), u.first.col.max(a.first.col)),
+                    last: CellRef::new(u.last.row.min(a.last.row), u.last.col.min(a.last.col)),
+                }
+            }
+            _ => a,
+        });
     }
     used
 }
@@ -215,7 +245,7 @@ pub struct PaintedCell<'a> {
     /// доступного столбца. Заливка и границы используют только `rect`.
     pub text_rect: RectPx,
     pub style: CellStyle,
-    /// Непереносимый текст продолжается на соседние столбцы: painter ограничит
+    /// Непереносимый текст продолжается на соседних столбцах: painter ограничит
     /// его пересечением `text_rect` и текущей полосы страницы.
     pub text_overflow: bool,
 }
@@ -246,10 +276,17 @@ const MIN_FIT_SCALE: f32 = 0.1;
 #[cfg(test)]
 #[must_use]
 pub fn print_scale(cfg: &PageConfig, sheet: &Sheet, layout: &SheetLayout) -> f32 {
-    scale_for_extent(cfg, sheet, layout, sheet.visible_used_range())
+    scale_for_extent(
+        cfg,
+        sheet,
+        layout,
+        sheet.visible_used_range(),
+        sheet.print.print_areas.first().copied(),
+    )
 }
 
 /// Масштаб с учётом полной печатной области книги, включая объекты и overflow.
+#[cfg(test)]
 #[must_use]
 pub fn print_book_scale(
     cfg: &PageConfig,
@@ -257,7 +294,29 @@ pub fn print_book_scale(
     sheet: &Sheet,
     layout: &SheetLayout,
 ) -> f32 {
-    scale_for_extent(cfg, sheet, layout, print_extent(book, sheet, layout))
+    print_book_scale_for_area(
+        cfg,
+        book,
+        sheet,
+        layout,
+        sheet.print.print_areas.first().copied(),
+    )
+}
+
+pub(crate) fn print_book_scale_for_area(
+    cfg: &PageConfig,
+    book: &Workbook,
+    sheet: &Sheet,
+    layout: &SheetLayout,
+    area: Option<CellRange>,
+) -> f32 {
+    scale_for_extent(
+        cfg,
+        sheet,
+        layout,
+        print_extent_in_area(book, sheet, layout, area),
+        area,
+    )
 }
 
 fn scale_for_extent(
@@ -265,6 +324,7 @@ fn scale_for_extent(
     sheet: &Sheet,
     layout: &SheetLayout,
     used: Option<CellRange>,
+    area: Option<CellRange>,
 ) -> f32 {
     let pages_wide = cfg.fit_to_width.filter(|pages| *pages > 0);
     let pages_tall = cfg.fit_to_height.filter(|pages| *pages > 0);
@@ -301,7 +361,7 @@ fn scale_for_extent(
             #[allow(clippy::cast_precision_loss)]
             let by_height = pages_tall as f32 * content_height_px / span_px;
             fit = fit.min(by_height).min(1.0);
-            fit = fit_height_scale(cfg, sheet, layout, used.last.row, pages_tall, fit);
+            fit = fit_height_scale(cfg, sheet, layout, used.last.row, pages_tall, fit, area);
         }
     }
     fit.min(1.0)
@@ -321,6 +381,7 @@ fn fit_height_scale(
     last_row: u32,
     pages: u32,
     candidate: f32,
+    area: Option<CellRange>,
 ) -> f32 {
     // Ниже 10% не подбираем, а то, что и так ужато сильнее (например, по
     // ширине), не трогаем: подбор только ужимает.
@@ -340,7 +401,7 @@ fn fit_height_scale(
             layout,
             &page,
             cfg,
-            header_end,
+            header_end.max(area.map_or(header_end, |a| a.first.row)),
             layout.row_y(header_end),
             last_row,
         )
@@ -382,7 +443,7 @@ fn fit_height_scale(
 /// сдвинуты на срез заранее (см. [`PaintedCell`]).
 // Длинная функция — один проход по ячейкам листа, раскладывающий их по
 // корзинам страниц; вынос корзин в отдельную функцию разорвал бы этот проход.
-#[allow(clippy::too_many_lines)]
+#[cfg(test)]
 pub fn paginate<'a>(
     book: &Workbook,
     sheet: &'a Sheet,
@@ -390,7 +451,26 @@ pub fn paginate<'a>(
     page: &PageGeometry,
     cfg: &PageConfig,
 ) -> SheetPagination<'a> {
-    let Some(used) = print_extent(book, sheet, layout) else {
+    paginate_in_area(
+        book,
+        sheet,
+        layout,
+        page,
+        cfg,
+        sheet.print.print_areas.first().copied(),
+    )
+}
+
+#[allow(clippy::too_many_lines)] // обход ячеек и раскладка их по корзинам страниц — единый проход
+pub(crate) fn paginate_in_area<'a>(
+    book: &Workbook,
+    sheet: &'a Sheet,
+    layout: &SheetLayout,
+    page: &PageGeometry,
+    cfg: &PageConfig,
+    area: Option<CellRange>,
+) -> SheetPagination<'a> {
+    let Some(used) = print_extent_in_area(book, sheet, layout, area) else {
         return SheetPagination {
             families: BTreeMap::new(),
             pages: vec![empty_page()],
@@ -406,13 +486,15 @@ pub fn paginate<'a>(
     let header_h_px = layout.row_y(header_rows.end);
     let repeat_w_px = layout.column_x(repeat_cols.end);
 
-    let mut bands_x = column_bands(repeat_cols.end, used.last.col, layout, page, repeat_w_px);
+    let first_col = area.map_or(repeat_cols.end, |a| a.first.col.max(repeat_cols.end));
+    let first_row = area.map_or(header_rows.end, |a| a.first.row.max(header_rows.end));
+    let mut bands_x = column_bands(first_col, used.last.col, layout, page, repeat_w_px);
     let mut bands_y = row_bands_to(
         sheet,
         layout,
         page,
         cfg,
-        header_rows.end,
+        first_row,
         header_h_px,
         used.last.row,
     );
@@ -485,7 +567,10 @@ pub fn paginate<'a>(
                 column_bands_over(&bands_x, &col_span)
             };
             let style = styles::resolve(book, cell);
-            if !has_visible_content(book, sheet_index, at, cell, &style) {
+            if !has_visible_content(book, sheet_index, at, cell, &style)
+                || rows.is_empty()
+                || cols.is_empty()
+            {
                 continue;
             }
             families
@@ -679,7 +764,7 @@ fn row_bands_to(
     layout: &SheetLayout,
     page: &PageGeometry,
     cfg: &PageConfig,
-    header_end: u32,
+    flow_start: u32,
     header_h_px: f32,
     last_row: u32,
 ) -> Vec<RowBand> {
@@ -688,7 +773,7 @@ fn row_bands_to(
     let mut flow: Vec<FlowRow> = sheet
         .cells
         .rows()
-        .filter(|(row, _)| *row >= header_end)
+        .filter(|(row, _)| *row >= flow_start && *row <= last_row)
         .map(|(row, _)| FlowRow {
             row,
             top: layout.row_y(row),
@@ -700,9 +785,9 @@ fn row_bands_to(
     if let Some(next) = sheet
         .cells
         .last_row()
-        .map_or(Some(header_end), |row| (row < last_row).then_some(row + 1))
+        .map_or(Some(flow_start), |row| (row < last_row).then_some(row + 1))
     {
-        flow.extend((next.max(header_end)..=last_row).map(|row| FlowRow {
+        flow.extend((next.max(flow_start)..=last_row).map(|row| FlowRow {
             row,
             top: layout.row_y(row),
             bottom: layout.row_y(row + 1),
@@ -2508,5 +2593,62 @@ mod tests {
         let printed = print_extent(&book, sheet, &SheetLayout::new(sheet)).unwrap();
         assert!(printed.last.col > screen.last.col);
         assert_eq!(sheet.visible_used_range().unwrap(), screen);
+    }
+
+    #[test]
+    fn print_area_single_cell_band_limits_pages_and_cells() {
+        let mut builder = WorksheetBuilder::new("xl/worksheets/sheet1.xml");
+        for row in 0..10u32 {
+            for col in 0..6u32 {
+                builder
+                    .push(
+                        row,
+                        Cell::new(col, 0, CellValue::InlineString("Ячейка таблицы".into())),
+                    )
+                    .unwrap();
+            }
+        }
+        let print = doc_converter_xlsx::PrintSettings {
+            print_areas: vec![CellRange::parse_ref("$B$2:$C$3").unwrap()],
+            ..doc_converter_xlsx::PrintSettings::default()
+        };
+        let content = SheetContent {
+            cells: builder.finish(),
+            print,
+            ..SheetContent::default()
+        };
+        let meta = WorksheetMeta {
+            name: "Лист1".into(),
+            part: "xl/worksheets/sheet1.xml".into(),
+            state: SheetState::Visible,
+        };
+        let sheet = doc_converter_xlsx::Sheet::new(meta, content);
+        let book = Workbook::new(
+            vec![sheet],
+            SharedStrings::default(),
+            StyleTable::default(),
+            Theme::default(),
+            false,
+        );
+        let sheet = &book.sheets()[0];
+        let layout = SheetLayout::new(sheet).for_print();
+        let cfg = PageConfig::default();
+        let page = geometry(&cfg, sheet, &layout);
+        let pagination = paginate(&book, sheet, &layout, &page, &cfg);
+        assert_eq!(pagination.pages.len(), 1);
+        let cells = &pagination.pages[0].cells;
+        assert!(!cells.is_empty());
+        for painted in cells {
+            assert!(
+                (1..=2).contains(&painted.at.row),
+                "строка {} вне Print_Area",
+                painted.at.row
+            );
+            assert!(
+                (1..=2).contains(&painted.at.col),
+                "столбец {} вне Print_Area",
+                painted.at.col
+            );
+        }
     }
 }

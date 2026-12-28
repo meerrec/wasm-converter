@@ -38,8 +38,8 @@ test('рисует пять диаграмм на холсте и в PDF век�
 
   const probe = probePdf(bytes);
   // Клип диаграммы — `q … W n … Q`. Пять диаграмм после учёта печатной
-  // геометрии дают семь видимых частей: две пересекают границы полос, как и в
-  // нативном `crates/pdf/tests/chart.rs`.
+  // геометрии без прежнего масштаба столбцов ×1,0640625 дают шесть видимых
+  // частей, как и в нативном `crates/pdf/tests/chart.rs`.
   let blocks = 0;
   for (const [page, ops] of probe.pages.entries()) {
     for (const { start, end } of clips(ops)) {
@@ -51,7 +51,7 @@ test('рисует пять диаграмм на холсте и в PDF век�
       expect(block, `${where}: внутри XObject вместо вектора`).not.toContain('Do');
     }
   }
-  expect(blocks, 'число клипов диаграмм').toBe(7);
+  expect(blocks, 'число клипов диаграмм').toBe(6);
 
   expect(errors).toEqual([]);
 });

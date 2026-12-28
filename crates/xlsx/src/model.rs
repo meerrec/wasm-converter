@@ -598,6 +598,12 @@ pub enum Color {
     Theme(u32),
     /// `indexed="n"` — индекс в устаревшей палитре.
     Indexed(u32),
+    /// `theme="n"` с `tint` (tint в миллионных долях, `-1_000_000..=1_000_000`).
+    ThemeTint(u32, i32),
+    /// `rgb="AARRGGBB"` с `tint` (в миллионных долях).
+    RgbTint(u32, i32),
+    /// `indexed="n"` с `tint` (в миллионных долях).
+    IndexedTint(u32, i32),
 }
 
 /// Число цветов в палитре темы.

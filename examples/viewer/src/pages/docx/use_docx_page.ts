@@ -170,6 +170,8 @@ export function useDocxPage(): DocxPageController {
   /** Гибридный менеджер шрифтов общий для DOCX/XLSX: поколения, отмена, политика. */
   const [fontUi, setFontUi] = useState<HybridFontUiState>(INITIAL_FONT_UI_STATE);
   const fontManagerRef = useRef<HybridFontManagerHandle<DocxViewerHandle> | null>(null);
+  /** Статус последнего открытия для гварда фоновых шрифтовых отчётов. */
+  const openedStatusRef = useRef('');
 
   // Вьюер создаётся один раз за жизнь страницы и публикуется для сквозных
   // тестов: их мост к странице — `window.docConverter`.
@@ -229,7 +231,29 @@ export function useDocxPage(): DocxPageController {
     const manager = createHybridFontManager<DocxViewerHandle>(
       (next) => setFontUi(next),
       (text) => setStatus(text),
-      (active) => setPager({ index: active.pageIndex, count: active.pageCount }),
+      (active) => {
+        setPager({ index: active.pageIndex, count: active.pageCount });
+        // Шрифтовой relayout меняет pageCount: через существующий колбэк
+        // пересчитываем «N стр.» и в строке состояния, и в базе менеджера.
+        const oldBase = openedStatusRef.current;
+        if (oldBase === '') return undefined;
+        const newBase = oldBase.replace(/\d+ стр\.(?= за )/, `${active.pageCount} стр.`);
+        if (newBase !== oldBase) {
+          openedStatusRef.current = newBase;
+          setStatus((current) =>
+            current === oldBase || current.startsWith(`${oldBase} · `)
+              ? newBase + current.slice(oldBase.length)
+              : current,
+          );
+        }
+        return newBase;
+      },
+      (text) =>
+        setStatus((current) => {
+          const base = openedStatusRef.current;
+          // Фоновый отчёт шрифтов не затирает более новый статус (например, «Markdown готов»).
+          return base !== '' && (current === base || current.startsWith(`${base} · `)) ? text : current;
+        }),
     );
     fontManagerRef.current = manager;
     return () => {
@@ -245,6 +269,7 @@ export function useDocxPage(): DocxPageController {
       // Новый open сразу отменяет прежнее шрифтовое поколение, даже пока файл
       // ещё разбирается: поздние регистрации не попадут в новый реестр.
       fontManagerRef.current?.cancel();
+      openedStatusRef.current = '';
       setStatus(`разбираю ${name}…`);
       const started = performance.now();
       let pages: PageInfo[];
@@ -266,6 +291,7 @@ export function useDocxPage(): DocxPageController {
       setEditText('');
       const elapsed = Math.round(performance.now() - started);
       const openedStatus = `${name}: ${pages.length} стр. за ${elapsed} мс`;
+      openedStatusRef.current = openedStatus;
       setStatus(openedStatus);
       // Каждое открытие сбрасывает реестр семейств в воркере. Даже при попадании
       // байтов в кэш их надо зарегистрировать заново по гибридной политике.

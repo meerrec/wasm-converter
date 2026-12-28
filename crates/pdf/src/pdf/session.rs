@@ -138,12 +138,21 @@ impl<'w, W: Write> Session<'w, W> {
     /// отказал на таблицах, или шрифт добавляется после первой страницы:
     /// словарь `/Font` уже записан, и поздний шрифт молча выпал бы из файла.
     pub fn add_font(&mut self, bytes: &[u8], used: &BTreeSet<char>) -> Result<String, PdfError> {
+        self.add_font_with_symbol(bytes, used, false)
+    }
+
+    pub(crate) fn add_font_with_symbol(
+        &mut self,
+        bytes: &[u8],
+        used: &BTreeSet<char>,
+        symbol_encoding: bool,
+    ) -> Result<String, PdfError> {
         if self.fonts_written {
             return Err(PdfError::Font(String::from(
                 "font added after the first page was written",
             )));
         }
-        let prepared = fonts::prepare(bytes, used)?;
+        let prepared = fonts::prepare_with_symbol(bytes, used, symbol_encoding)?;
         let type0_id = fonts::write_font(&prepared, &mut self.doc);
         self.flush_objects()?;
 

@@ -11,6 +11,7 @@ use doc_converter_render::{
     font::{FontId, FontRegistry},
     text_measure,
 };
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 
@@ -446,7 +447,26 @@ pub fn layout_document_with_cancel(
     fonts: &mut FontRegistry,
     cancelled: &Cell<bool>,
 ) -> Result<PageLayout, LayoutError> {
-    let (mut layout, pass) = layout_pass(document, options, fonts, None, cancelled)?;
+    let blocks: Vec<(Cow<'_, BlockItem>, bool)> = document
+        .body
+        .items
+        .iter()
+        .map(|item| (Cow::Borrowed(item), true))
+        .collect();
+    layout_document_with_cancel_blocks(document, options, fonts, cancelled, &blocks)
+}
+
+/// Внутренний вариант раскладки с готовым списком блоков (исходные или с read-only
+/// проекцией `w:sdt`). Не ссылается на XML-парсер — проекцию строит вызывающий в
+/// `document.rs`, чтобы потребители раскладки без DOCX XML (ODT) не тянули парсер.
+pub(crate) fn layout_document_with_cancel_blocks(
+    document: &Document,
+    options: &LayoutOptions,
+    fonts: &mut FontRegistry,
+    cancelled: &Cell<bool>,
+    layout_blocks: &[(Cow<'_, BlockItem>, bool)],
+) -> Result<PageLayout, LayoutError> {
+    let (mut layout, pass) = layout_pass(document, options, fonts, None, cancelled, layout_blocks)?;
     if !pass.saw_num_pages() {
         return Ok(layout);
     }
@@ -458,7 +478,14 @@ pub fn layout_document_with_cancel(
     // изменилось и его надо посчитать заново.
     let mut num_pages = page_count(&layout);
     for _ in 1..FIELD_PASSES {
-        let (next, _) = layout_pass(document, options, fonts, Some(num_pages), cancelled)?;
+        let (next, _) = layout_pass(
+            document,
+            options,
+            fonts,
+            Some(num_pages),
+            cancelled,
+            layout_blocks,
+        )?;
         let counted = page_count(&next);
         layout = next;
         if counted == num_pages {
@@ -497,6 +524,7 @@ fn layout_pass(
     fonts: &mut FontRegistry,
     num_pages: Option<u32>,
     cancelled: &Cell<bool>,
+    layout_blocks: &[(Cow<'_, BlockItem>, bool)],
 ) -> Result<(PageLayout, FieldPass), LayoutError> {
     let mut pass = FieldPass::new(num_pages);
     let mut placed_floats: Vec<crate::layout::float::FloatElement> = Vec::new();
@@ -527,31 +555,34 @@ fn layout_pass(
     let mut paragraph_index = 0u32;
     let mut previous_paragraph_after = None;
 
-    for (block_index, block) in document.body.items.iter().enumerate() {
+    for (block_index, (item_cow, is_original)) in layout_blocks.iter().enumerate() {
+        let block: &BlockItem = item_cow.as_ref();
         // Отмена проверяется между блоками: документ из десятков тысяч блоков
         // отменяется на первом же после взведения флага (ADR-0032).
         if cancelled.get() {
             return Err(LayoutError::Cancelled);
         }
-        if let BlockItem::SectPr(_sect_pr) = block {
-            previous_paragraph_after = None;
-            // Блочный `w:sectPr` закрывает последнюю секцию и описывает её
-            // свойства, а не разрывает документ: новой секции за ним нет,
-            // поэтому лишней пустой страницы не появляется.
-            section_index += 1;
-            enter_section(
-                document,
-                section_index,
-                &mut paginator,
-                &mut placed_floats,
-                &mut state,
-            );
-            continue;
+        if *is_original {
+            if let BlockItem::SectPr(_sect_pr) = block {
+                previous_paragraph_after = None;
+                // Блочный `w:sectPr` закрывает последнюю секцию и описывает её
+                // свойства, а не разрывает документ: новой секции за ним нет,
+                // поэтому лишней пустой страницы не появляется.
+                section_index += 1;
+                enter_section(
+                    document,
+                    section_index,
+                    &mut paginator,
+                    &mut placed_floats,
+                    &mut state,
+                );
+                continue;
+            }
         }
 
         pass.on_page(paginator.current_page().number);
         let address = match block {
-            BlockItem::Paragraph(_) => {
+            BlockItem::Paragraph(_) if *is_original => {
                 let index = paragraph_index;
                 paragraph_index = paragraph_index.saturating_add(1);
                 Some(index)
@@ -561,7 +592,7 @@ fn layout_pass(
         layout_block(
             document,
             block,
-            document.body.items.get(block_index + 1),
+            layout_blocks.get(block_index + 1).map(|(c, _)| c.as_ref()),
             options,
             fonts,
             &mut cache,
@@ -577,17 +608,19 @@ fn layout_pass(
 
         // Абзац со встроенным `w:sectPr` закрывает секцию: он сам ещё
         // принадлежит ей, а следующая начинается после него.
-        if let BlockItem::Paragraph(paragraph) = block {
-            if paragraph.section_break.is_some() {
-                previous_paragraph_after = None;
-                section_index += 1;
-                enter_section(
-                    document,
-                    section_index,
-                    &mut paginator,
-                    &mut placed_floats,
-                    &mut state,
-                );
+        if *is_original {
+            if let BlockItem::Paragraph(paragraph) = block {
+                if paragraph.section_break.is_some() {
+                    previous_paragraph_after = None;
+                    section_index += 1;
+                    enter_section(
+                        document,
+                        section_index,
+                        &mut paginator,
+                        &mut placed_floats,
+                        &mut state,
+                    );
+                }
             }
         }
     }
@@ -932,7 +965,10 @@ fn place_lines(
         }
         // `w:pageBreakBefore` — разрыв перед абзацем, флагом в `add_item`;
         // после уже сделанного разрыва он не нужен: страница и так новая.
-        let needs_break = first && layout.page_break_before && kept > 0;
+        let needs_break = first
+            && layout.page_break_before
+            && kept > 0
+            && page_has_content(paginator.current_page());
         place(paginator, height, needs_break, placed_floats, state);
 
         // Строка, открывшая новую страницу, начинает на ней фрагмент абзаца.
@@ -1648,6 +1684,18 @@ fn chrome_part(
     }
 }
 
+/// Страница уже несёт видимое содержимое (не только пустые строки-метки абзацев).
+///
+/// Пустые абзацы хвоста таблицы могут перейти на новую страницу до абзаца с
+/// `w:pageBreakBefore`: если страница и так пуста от видимого текста, повторный
+/// разрыв страницы дал бы чисто белый лист — Word такой разрыв не ставит.
+fn page_has_content(page: &Page) -> bool {
+    page.items.iter().any(|item| match item {
+        LayoutItem::Paragraph { text, .. } => !text.trim().is_empty(),
+        _ => true,
+    })
+}
+
 /// Разложить один колонтитул в координатах страницы.
 ///
 /// Содержимое колонтитула раскладывается тем же [`layout_block`], что и тело:
@@ -1731,10 +1779,10 @@ fn layout_chrome_items(
     let mut floating_text_offset = 0.0;
     let mut height = 0.0;
     let mut previous_paragraph_after = None;
-    for block in &content.body.items {
+    for item in &content.body.items {
         layout_block(
             document,
-            block,
+            item,
             None,
             options,
             fonts,
@@ -4223,20 +4271,75 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_field_is_not_resolved() {
+    fn an_uncomputed_field_uses_its_cached_result_without_duplicating_computed() {
+        let date_para = field_paragraph(1, " DATE ", "01.01.2026");
+        let page_para = field_paragraph(10, " PAGE ", "999");
         let document = two_line_document(vec![
-            BlockItem::Paragraph(field_paragraph(1, " DATE ", "01.01.2026")),
-            BlockItem::Paragraph(paragraph(3, "one")),
+            BlockItem::Paragraph(page_para),
+            BlockItem::Paragraph(date_para),
         ]);
         let mut fonts = FontRegistry::new(64);
 
         let layout = layout_document(&document, &LayoutOptions::default(), &mut fonts)
-            .expect("неизвестное поле раскладку не роняет");
+            .expect("поля раскладку не роняют");
+
+        let texts = page_texts(&layout.pages[0]);
+        assert_eq!(
+            texts,
+            vec!["1".to_owned(), "01.01.2026".to_owned()],
+            "PAGE вычисляется движком, а DATE идёт своим кэшем ровно один раз"
+        );
+    }
+
+    #[test]
+    fn page_break_before_does_not_create_blank_page_after_empty_tail_paragraphs() {
+        let mut target = paragraph(7, "after");
+        target.ppr.page_break_before = Some(crate::model::Toggle::On);
+        let document = two_line_document(vec![
+            BlockItem::Paragraph(paragraph(1, "a")),
+            BlockItem::Paragraph(paragraph(2, "b")),
+            BlockItem::Paragraph(paragraph(4, "")),
+            BlockItem::Paragraph(target),
+        ]);
+        let mut fonts = FontRegistry::new(64);
+
+        let layout = layout_document(&document, &LayoutOptions::default(), &mut fonts)
+            .expect("раскладка не падает");
+        assert_eq!(
+            layout.pages.len(),
+            2,
+            "пустой хвостовой абзац не оставляет белой страницы перед pageBreakBefore"
+        );
+        assert!(page_texts(&layout.pages[1]).iter().any(|t| t == "after"));
+    }
+
+    #[test]
+    fn sdt_content_lays_out_visibly_while_model_block_stays_unknown() {
+        let xml = "<w:sdt><w:sdtContent><w:p><w:r><w:t>Пункт оглавления</w:t></w:r></w:p></w:sdtContent></w:sdt>".to_owned();
+        let document = document_with(
+            vec![
+                BlockItem::Unknown {
+                    id: NodeId::new(900),
+                    xml,
+                },
+                BlockItem::Paragraph(paragraph(10, "После оглавления")),
+            ],
+            vec![section_without_margins(TWO_LINE_PAGE_TWIPS)],
+        );
+        let snapshot = document.body.items.clone();
+        let mut fonts = FontRegistry::new(64);
+        let layout =
+            crate::document::layout_document_sdt(&document, &LayoutOptions::default(), &mut fonts)
+                .expect("sdt в layout проецируется");
 
         assert_eq!(
-            page_texts(&layout.pages[0]),
-            ["", "one"],
-            "поле `DATE` раскладке неизвестно и остаётся неразвёрнутым"
+            document.body.items, snapshot,
+            "модель и Unknown XML не мутировали"
+        );
+        let texts = page_texts(&layout.pages[0]);
+        assert_eq!(
+            texts,
+            vec!["Пункт оглавления".to_owned(), "После оглавления".to_owned()]
         );
     }
 

@@ -24,9 +24,17 @@ pub fn is_visible(border: &Border) -> bool {
 }
 
 /// Нарисовать рамку ячейки: стороны с ненулевой толщиной.
-pub fn draw_border(
+/// Рамка ячейки с отсечением исходных сторон прямоугольником `clip` (в тех же
+/// координатах сверху вниз, что `rect`).
+///
+/// В отличие от рисования рамки уже обрезанного прямоугольника, на границе
+/// `clip` не появляются фиктивные вертикальные/горизонтальные стороны: режутся
+/// только сами исходные отрезки сторон. Так `LibreOffice` обрезает рамки
+/// объединений границей полосы без PDF clip path.
+pub fn draw_border_clipped(
     ops: &mut Vec<Op>,
     rect: RectPt,
+    clip: Option<RectPt>,
     page_height_pt: f32,
     border: &Border,
     theme: &Theme,
@@ -34,8 +42,11 @@ pub fn draw_border(
     let pdf = rect.to_pdf(page_height_pt);
     let (x0, y0) = (pdf.x.0, pdf.y.0);
     let (x1, y1) = (x0 + pdf.width.0, y0 + pdf.height.0);
+    let bounds = clip.map(|c| {
+        let pc = c.to_pdf(page_height_pt);
+        (pc.x.0, pc.y.0, pc.x.0 + pc.width.0, pc.y.0 + pc.height.0)
+    });
 
-    // Стороны в координатах PDF: начало — левый нижний угол.
     for (side, from, to) in [
         (border.top, (x0, y1), (x1, y1)),
         (border.bottom, (x0, y0), (x1, y0)),
@@ -46,15 +57,33 @@ pub fn draw_border(
         if !width.is_visible() {
             continue;
         }
-        ops.push(Op::SetOutlineThickness {
-            pt: Pt(width.width_pt),
-        });
-        ops.push(Op::SetOutlineColor {
-            col: to_pdf_color(side_color(&side, theme)),
-        });
-        ops.push(Op::DrawLine {
-            line: segment(from, to),
-        });
+        let seg = match bounds {
+            None => Some((from, to)),
+            Some((cx0, cy0, cx1, cy1)) => {
+                if (from.1 - to.1).abs() < 1e-4 {
+                    let left = from.0.min(to.0).max(cx0);
+                    let right = from.0.max(to.0).min(cx1);
+                    let y = from.1;
+                    (right > left && y >= cy0 && y <= cy1).then_some(((left, y), (right, y)))
+                } else {
+                    let bottom = from.1.min(to.1).max(cy0);
+                    let top = from.1.max(to.1).min(cy1);
+                    let x = from.0;
+                    (top > bottom && x >= cx0 && x <= cx1).then_some(((x, bottom), (x, top)))
+                }
+            }
+        };
+        if let Some((a, b)) = seg {
+            ops.push(Op::SetOutlineThickness {
+                pt: Pt(width.width_pt),
+            });
+            ops.push(Op::SetOutlineColor {
+                col: to_pdf_color(side_color(&side, theme)),
+            });
+            ops.push(Op::DrawLine {
+                line: segment(a, b),
+            });
+        }
     }
 }
 

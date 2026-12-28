@@ -64,6 +64,27 @@ pub const DEFAULT_FONT_FAMILY: &str = "Carlito";
 /// Calibri рисуется им же.
 const DEFAULT_FONT_ALIASES: &[&str] = &["Calibri"];
 
+/// Код глифа в Unicode-cmap для символьной гарнитуры `Symbol`.
+///
+/// Символьные TTF (OpenSymbol, системный Symbol.ttf) не имеют в Unicode-cmap
+/// Latin-1 кодов символьной кодировки: ячейка `Symbol` хранит `¾` (U+00BE),
+/// которое в кодировке Adobe Symbol — байт `0xBE` (`minus`). LibreOffice
+/// подставляет на нём OpenSymbol `minussign` (U+2212, advance 794‰ em).
+/// Обычные коды с собственным глифом в cmap вызывающий не трогает.
+#[must_use]
+pub fn symbol_glyph_char(ch: char) -> char {
+    match ch {
+        '\u{00BE}' => '\u{2212}',
+        other => other,
+    }
+}
+
+/// Имя гарнитуры — устаревшая символьная `Symbol` (не `OpenSymbol`).
+#[must_use]
+pub fn is_symbol_font_family(family: &str) -> bool {
+    family.trim().eq_ignore_ascii_case("Symbol")
+}
+
 /// Carlito, подрезанный до ASCII + Latin-1 + кириллицы и знаков пунктуации.
 ///
 /// Carlito метрически совместим с Calibri — на ней построена система ширин
@@ -341,6 +362,10 @@ pub struct FontRegistry {
     /// системный шрифт (Calibri, Aptos, …): тогда экспортёр обязан получить
     /// байты замены, иначе PDF соберётся вшитым сабсетом и разойдётся с экраном.
     default_replaced: bool,
+    /// Поколение реестра шрифтов: растёт при каждой успешной регистрации или
+    /// замене лица. Внешние кэши раскладки (авто-высоты строк в viewer) включают
+    /// его в ключ, чтобы регистрация шрифта в рантайме пересчитывала высоты.
+    generation: u64,
 }
 
 impl FontRegistry {
@@ -360,6 +385,7 @@ impl FontRegistry {
             kern_cache: HashMap::new(),
             pair_kerning_min_px: None,
             default_replaced: false,
+            generation: 0,
         };
         registry.faces.insert(
             DEFAULT_FONT_ID,
@@ -406,6 +432,7 @@ impl FontRegistry {
         self.glyph_cache.clear();
         self.line_cache.clear();
         self.kern_cache.clear();
+        self.generation = self.generation.wrapping_add(1);
         Ok(())
     }
 
@@ -468,6 +495,7 @@ impl FontRegistry {
         self.glyph_cache.clear();
         self.line_cache.clear();
         self.kern_cache.clear();
+        self.generation = self.generation.wrapping_add(1);
         Ok(id)
     }
 
@@ -489,6 +517,13 @@ impl FontRegistry {
     #[must_use]
     pub fn default_replaced(&self) -> bool {
         self.default_replaced
+    }
+
+    /// Поколение реестра для инвалидации внешних кэшей раскладки: увеличивается
+    /// при успешном `register`/`register_face` (и значит `register_family`).
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Байты лица, зарегистрированного под именем семейства (без учёта
@@ -725,6 +760,7 @@ impl FontRegistry {
                     let advance_scale = if upem > 0.0 { size_px / upem } else { 0.0 };
                     let glyph_metrics =
                         skrifa::metrics::GlyphMetrics::new(&font, Size::unscaled(), &location);
+                    let symbol_font = is_symbol_font_family(self.family_name(id));
                     // Кернинг — в font units, кегль — в пикселях: поправка
                     // пары масштабируется тем же `size_px / upem`, что и
                     // advance'ы, поэтому ширина строки и числа `TJ` в PDF
@@ -734,10 +770,21 @@ impl FontRegistry {
                     let mut next = chars.next();
                     while let Some(ch) = next {
                         next = chars.next();
+                        let glyph = charmap.map(ch).or_else(|| {
+                            if symbol_font {
+                                charmap.map(symbol_glyph_char(ch))
+                            } else {
+                                None
+                            }
+                        });
                         let glyph_key = GlyphKey {
                             font: id,
                             face: key,
-                            ch: u32::from(ch),
+                            ch: u32::from(if symbol_font {
+                                symbol_glyph_char(ch)
+                            } else {
+                                ch
+                            }),
                             size_bits: size_px.to_bits(),
                         };
                         // `peek`, а не `get`: на горячем пути промахов почти
@@ -746,8 +793,7 @@ impl FontRegistry {
                         width += match self.glyph_cache.peek(&glyph_key) {
                             Some(advance) => *advance,
                             None => {
-                                let advance = charmap
-                                    .map(ch)
+                                let advance = glyph
                                     .and_then(|glyph| glyph_metrics.advance_width(glyph))
                                     .map(|units| units * advance_scale)
                                     .unwrap_or(FALLBACK_ADVANCE_EM * size_px);
@@ -759,7 +805,7 @@ impl FontRegistry {
                         // уже накопленной: первый знак одиночной строки и без
                         // кернинга gid не ищется вовсе.
                         let glyph = if apply_kern && (previous.is_some() || next.is_some()) {
-                            charmap.map(ch)
+                            glyph
                         } else {
                             None
                         };
@@ -871,8 +917,15 @@ impl FontRegistry {
                     let advance_scale = if upem > 0.0 { size_px / upem } else { 0.0 };
                     let glyph_metrics =
                         skrifa::metrics::GlyphMetrics::new(&font, Size::unscaled(), &location);
-                    font.charmap()
-                        .map(ch)
+                    let chmap = font.charmap();
+                    let glyph = chmap.map(ch).or_else(|| {
+                        if is_symbol_font_family(self.family_name(id)) {
+                            chmap.map(symbol_glyph_char(ch))
+                        } else {
+                            None
+                        }
+                    });
+                    glyph
                         .and_then(|glyph| glyph_metrics.advance_width(glyph))
                         .map(|units| units * advance_scale)
                         .unwrap_or(FALLBACK_ADVANCE_EM * size_px)
@@ -915,6 +968,42 @@ impl FontRegistry {
             metrics.leading.round() as i32,
         );
         mso1_line_metrics_from_units(asc_u, desc_u, gap_u, metrics.units_per_em, size_twips)
+    }
+
+    /// Типографические метрики OS/2 (`sTypoAscender`/`sTypoDescender`, fallback
+    /// на `hhea`) в пикселях размера `size_px`. Колонтитулы Calc в `LibreOffice`
+    /// размещают базовую линию по этим метрикам, а не по hhea/win метрикам из
+    /// `measure_face`.
+    #[must_use]
+    pub fn typo_line_metrics_face(&self, id: FontId, key: FontFaceKey, size_px: f32) -> (f32, f32) {
+        let fallback = (size_px * 0.8, -size_px * 0.2);
+        if size_px <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let id = if self.has(id) { id } else { DEFAULT_FONT_ID };
+        let Some(bytes) = self.face_bytes(id, key) else {
+            return fallback;
+        };
+        let Ok(font) = FontRef::new(bytes) else {
+            return fallback;
+        };
+        let Ok(head) = font.head() else {
+            return fallback;
+        };
+        let scale = size_px / f32::from(head.units_per_em());
+        if let Ok(os2) = font.os2() {
+            (
+                f32::from(os2.s_typo_ascender()) * scale,
+                f32::from(os2.s_typo_descender()) * scale,
+            )
+        } else if let Ok(hhea) = font.hhea() {
+            (
+                f32::from(hhea.ascender().to_i16()) * scale,
+                f32::from(hhea.descender().to_i16()) * scale,
+            )
+        } else {
+            fallback
+        }
     }
 
     fn line_metrics_face(&mut self, id: FontId, key: FontFaceKey, size_px: f32) -> (f32, f32, f32) {
@@ -1258,13 +1347,12 @@ mod tests {
     /// квантование без внешних файлов.
     #[test]
     fn measure_face_matches_raw_hmtx_without_fixed_point_quantization() {
-        let bytes = default_font_bytes();
         let text = "AV Фё 0123456789";
         // 13,3333 px: ppem*64 = 853,333… — старый FixedScaleFactor обрезал это
         // до 853/64 px и давал систематически меньшую ширину.
         let size_px = 10.0 * 96.0 / 72.0;
 
-        // Независимый эталон: сырые записи hmtx по gid из charmap и upem из head.
+        let bytes = default_font_bytes();
         let font = FontRef::new(bytes).expect("Carlito разбирается");
         let upem = f32::from(font.head().expect("head есть").units_per_em());
         let hmtx = font.hmtx().expect("hmtx есть");
@@ -1581,5 +1669,27 @@ mod tests {
         let first = registry.measure(DEFAULT_FONT_ID, PX_11PT, "Calibri");
         let second = registry.measure(DEFAULT_FONT_ID, PX_11PT, "Calibri");
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn font_generation_bumps_on_successful_registration_only() {
+        let mut fonts = FontRegistry::new(64);
+        let g0 = fonts.generation();
+        assert!(fonts.register(DEFAULT_FONT_ID, vec![1, 2, 3]).is_err());
+        assert_eq!(
+            fonts.generation(),
+            g0,
+            "неудачная регистрация не меняет поколение"
+        );
+        let bytes = default_font_bytes().to_vec();
+        fonts
+            .register_family("TestFace", bytes.clone())
+            .expect("валидный шрифт");
+        let g1 = fonts.generation();
+        assert!(g1 > g0);
+        fonts
+            .register_face("TestFace", FontFaceKey::of(true, false), bytes)
+            .expect("валидный шрифт");
+        assert!(fonts.generation() > g1);
     }
 }
