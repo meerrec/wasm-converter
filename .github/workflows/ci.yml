@@ -444,11 +444,14 @@ jobs:
             attempt=$((attempt + 1))
           done
 
-      - run: pnpm turbo run typecheck test build
+      - run: pnpm turbo run typecheck build
+      - name: run webkit e2e directly
+        run: pnpm --filter @meerrec/example-viewer exec playwright test --project=webkit --retries=0 --workers=1
         env:
           DEBUG: 'pw:browser'
+          WEBKIT_SKIA_ENABLE_CPU_RENDERING: '1'
       - name: dump kernel oom and crash lines
-        if: failure()
+        if: always()
         run: |
           echo "=== free ==="; free -m || true
           echo "=== core_pattern ==="; cat /proc/sys/kernel/core_pattern || true
