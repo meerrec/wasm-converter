@@ -85,7 +85,6 @@ export class OffscreenRenderAdapter implements RenderAdapter {
     }
     const ctx = canvas.getContext('2d', {
       alpha: true,
-      desynchronized: true,
     }) as Ctx | null;
     if (ctx === null) throw new Error('getContext("2d") returned null');
     if (typeof ctx.measureText === 'function') {
