@@ -445,6 +445,17 @@ jobs:
           done
 
       - run: pnpm turbo run typecheck test build
+        env:
+          DEBUG: 'pw:browser'
+      - name: dump kernel oom and crash lines
+        if: failure()
+        run: |
+          echo "=== free ==="; free -m || true
+          echo "=== core_pattern ==="; cat /proc/sys/kernel/core_pattern || true
+          echo "=== dmesg filtered ==="
+          (sudo -n dmesg -T || dmesg -T || true) | grep -iE "oom|out of memory|killed process|segfault|general protection|trap|WPEWeb|MiniBrowser|wp" | tail -n 120 || true
+          echo "=== dmesg tail ==="
+          (sudo -n dmesg -T || dmesg -T || true) | tail -n 80 || true
       - name: dump open diagnostics on failure
         if: failure()
         run: |
