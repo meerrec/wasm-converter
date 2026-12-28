@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/run-playwright.mjs",
+    "test": "playwright test",
     "clean": "rm -rf dist"
   },
   "dependencies": {
