@@ -71,6 +71,11 @@ export interface RunOptions {
   /** Часы: подменяются в тестах, чтобы отчёт был детерминирован. */
   now?: () => Date;
   /**
+   * Ревизия движка: подменяется в тестах, чтобы отчёт не зависел от git и
+   * не ждал два внешних процесса (`git rev-parse` и `git status`).
+   */
+  engineRevision?: string;
+  /**
    * Готовая сессия захвата вместо настоящей — только для тестов.
    *
    * Позволяет проверить сборку строк отчёта без Chromium и dev-сервера.
@@ -330,7 +335,7 @@ export async function runOracle(options: RunOptions): Promise<RunSummary> {
   const report = buildReport({
     corpus,
     captures: results,
-    engineRevision: await engineRevisionOrUnknown(),
+    engineRevision: options.engineRevision ?? (await engineRevisionOrUnknown()),
     baselineId: corpus.corpus.baselineId,
     ...(options.now === undefined ? {} : { now: options.now }),
   });

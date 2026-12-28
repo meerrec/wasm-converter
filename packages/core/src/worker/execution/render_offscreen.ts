@@ -83,9 +83,13 @@ export class OffscreenRenderAdapter implements RenderAdapter {
     if (!registered && typeof FontFace !== 'undefined') {
       throw new Error('init: Carlito paint fonts are unavailable');
     }
+    // Контекст CPU-backed (`willReadFrequently`): кадры воркера постоянно
+    // читаются через exportPng, а GPU-контекст `desynchronized: true` в WPE на
+    // Skia Ganesh/llvmpipe ронял WebProcess в `GrGLTexture` (SIGSEGV) при
+    // открытии/освобождении текстур между воркерами и вкладками.
     const ctx = canvas.getContext('2d', {
       alpha: true,
-      desynchronized: true,
+      willReadFrequently: true,
     }) as Ctx | null;
     if (ctx === null) throw new Error('getContext("2d") returned null');
     if (typeof ctx.measureText === 'function') {

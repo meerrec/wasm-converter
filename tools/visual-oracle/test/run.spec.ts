@@ -363,6 +363,10 @@ describe('runOracle: доказательство стабильности на 
         outDir,
         captureSession: session,
         now: () => new Date('2026-01-01T00:00:00.000Z'),
+        // Без git-процессов: `git status` по дереву во время параллельного
+        // turbo typecheck/test/build — единственный внешний процесс в этом
+        // unit-тесте и источник непредсказуемой задержки под нагрузкой CI.
+        engineRevision: 'test-revision',
       });
 
       const rows = summary.report.captures;
