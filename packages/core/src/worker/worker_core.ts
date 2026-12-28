@@ -38,6 +38,16 @@ import type { RelayBuildOutcome } from './relay_loop.js';
 import type { PdfWasm } from './wasm_typed.js';
 
 /** Откуда воркер берёт картинки открытого документа. */
+export function diagWorker(event: string, detail?: string | number): void {
+  try {
+    const scope = globalThis as { __wkDiag?: string[] };
+    (scope.__wkDiag ??= []).push(`${Math.round(performance.now())}|${event}|${detail ?? ''}`);
+    if (scope.__wkDiag!.length > 800) scope.__wkDiag!.shift();
+  } catch {
+    // диагностика не должна ломать логику
+  }
+}
+
 export interface BitmapSource {
   /** Метка источника в предупреждениях: `[xlsx]` или `[docx]`. */
   tag: string;
@@ -256,7 +266,9 @@ export class WorkerCore {
         // проверку и подняли два painter'а в одном потоке.
         this.initialized = true;
         try {
+          diagWorker('core:init-wasm-begin');
           await init(msg.wasmUrl);
+          diagWorker('core:init-wasm-done');
           this.pdfUrls = msg.pdf ?? null;
           this.hooks.configure?.(msg);
           this.slotCapacity = msg.slotCapacity;
@@ -306,6 +318,7 @@ export class WorkerCore {
           // Полная инициализация до `ready`: main не должен успеть прислать
           // первый кадр раньше, чем painter и шрифты готовы.
           await render.start(msg.canvas ?? null);
+          diagWorker('core:render-started');
 
           post({
             type: 'ready',
@@ -364,8 +377,10 @@ export class WorkerCore {
           postError(blocked, { id: msg.id, code: 'open' });
           return true;
         }
+        diagWorker('core:open-recv', `${msg.id}:${msg.bytes.byteLength}`);
         try {
           const response = await this.hooks.open(msg);
+          diagWorker('core:hooks-open-done', msg.id);
           this.format = this.hooks.format;
           this.pending = null;
           // Байты документа остаются: их просят экспорт в PDF и текстовые
@@ -373,6 +388,7 @@ export class WorkerCore {
           this.source = msg.bytes;
           await this.finishOpen(msg.id, response);
         } catch (e) {
+          diagWorker('core:open-caught', `${msg.id}:${String(e)}`);
           postError(String(e), { id: msg.id, code: openErrorCode(e) });
         }
         return true;
@@ -493,6 +509,7 @@ export class WorkerCore {
             return true;
           }
           if (entry.moduleReady) await entry.moduleReady.catch(() => {});
+          diagWorker('stream:module-ready-waited', `${msg.id}:received=${entry.received}`);
           // Пока ждали модуль, поток могли закрыть (`close` освобождает буферы)
           // или вытеснить. Запись живёт в карте и осталась бы там, если бы её
           // сняли снаружи, поэтому сверяем тождество: разбирать нечего.
@@ -532,7 +549,9 @@ export class WorkerCore {
           // Догон остатка: пока модуль грузился, чанки копились здесь, а всё
           // пришедшее после загрузки уже в wasm. Порядок задан счётчиками.
           this.flushStream(entry);
+          diagWorker('stream:finish-begin', `${msg.id}:bytes=${source.byteLength}`);
           const response = this.hooks.finishStream(entry.streamId, msg.id);
+          diagWorker('stream:finish-done', msg.id);
           this.format = this.hooks.format;
           this.pending = null;
           this.source = source;
@@ -653,7 +672,9 @@ export class WorkerCore {
     this.dropBitmaps();
     const gen = this.bitmapsGen;
     // Ждём картинки до ответа открытия: к первому кадру они уже в painter'е.
+    diagWorker('core:bitmaps-begin', id);
     await this.loadBitmaps(this.hooks.images(), gen);
+    diagWorker('core:bitmaps-done', `${id}:${gen !== this.bitmapsGen}`);
     if (gen !== this.bitmapsGen) {
       // Пока грузились картинки, документ сменили или закрыли: ответа этому
       // открытию не будет.
@@ -661,6 +682,7 @@ export class WorkerCore {
       return;
     }
     post(response);
+    diagWorker('core:response-posted', id);
     // Пока декодировались картинки, мог прийти кадр — просим показать полный.
     this.requestFrame();
   }

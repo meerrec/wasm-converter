@@ -26,7 +26,13 @@ import {
   type DocxWasm,
 } from './wasm_typed.js';
 import { registerFamilyFace } from './fonts.js';
-import { post, postError, WorkerCore, type OpenStreamEntry } from './worker_core.js';
+import { diagWorker, post, postError, WorkerCore, type OpenStreamEntry } from './worker_core.js';
+
+function shortUrl(url: string | undefined): string {
+  const u = url ?? 'undefined';
+  const kind = u.startsWith('blob:') ? 'blob' : u.startsWith('data:') ? 'data' : 'net';
+  return `${kind}:${u.slice(-70)}`;
+}
 
 /** Откуда грузить DOCX-модуль: заполняется на `init`, до него открытия нет. */
 let docxUrls: DocxModuleUrls | null = null;
@@ -44,8 +50,12 @@ async function loadDocxWasm(urls: DocxModuleUrls): Promise<DocxWasm> {
   docxWasmLoading ??= (async () => {
     // URL динамический: модуль лежит отдельным файлом, и статический импорт
     // вернул бы его в основной бандл — ровно то, от чего мы ушли.
+    diagWorker('docx:import-begin', shortUrl(urls.module));
     const mod = (await import(/* @vite-ignore */ urls.module)) as DocxWasm;
+    diagWorker('docx:import-done');
+    diagWorker('docx:wasm-init-begin', shortUrl(urls.binary));
     await mod.default(urls.binary);
+    diagWorker('docx:wasm-init-done');
     docxWasm = mod;
     return mod;
   })();
@@ -105,8 +115,11 @@ const core = new WorkerCore({
     docxUrls ? null : 'docx module is not configured: init has no docx urls',
   open: async (msg) => {
     // Первое открытие платит за загрузку модуля; дальше он уже в памяти.
+    diagWorker('docx:load-module-begin', msg.id);
     const mod = await loadDocxWasm(docxUrls!);
+    diagWorker('docx:openDocx-begin', msg.id);
     const pages = openDocx(mod, new Uint8Array(msg.bytes));
+    diagWorker('docx:openDocx-done', `${msg.id}:${pages.length}`);
     // Список недостающих семейств — часть ответа открытия: интерфейс решает,
     // что догружать, до первого кадра, а не после.
     return { type: 'docx-opened', id: msg.id, pages, missingFonts: docxMissingFonts(mod) };

@@ -445,6 +445,17 @@ jobs:
           done
 
       - run: pnpm turbo run typecheck test build
+      - name: dump open diagnostics on failure
+        if: failure()
+        run: |
+          find examples/viewer/test-results -name open-diag.json -print0 | sort -z | xargs -0 -r -I{} sh -c 'echo "=== {} ==="; cat "{}"; echo' | tail -c 400000 || true
+      - name: upload open diagnostics traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webkit-open-diag
+          path: examples/viewer/test-results
+          retention-days: 2
       # Гейт: регрессия бюджета блокирует merge (ROADMAP §9). Строка про wasm
       # просмотрщика в `.size-limit.mjs` держит ленивость PDF: если модуль
       # экспорта вернётся в основной бандл, бюджет покраснеет. Так же держится

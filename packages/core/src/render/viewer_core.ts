@@ -58,6 +58,16 @@ function openedCount(msg: OutMsg): number {
 }
 
 /** Разрешить адресный запрос: чей id вернул воркер, тот и получает ответ. */
+function diagMain(event: string, detail?: string | number): void {
+  try {
+    const scope = globalThis as { __mainDiag?: string[] };
+    (scope.__mainDiag ??= []).push(`${Math.round(performance.now())}|${event}|${detail ?? ''}`);
+    if (scope.__mainDiag!.length > 800) scope.__mainDiag!.shift();
+  } catch {
+    // только диагностика
+  }
+}
+
 function answer<T>(map: Map<number, { resolve: (value: T) => void }>, id: number, value: T): void {
   map.get(id)?.resolve(value);
   map.delete(id);
@@ -202,10 +212,18 @@ export async function createViewerBase<S, O extends ViewerBaseOptions>(
       case 'docx-opened':
       case 'pptx-opened':
         if (msg.type !== spec.openedResponse) break;
+        diagMain(`main:${msg.type}-recv`, msg.id);
         state.openedCount = openedCount(msg);
         // Формат запоминает результат и раскладывает документ; разрешаем ровно тот промис, чей id эхом вернул воркер.
-        spec.onOpened(state, msg);
+        try {
+          spec.onOpened(state, msg);
+          diagMain('main:onOpened-done', msg.id);
+        } catch (err) {
+          diagMain('main:onOpened-threw', `${msg.id}:${String(err)}`);
+          throw err;
+        }
         answer(state.pendingOpen, msg.id, undefined);
+        diagMain('main:open-resolved', msg.id);
         break;
       case 'hit':
         answer(state.pendingHit, msg.id, msg.cell);
@@ -336,6 +354,7 @@ export async function createViewerBase<S, O extends ViewerBaseOptions>(
   // иначе hit-test и hyperlink повисли бы навсегда. `destroy` вызывающего
   // всё равно нужен: он освободит painter, DOM и сам воркер.
   const failWorker = (message: string): void => {
+    diagMain('main:failWorker', message);
     if (state.destroyed) return;
     state.destroyed = true;
     const error = new ViewerError(
@@ -455,6 +474,7 @@ export async function createViewerBase<S, O extends ViewerBaseOptions>(
     let failed: unknown;
     try {
       const id = state.nextRequestId++;
+      diagMain('main:open-enter', `${id}:${attrs.bytes ?? -1}`);
       await new Promise<void>((resolve, reject) => {
         // Новое открытие отменяет предыдущее (ADR-0032): два параллельных open на один воркер не имеют смысла, а ответ старого повис бы в пустоте.
         for (const stale of state.pendingOpen.keys()) {
@@ -468,6 +488,7 @@ export async function createViewerBase<S, O extends ViewerBaseOptions>(
         state.pendingOpen.set(id, guard);
         if (source instanceof ArrayBuffer) {
           worker.postMessage(spec.openMsg(state, id, source), [source]);
+          diagMain('main:open-posted', id);
           return;
         }
         // Поток: чанки уезжают переводом владения, main не держит файл.

@@ -266,6 +266,16 @@ export function useDocxPage(): DocxPageController {
   const openDocument = useCallback(
     async (bytes: ArrayBuffer, name: string, fromEditor = false) => {
       if (viewer === null) return;
+      const diagOpen = (stage: string): void => {
+        try {
+          const w = window as unknown as { __docxOpenDiag?: string[] };
+          (w.__docxOpenDiag ??= []).push(`${Math.round(performance.now())}|${stage}|${name}`);
+          if (w.__docxOpenDiag!.length > 300) w.__docxOpenDiag!.shift();
+        } catch {
+          // только диагностика
+        }
+      };
+      diagOpen('page:openDocument-enter');
       // Новый open сразу отменяет прежнее шрифтовое поколение, даже пока файл
       // ещё разбирается: поздние регистрации не попадут в новый реестр.
       fontManagerRef.current?.cancel();
@@ -274,9 +284,16 @@ export function useDocxPage(): DocxPageController {
       const started = performance.now();
       let pages: PageInfo[];
       try {
-        if (!fromEditor) await editor.open('docx', bytes.slice(0), name);
+        if (!fromEditor) {
+          diagOpen('page:editor-open-begin');
+          await editor.open('docx', bytes.slice(0), name);
+          diagOpen('page:editor-open-done');
+        }
+        diagOpen('page:viewer-open-begin');
         pages = await viewer.open(bytes);
+        diagOpen('page:viewer-open-done');
       } catch (e) {
+        diagOpen(`page:open-caught:${String(e)}`);
         // Документ не открылся — экспортировать нечего, а подпись потеряла бы
         // связь с содержимым.
         setLabel(null);
