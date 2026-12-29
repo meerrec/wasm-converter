@@ -11,9 +11,13 @@ We have a quick list of common questions to get you started engaging with this p
 
 - `pnpm changeset` — создать changeset; `pnpm release:version` — применить накопленные
   changesets (версии + CHANGELOG.md). Pre-release режим (`changeset pre enter`) не используется.
-- `linked` — все четырнадцать публикуемых пакетов (`core`, `cli`, `react`, `vue`,
-  `svelte` и девять `wasm-*`) версионируются вместе: `core → wasm-*` и `cli → wasm-*`
-  (всё через `workspace:*`), рассинхрон версий биндингов ломал бы потребителей.
+- `fixed` — все пятнадцать публикуемых пакетов (`core`, `cli`, `fonts`, `react`, `vue`,
+  `svelte` и девять `wasm-*`) версионируются строго синхронно: любой changeset на один
+  из них поднимает все пятнадцать до одной версии (`package.json` и секция `## <version>`
+  в `CHANGELOG.md`), чтобы не ломался гейт `release.yml` (шаг `check npm and crate versions agree`
+  и 15 секций release notes). Пакеты, не указанные во frontmatter changeset и не зависящие
+  от изменённых `@meerrec/*`, получают пустую секцию-заголовок `## <version>`, поэтому если
+  нужны непустые release notes по конкретным пакетам, их перечисляют во frontmatter явно.
 - `@meerrec/example-viewer` приватный и исключён из версионирования (`privatePackages`).
 - `commit: false` — коммиты делает агент/человек (Conventional Commits), не changesets.
 - `packages/*/pkg/` — сгенерированный wasm-bindgen-вывод, в workspace-глобах pnpm его нет,
