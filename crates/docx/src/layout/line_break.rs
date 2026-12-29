@@ -212,8 +212,27 @@ impl<'a> LineBreaker<'a> {
         limit: Option<usize>,
         tab_gaps: Option<&[Range<usize>]>,
     ) -> Vec<SpannedLine> {
+        self.break_spanned_to(text, spans, max_width, from..text.len(), limit, tab_gaps)
+    }
+
+    /// Разбить байтовый отрезок `range` общего текста на строки шириной до `max_width`.
+    ///
+    /// `spans` адресуются по общему `text`, поэтому отрезки после жёсткого `\n`
+    /// режутся без сдвига индексов фрагментов.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn break_spanned_to(
+        &mut self,
+        text: &str,
+        spans: &[MetricSpan],
+        max_width: f32,
+        range: Range<usize>,
+        limit: Option<usize>,
+        tab_gaps: Option<&[Range<usize>]>,
+    ) -> Vec<SpannedLine> {
         let mut lines = Vec::new();
-        if spans.is_empty() || from >= text.len() || max_width <= 0.0 {
+        let from = range.start;
+        let to = range.end.min(text.len());
+        if spans.is_empty() || from >= to || max_width <= 0.0 {
             return lines;
         }
 
@@ -231,7 +250,8 @@ impl<'a> LineBreaker<'a> {
             let leading_end = text
                 .char_indices()
                 .find_map(|(index, ch)| (ch == '\n' || !ch.is_whitespace()).then_some(index))
-                .unwrap_or(text.len());
+                .unwrap_or(to)
+                .min(to);
             if leading_end > 0 {
                 line_start = Some(0);
                 line_end = leading_end;
@@ -239,7 +259,7 @@ impl<'a> LineBreaker<'a> {
                 byte = leading_end;
             }
         }
-        while byte < text.len() {
+        while byte < to {
             let ch = text[byte..]
                 .chars()
                 .next()
@@ -261,21 +281,13 @@ impl<'a> LineBreaker<'a> {
                 continue;
             }
 
-            // Слово — до пробела, перевода строки или мягкого переноса.
-            // Мягкий перенос становится отдельной нулевой по ширине частью:
-            // если следующая часть не поместится, строка закончится на нём.
+            // Слово режется на переносимые части по дефису (`-`), серии `/` и
+            // точке в нечисловой позиции (домены/пути URL). Точка между цифрами
+            // (`3.2`, IP) разрывом не является. Так `sus-ecp-back` ломается на
+            // `sus-ecp-`/`back`, а не посреди слова, а `https://` не отрывается
+            // от адреса посимвольным переносом.
             let word_start = byte;
-            let mut word_end = byte + ch.len_utf8();
-            while ch != '\u{00AD}' && word_end < text.len() {
-                let next = text[word_end..]
-                    .chars()
-                    .next()
-                    .expect("byte is a char boundary");
-                if next.is_whitespace() || next == '\u{00AD}' {
-                    break;
-                }
-                word_end += next.len_utf8();
-            }
+            let word_end = atom_end(text, word_start).min(to);
             let width = self.measure_spanned(text, spans, word_start..word_end);
             byte = word_end;
 
@@ -289,13 +301,16 @@ impl<'a> LineBreaker<'a> {
                         line_end = word_end;
                         line_width = width;
                     } else {
-                        self.break_wide_word(
+                        let (end_start, end, tail_width) = self.break_wide_word(
                             text,
                             spans,
                             word_start..word_end,
                             max_width,
                             &mut lines,
                         );
+                        line_start = Some(end_start);
+                        line_end = end;
+                        line_width = tail_width;
                     }
                 }
                 Some(start) => {
@@ -321,21 +336,22 @@ impl<'a> LineBreaker<'a> {
                         if limit.is_some_and(|limit| lines.len() >= limit) {
                             return lines;
                         }
-                        line_start = None;
-                        line_width = 0.0;
                         compressible_width = 0.0;
                         if fits {
                             line_start = Some(word_start);
                             line_end = word_end;
                             line_width = width;
                         } else {
-                            self.break_wide_word(
+                            let (end_start, end, tail_width) = self.break_wide_word(
                                 text,
                                 spans,
                                 word_start..word_end,
                                 max_width,
                                 &mut lines,
                             );
+                            line_start = Some(end_start);
+                            line_end = end;
+                            line_width = tail_width;
                         }
                     }
                 }
@@ -408,7 +424,11 @@ impl<'a> LineBreaker<'a> {
     }
 
     /// Собрать строку: диапазон, измеренную ширину, наибольший кегль и его шрифт.
-    fn spanned_line(spans: &[MetricSpan], range: Range<usize>, width: f32) -> SpannedLine {
+    pub(crate) fn spanned_line(
+        spans: &[MetricSpan],
+        range: Range<usize>,
+        width: f32,
+    ) -> SpannedLine {
         let (max_size, max_size_font) = largest_span(spans, &range);
         SpannedLine {
             range,
@@ -418,7 +438,10 @@ impl<'a> LineBreaker<'a> {
         }
     }
 
-    /// Режет слово шире `max_width` по символам; каждый кусок непустой.
+    /// Режет слишком широкую часть посимвольно; хвост оставляет открытым.
+    ///
+    /// Возвращает `(start, end, width)` последнего куска: следующий переносимый
+    /// кусок продолжает заполнять ту же строку, а не начинает новую после хвоста.
     fn break_wide_word(
         &mut self,
         text: &str,
@@ -426,7 +449,7 @@ impl<'a> LineBreaker<'a> {
         word: Range<usize>,
         max_width: f32,
         lines: &mut Vec<SpannedLine>,
-    ) {
+    ) -> (usize, usize, f32) {
         let mut chunk_start: Option<usize> = None;
         let mut chunk_end = 0usize;
         let mut chunk_width = 0.0;
@@ -448,9 +471,7 @@ impl<'a> LineBreaker<'a> {
             chunk_end = end;
             chunk_width += advance;
         }
-        if let Some(start) = chunk_start {
-            lines.push(Self::spanned_line(spans, start..chunk_end, chunk_width));
-        }
+        (chunk_start.unwrap_or(word.start), chunk_end, chunk_width)
     }
 
     /// Высота строки «одинарный» интерлиньяж в пикселях раскладки по модели
@@ -521,6 +542,55 @@ impl<'a> LineBreaker<'a> {
 
 /// Twips в одном пикселе раскладки (96 dpi): `1440 / 96 = 15`.
 const TWIPS_PER_PX: f32 = 15.0;
+
+/// Конец следующей переносимой части неразрывной последовательности от `start`.
+///
+/// Границы — после `-` (кроме первого дефиса серии `--`), после серии `/` целиком
+/// (чтобы `https://` не резался между двумя слешами) и после `.` между буквами.
+/// Мягкий перенос `U+00AD` образует отдельную нулевую по ширине единицу — так
+/// строка может закончиться на нём с видимым дефисом.
+fn atom_end(text: &str, start: usize) -> usize {
+    let first = text[start..]
+        .chars()
+        .next()
+        .expect("start is before text end");
+    if first == '\u{00AD}' {
+        return start + first.len_utf8();
+    }
+    let mut chars = text[start..].char_indices().peekable();
+    let mut prev: Option<char> = None;
+    while let Some((offset, ch)) = chars.next() {
+        let pos = start + offset;
+        if ch.is_whitespace() || ch == '\u{00AD}' {
+            return pos.max(start + first.len_utf8());
+        }
+        if ch == '-' {
+            if chars.peek().is_some_and(|(_, next)| *next == '-') {
+                prev = Some(ch);
+                continue;
+            }
+            return pos + ch.len_utf8();
+        }
+        if ch == '/' {
+            let mut end = pos + 1;
+            while let Some((off, '/')) = chars.peek().copied() {
+                let _ = chars.next();
+                end = start + off + 1;
+            }
+            return end;
+        }
+        if ch == '.' {
+            let next = chars.peek().map(|(_, c)| *c);
+            let digits = prev.is_some_and(|p| p.is_ascii_digit())
+                && next.is_some_and(|n| n.is_ascii_digit());
+            if !digits && next.is_some_and(|n| !n.is_whitespace() && n != '.' && n != '\u{00AD}') {
+                return pos + 1;
+            }
+        }
+        prev = Some(ch);
+    }
+    text.len()
+}
 
 /// Перевод целых twips в пиксели раскладки точным делением на `15`.
 #[allow(clippy::cast_precision_loss)]
@@ -877,5 +947,88 @@ mod tests {
             largest_text_span(text, &spans, &(1..3)).0,
             HalfPoint::new(0)
         );
+    }
+
+    fn span_for(text: &str, size: i32) -> Vec<MetricSpan> {
+        vec![MetricSpan {
+            range: 0..text.len(),
+            font_id: DEFAULT_FONT_ID,
+            face: FontFaceKey::REGULAR,
+            size: HalfPoint::new(size),
+        }]
+    }
+
+    fn line_texts<'t>(text: &'t str, lines: &[SpannedLine]) -> Vec<&'t str> {
+        lines.iter().map(|line| &text[line.range.clone()]).collect()
+    }
+
+    #[test]
+    fn hyphenated_word_wraps_at_hyphen_not_orphan_ck() {
+        let text = "sus-ecp-back";
+        let mut fonts = FontRegistry::new(64);
+        let mut breaker = LineBreaker::new(&mut fonts, DEFAULT_FONT_ID);
+        let spans = span_for(text, 20);
+        let prefix_width = breaker.measure_spanned(text, &spans, 0.."sus-ecp-".len());
+        let lines = breaker.break_spanned(text, &spans, prefix_width + 0.5, 0, None, None);
+        assert_eq!(line_texts(text, &lines), ["sus-ecp-", "back"]);
+    }
+
+    #[test]
+    fn hyphen_opportunity_uses_tail_of_current_line() {
+        let text = "ab sus-ecp-back";
+        let mut fonts = FontRegistry::new(64);
+        let mut breaker = LineBreaker::new(&mut fonts, DEFAULT_FONT_ID);
+        let spans = span_for(text, 20);
+        let first_width = breaker.measure_spanned(text, &spans, 0.."ab sus-ecp-".len());
+        let lines = breaker.break_spanned(text, &spans, first_width + 0.5, 0, None, None);
+        assert_eq!(line_texts(text, &lines), ["ab sus-ecp-", "back"]);
+    }
+
+    #[test]
+    fn url_wraps_at_scheme_slashes_and_dots_without_losing_chars() {
+        let text = "https://git.devzone.local/s220001969/ecobrd-sus";
+        let mut fonts = FontRegistry::new(64);
+        let mut breaker = LineBreaker::new(&mut fonts, DEFAULT_FONT_ID);
+        let spans = span_for(text, 20);
+        let band = 95.0;
+        let lines = breaker.break_spanned(text, &spans, band, 0, None, None);
+        assert!(lines.len() > 2, "URL обязан переноситься в узкой полосе");
+        let joined: String = lines.iter().map(|line| &text[line.range.clone()]).collect();
+        assert_eq!(joined, text, "перенос URL не должен терять символы");
+        for line in lines.iter().skip(1) {
+            let piece = &text[line.range.clone()];
+            assert!(
+                !piece.starts_with('/'),
+                "серия // не режется пополам: {piece}"
+            );
+        }
+        for line in &lines {
+            assert!(
+                line.width <= band + 1.0,
+                "строка шире полосы: {}",
+                line.width
+            );
+        }
+    }
+
+    #[test]
+    fn overlong_token_keeps_tail_open_for_following_word() {
+        let word = "a".repeat(45);
+        let text = format!("{word} ok");
+        let mut fonts = FontRegistry::new(64);
+        let mut breaker = LineBreaker::new(&mut fonts, DEFAULT_FONT_ID);
+        let spans = span_for(&text, 20);
+        let lines = breaker.break_spanned(&text, &spans, 80.0, 0, None, None);
+        assert!(lines.len() >= 2);
+        let last = &text[lines.last().expect("есть строка").range.clone()];
+        assert!(
+            last.contains("ok"),
+            "хвост длинного слова не отрывается от следующего слова: {last}"
+        );
+        let joined: String = lines.iter().fold(String::new(), |mut acc, line| {
+            acc.push_str(&text[line.range.clone()].replace(' ', ""));
+            acc
+        });
+        assert_eq!(joined, format!("{word}ok"));
     }
 }

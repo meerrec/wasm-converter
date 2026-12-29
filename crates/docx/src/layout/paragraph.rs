@@ -24,10 +24,13 @@ use doc_converter_core::NodeId;
 use doc_converter_render::font::{FontFaceKey, FontId};
 use unicode_bidi::BidiClass;
 
-use crate::model::raw::{HalfPoint, ParagraphBorders, TabLeader, TabStopKind, Twips, Underline};
+use crate::list_label::ListLabel;
+use crate::model::raw::{
+    HalfPoint, ParagraphBorders, TabLeader, TabStop, TabStopKind, Twips, Underline,
+};
 use crate::model::{
-    Anchor, Document, Highlight, Inline, InlineOrAnchor, Justification, Paragraph, Run, RunContent,
-    RunEdits, StyleTable,
+    Anchor, Document, Highlight, Inline, InlineOrAnchor, Justification, LevelSuffix, Paragraph,
+    Run, RunContent, RunEdits, StyleTable,
 };
 
 use super::cascade::{resolve_paragraph_styled, resolve_run_styled, ResolvedParagraph, StyleCache};
@@ -410,13 +413,38 @@ fn segments(
     run_indices: Option<&HashMap<NodeId, u32>>,
 ) -> Vec<Segment> {
     let mut segments: Vec<Segment> = Vec::new();
-    let mut runs = Vec::new();
-    collect_runs(&paragraph.runs, &mut runs);
+    let mut items = Vec::new();
+    collect_segment_inlines(&paragraph.runs, &mut items);
     // Правок нет — замок слоя правок не трогается вовсе: горячий путь раскладки
     // платит за фичу только одним сравнением на абзац.
     let has_edits = edits.is_some_and(|(layer, _)| !layer.is_empty());
     let mut next = 0u32;
-    for run in runs {
+    for item in items {
+        let Inline::Run(run) = item else {
+            // Standalone `Inline::Break(Line)` (не внутри `Run`): явный разрыв строки.
+            let rpr = &resolved.rpr;
+            let family = rpr.font_family.as_deref();
+            segments.push(Segment {
+                text: "\n".to_owned(),
+                tab_gap: false,
+                rtl: false,
+                font_id: line_breaker.resolve_family(family),
+                draw_family: line_breaker.drawable_family(family).map(str::to_owned),
+                size: rpr.size,
+                bold: rpr.bold,
+                italic: rpr.italic,
+                underline: is_underlined(rpr.underline.as_ref()),
+                color: rpr.color,
+                highlight: rpr
+                    .highlight
+                    .as_ref()
+                    .and_then(Highlight::rgb)
+                    .or(rpr.shading),
+                paragraph_index: edits.map(|(_, index)| index),
+                run_index: None,
+            });
+            continue;
+        };
         // Адрес run'а: карта по `NodeId` — когда абзац переписан подстановкой
         // вычисляемых полей и сквозная нумерация сдвинута; иначе — порядковый
         // номер в потоке.
@@ -774,12 +802,13 @@ fn tab_leader_text(
 /// `Inline::Run` до вызова раскладки. Поля, которые движок не вычисляет
 /// (`PAGEREF`, `TOC`, `MERGEFIELD` и др.), показывают свой кэшированный
 /// результат между `separate` и `end` (ADR-0069), а не исчезают.
-fn collect_runs<'a>(inlines: &'a [Inline], runs: &mut Vec<&'a Run>) {
+/// Прогоны и standalone-разрывы строк в порядке потока (поля — через кэш `result`).
+fn collect_segment_inlines<'a>(inlines: &'a [Inline], out: &mut Vec<&'a Inline>) {
     for inline in inlines {
         match inline {
-            Inline::Run(run) => runs.push(run),
-            Inline::Hyperlink(link) => collect_runs(&link.runs, runs),
-            Inline::Field(field) => collect_runs(&field.result, runs),
+            Inline::Run(_) | Inline::Break(crate::model::BreakKind::Line) => out.push(inline),
+            Inline::Hyperlink(link) => collect_segment_inlines(&link.runs, out),
+            Inline::Field(field) => collect_segment_inlines(&field.result, out),
             _ => {}
         }
     }
@@ -895,29 +924,30 @@ pub fn layout_paragraph(
         options,
         cache,
         line_breaker,
+        None,
         document.settings.default_tab_stop,
         None,
         None,
     )
 }
 
-/// Разложить абзац тела документа, применяя правки run'ов интерфейса.
+/// Разложить абзац тела (`paragraph_index` и адреса правок) или колонтитула
+/// (`paragraph_index = None`) с опциональной меткой списка.
 ///
-/// `paragraph_index` — индекс абзаца в теле (его же несёт `TextRunWire`);
-/// `run_indices` — адреса run'ов по `NodeId`, когда абзац переписан
-/// подстановкой вычисляемых полей (без них — `None`, и сквозная нумерация
-/// совпадает с модельной).
+/// `run_indices` — адреса run'ов по `NodeId`, когда абзац переписан подстановкой
+/// вычисляемых полей (без них сквозная нумерация совпадает с модельной).
 #[must_use]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn layout_paragraph_addressed(
+pub(crate) fn layout_paragraph_labeled(
     document: &Document,
     paragraph: &Paragraph,
     state: &LayoutState,
     options: &LayoutOptions,
     cache: &mut StyleCache,
     line_breaker: &mut LineBreaker,
-    paragraph_index: u32,
+    paragraph_index: Option<u32>,
     run_indices: Option<&HashMap<NodeId, u32>>,
+    list_label: Option<&ListLabel>,
 ) -> ParagraphLayout {
     layout_paragraph_styled(
         &document.styles,
@@ -926,14 +956,18 @@ pub(crate) fn layout_paragraph_addressed(
         options,
         cache,
         line_breaker,
+        list_label,
         document.settings.default_tab_stop,
-        Some((&document.edits, paragraph_index)),
+        paragraph_index.map(|index| (&document.edits, index)),
         run_indices,
     )
 }
 
 type LaidLine = (super::line_break::SpannedLine, f32, f32);
 
+// Параметры полосы/отступов и длина метки приходят из одного вызова `expand_and_break`
+// (как у соседних функций раскладки строк этого модуля).
+#[allow(clippy::too_many_arguments)]
 fn break_flow_lines(
     flow: &ParagraphText,
     line_breaker: &mut LineBreaker,
@@ -942,39 +976,114 @@ fn break_flow_lines(
     first_line_band: f32,
     first_line_indent: f32,
     space_compression: Option<&[std::ops::Range<usize>]>,
+    label_len: Option<usize>,
 ) -> Vec<LaidLine> {
     let mut broken = Vec::new();
-    let mut laid_out = 0usize;
-    if first_line_indent != 0.0 && !flow.text.is_empty() {
-        if let Some(first) = line_breaker
-            .break_spanned(
-                &flow.text,
-                &flow.spans,
-                first_line_band,
-                0,
-                Some(1),
-                space_compression,
-            )
-            .into_iter()
-            .next()
-        {
-            laid_out = first.range.end;
-            broken.push((first, origin + first_line_indent, first_line_band));
+    let text = flow.text.as_str();
+    let mut start = 0usize;
+    let mut first_visual = true;
+    loop {
+        if start > text.len() {
+            break;
         }
-    }
-    broken.extend(
-        line_breaker
-            .break_spanned(
+        let end = text[start..]
+            .find('\n')
+            .map_or(text.len(), |rel| start + rel);
+        // Жёсткий сегмент `start..end` не содержит `\n`; первая полоса с отступом
+        // первой строки действует только на самую первую визуальную строку абзаца,
+        // хвост этого же жёсткого сегмента добивается обычной шириной `band`.
+        let mut sub = start;
+        let mut first_sub = true;
+        loop {
+            let is_para_first = first_visual && first_sub;
+            let (width_band, line_x, limit) = if is_para_first && first_line_indent != 0.0 {
+                (first_line_band, origin + first_line_indent, Some(1))
+            } else {
+                (band, origin, None)
+            };
+            // Метка списка атомарна: её байты `0..lbl_len` никогда не разбиваются
+            // на строки (даже по дефису или при нехватке `first_line_band`).
+            // На первую визуальную строку кладём всю метку, а следом — первую
+            // строку остального тела; тело начинается после ширины метки и
+            // табуляции разделителя (`fragments` меряет x по тем же спанам).
+            if let Some(lbl_len) = label_len.filter(|len| is_para_first && *len > 0 && *len <= end)
+            {
+                let lbl_range = 0..lbl_len;
+                let body_first = line_breaker
+                    .break_spanned_to(
+                        &flow.text,
+                        &flow.spans,
+                        width_band,
+                        lbl_len..end,
+                        Some(1),
+                        space_compression,
+                    )
+                    .into_iter()
+                    .next();
+                if let Some(first_body) = body_first {
+                    let full_end = first_body.range.end.max(lbl_len);
+                    let range = 0..full_end;
+                    let width =
+                        line_breaker.measure_spanned(&flow.text, &flow.spans, range.clone());
+                    broken.push((
+                        LineBreaker::spanned_line(&flow.spans, range, width),
+                        line_x,
+                        width_band,
+                    ));
+                    sub = full_end;
+                    first_sub = false;
+                    if sub >= end {
+                        break;
+                    }
+                    continue;
+                }
+                let lbl_w =
+                    line_breaker.measure_spanned(&flow.text, &flow.spans, lbl_range.clone());
+                broken.push((
+                    LineBreaker::spanned_line(&flow.spans, lbl_range, lbl_w),
+                    line_x,
+                    width_band,
+                ));
+                break;
+            }
+            let mut lines = line_breaker.break_spanned_to(
                 &flow.text,
                 &flow.spans,
-                band,
-                laid_out,
-                None,
+                width_band,
+                sub..end,
+                limit,
                 space_compression,
-            )
-            .into_iter()
-            .map(|line| (line, origin, band)),
-    );
+            );
+            if limit == Some(1) && lines.len() == 1 {
+                let line = lines.pop().expect("одна строка при limit=1");
+                let next_sub = line.range.end;
+                broken.push((line, line_x, width_band));
+                first_sub = false;
+                if next_sub >= end {
+                    break;
+                }
+                sub = next_sub;
+                continue;
+            }
+            if lines.is_empty() {
+                if sub == end && !text.is_empty() {
+                    broken.push((
+                        LineBreaker::spanned_line(&flow.spans, sub..sub, 0.0),
+                        line_x,
+                        width_band,
+                    ));
+                }
+                break;
+            }
+            broken.extend(lines.into_iter().map(|line| (line, line_x, width_band)));
+            break;
+        }
+        if end == text.len() {
+            break;
+        }
+        start = end + 1;
+        first_visual = false;
+    }
     broken
 }
 
@@ -991,6 +1100,7 @@ fn expand_and_break(
     first_line_band: f32,
     first_line_indent: f32,
     jc_both: bool,
+    label_len: Option<usize>,
 ) -> (Vec<Segment>, ParagraphText, Vec<LaidLine>) {
     let mut segments = base_segments.to_vec();
     let tab_ranges = expand_tabs(
@@ -1011,6 +1121,7 @@ fn expand_and_break(
         first_line_band,
         first_line_indent,
         compression,
+        label_len,
     );
     if broken.len() > 1 && !tab_ranges.is_empty() {
         let mut overrides: Vec<Option<(f32, f32)>> = vec![None; tab_ranges.len()];
@@ -1046,6 +1157,7 @@ fn expand_and_break(
                 first_line_band,
                 first_line_indent,
                 refined_compression,
+                label_len,
             );
             segments = refined;
             flow = refined_flow;
@@ -1075,11 +1187,51 @@ pub(crate) fn layout_paragraph_styled(
     options: &LayoutOptions,
     cache: &mut StyleCache,
     line_breaker: &mut LineBreaker,
+    list_label: Option<&ListLabel>,
     default_tab_stop: Option<Twips>,
     edits: Option<(&RunEdits, u32)>,
     run_indices: Option<&HashMap<NodeId, u32>>,
 ) -> ParagraphLayout {
-    let resolved = resolve_paragraph_styled(styles, paragraph, cache);
+    let mut resolved = resolve_paragraph_styled(styles, paragraph, cache);
+    if let Some(label) = list_label {
+        // Приоритет `w:ind` у списка — как в Word/LO: прямой `w:pPr/w:ind` абзаца,
+        // затем `w:ind` уровня списка, и только потом стиль абзаца. Нельзя
+        // брать `left` из стиля и `hanging` из уровня или решать по `== 0.0`
+        // (явный `left=0` в узкой ячейке `№` — не «отступ не задан»).
+        let direct_ind = paragraph.ppr.ind.as_ref();
+        resolved.ppr.ind.left_px = match direct_ind.and_then(|ind| ind.left) {
+            Some(left) => super::engine::twips_to_px(left),
+            None => super::engine::twips_to_px(Twips::new(label.left_twips)),
+        };
+        resolved.ppr.ind.first_line_px = match direct_ind.and_then(|ind| ind.hanging) {
+            Some(hanging) => -super::engine::twips_to_px(hanging),
+            None => match direct_ind.and_then(|ind| ind.first_line) {
+                Some(first_line) => super::engine::twips_to_px(first_line),
+                None => {
+                    if label.hanging_twips != 0 {
+                        -super::engine::twips_to_px(Twips::new(label.hanging_twips))
+                    } else {
+                        0.0
+                    }
+                }
+            },
+        };
+        if label.suff == LevelSuffix::Tab {
+            // Остановка табулятора на позиции начала текста (`left_px` от `state.x`).
+            #[allow(clippy::cast_possible_truncation)]
+            let pos_twips = (resolved.ppr.ind.left_px * 15.0).round() as i32;
+            let val = Twips::new(pos_twips);
+            if !resolved.ppr.tabs.iter().any(|stop| {
+                stop.val == val && matches!(stop.kind, TabStopKind::Left | TabStopKind::Start)
+            }) {
+                resolved.ppr.tabs.push(TabStop {
+                    val,
+                    kind: TabStopKind::Left,
+                    leader: TabLeader::None,
+                });
+            }
+        }
+    }
     let ind = resolved.ppr.ind;
     let jc = resolved.ppr.jc.as_ref();
 
@@ -1090,7 +1242,7 @@ pub(crate) fn layout_paragraph_styled(
     let origin = state.x + ind.left_px;
 
     let mut lines = Vec::new();
-    let base_segments = segments(
+    let mut base_segments = segments(
         styles,
         paragraph,
         &resolved,
@@ -1099,6 +1251,39 @@ pub(crate) fn layout_paragraph_styled(
         edits,
         run_indices,
     );
+    if let Some(label) = list_label.filter(|label| !label.text.is_empty()) {
+        let mut label_text = label.text.clone();
+        match label.suff {
+            LevelSuffix::Tab => label_text.push('\t'),
+            LevelSuffix::Space => label_text.push(' '),
+            LevelSuffix::Nothing => {}
+        }
+        let family = label
+            .family
+            .as_deref()
+            .or(resolved.rpr.font_family.as_deref());
+        base_segments.insert(
+            0,
+            Segment {
+                text: label_text,
+                tab_gap: false,
+                rtl: false,
+                font_id: line_breaker.resolve_family(family),
+                draw_family: line_breaker.drawable_family(family).map(str::to_owned),
+                size: label.size,
+                bold: label.bold,
+                italic: label.italic,
+                underline: false,
+                color: label.color,
+                highlight: None,
+                paragraph_index: None,
+                run_index: None,
+            },
+        );
+    }
+    let label_len = list_label
+        .filter(|label| !label.text.is_empty())
+        .map(|label| label.text.len());
     let (segments, flow, broken) = expand_and_break(
         &base_segments,
         &resolved,
@@ -1109,11 +1294,22 @@ pub(crate) fn layout_paragraph_styled(
         first_line_band,
         ind.first_line_px,
         matches!(jc, Some(Justification::Both)),
+        label_len,
     );
 
     // База абзаца — из `w:bidi` или первого сильного символа. От неё зависят
     // выравнивание и направление строки в TextLayer.
     let rtl = super::bidi::base_rtl(&flow.text, resolved.ppr.bidi);
+
+    // Стиль `Line` берётся у текста абзаца, а не у префикса маркера списка:
+    // маркер рисуется своим `LineFragment` (например, шрифтом Symbol), а высота
+    // строки и базовая линия PDF считаются по основному прогону.
+    let first_body_pos = segments
+        .iter()
+        .position(|segment| segment.run_index.is_some())
+        .and_then(|index| flow.starts.get(index))
+        .copied()
+        .unwrap_or(0);
 
     for (line, x, line_band) in broken {
         // Строка из одних мягко перенесённых пробелов (расширенный tab) не несёт
@@ -1121,7 +1317,7 @@ pub(crate) fn layout_paragraph_styled(
         // с явным `\n` пропускаем как обычные пустые строки Word. Если после
         // пропуска строк не осталось, ниже добавляется одна строка знака абзаца.
         let raw_text = &flow.text[line.range.clone()];
-        if raw_text.trim().is_empty() && !raw_text.contains('\n') {
+        if !line.range.is_empty() && raw_text.trim().is_empty() {
             continue;
         }
         // Начальные пробелы — позиционирование, а не повод сменить шрифт
@@ -1137,12 +1333,20 @@ pub(crate) fn layout_paragraph_styled(
         // для center это половина ширины префикса, для right префикс сокращается
         // из обеих частей формулы и итог совпадает с обычной правой выключкой.
         let positioned_width = leading_width;
-        let style = Segment::at(&segments, &flow.starts, content_start);
-        // Начальные пробелы задают только горизонтальную позицию: их кегль не
-        // должен увеличивать высоту строки. Высоту и шрифт берём по видимому
-        // диапазону; у полностью пробельной строки остаётся прежний fallback.
-        let (visible_size, visible_font) =
-            largest_text_span(&flow.text, &flow.spans, &(content_start..line.range.end));
+        let style_pos = if line.range.start < first_body_pos && first_body_pos < line.range.end {
+            first_body_pos
+        } else {
+            content_start
+        };
+        let style = Segment::at(&segments, &flow.starts, style_pos);
+        // Высоту и шрифт берём по видимому тексту абзаца (не по маркеру списка);
+        // у полностью пробельной строки остаётся прежний fallback.
+        let span_end = line.range.end.max(style_pos);
+        let (visible_size, visible_font) = largest_text_span(
+            &flow.text,
+            &flow.spans,
+            &(style_pos.min(span_end)..span_end),
+        );
         let size = if visible_size.value() > 0 {
             visible_size
         } else if line.max_size.value() > 0 {
@@ -1313,6 +1517,10 @@ fn run_text(run: &Run) -> String {
         .filter_map(|content| match content {
             RunContent::Text(text) => Some(text.as_str()),
             RunContent::Tab => Some("\t"),
+            // Мягкий разрыв строки (`w:br`/`w:cr` line): разделитель потока в
+            // `ParagraphText.text`; `break_flow_lines` режет по нему диапазоны
+            // без самого `\n`, поэтому в PDF/фрагменты `\n` не уходит.
+            RunContent::Break(crate::model::BreakKind::Line) => Some("\n"),
             _ => None,
         })
         .collect()
@@ -1749,6 +1957,166 @@ mod tests {
                 "высота строки по `w:line`",
             );
         }
+    }
+
+    #[test]
+    fn inline_break_line_and_page_run_break_behave_as_line_and_page_only() {
+        let run = |id: u64, text: &str| {
+            Inline::Run(Run {
+                id: NodeId::new(id),
+                content: vec![RunContent::Text(text.to_owned())],
+                ..Run::default()
+            })
+        };
+        let mut p = paragraph("Хвост", RawPPr::default());
+        p.runs = vec![
+            run(1, "Голова"),
+            Inline::Break(crate::model::BreakKind::Line),
+            Inline::Run(Run {
+                id: NodeId::new(3),
+                content: vec![RunContent::Break(crate::model::BreakKind::Line)],
+                ..Run::default()
+            }),
+            run(4, "Конец"),
+        ];
+        let layout = layout(&document(), &p, &state());
+        assert_eq!(
+            layout
+                .lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Голова", "", "Конец"],
+        );
+        assert!(layout.lines.iter().all(|l| !l.text.contains('\n')));
+
+        // Прямой page break в run не превращается в строку `\n`.
+        assert_eq!(
+            run_text(&Run {
+                content: vec![RunContent::Break(crate::model::BreakKind::Page)],
+                ..Run::default()
+            }),
+            ""
+        );
+    }
+
+    fn make_list_label(text: &str, size_hp: i32) -> ListLabel {
+        ListLabel {
+            text: text.to_owned(),
+            left_twips: 240,
+            hanging_twips: 240,
+            suff: LevelSuffix::Tab,
+            family: None,
+            size: HalfPoint::new(size_hp),
+            bold: false,
+            italic: false,
+            color: None,
+        }
+    }
+
+    fn layout_with_label_for_test(
+        text: &str,
+        ppr: RawPPr,
+        label: Option<&ListLabel>,
+        width: f32,
+    ) -> ParagraphLayout {
+        let doc = document();
+        let mut p = paragraph(text, ppr);
+        if let Some(Inline::Run(run)) = p.runs.first_mut() {
+            run.rpr.sz = Some(HalfPoint::new(20));
+        }
+        let mut fonts = FontRegistry::new(64);
+        let mut breaker = LineBreaker::new(&mut fonts, FontId::default());
+        layout_paragraph_styled(
+            &doc.styles,
+            &p,
+            &state_with_width(width),
+            &LayoutOptions::default(),
+            &mut StyleCache::new(),
+            &mut breaker,
+            label,
+            Some(Twips::new(720)),
+            None,
+            None,
+        )
+    }
+
+    #[test]
+    fn list_label_never_wraps_internally_and_body_does_not_overlap() {
+        let ppr = RawPPr {
+            ind: Some(crate::model::raw::Ind {
+                left: Some(Twips::new(240)),
+                hanging: Some(Twips::new(240)),
+                ..crate::model::raw::Ind::default()
+            }),
+            ..RawPPr::default()
+        };
+        // Ширина полосы 90 px при left=16 px: first_line_band узкая и уже метки «БТ-01.».
+        let laid = layout_with_label_for_test(
+            "СловоПеренос ДлинноеСловоДляПереносаСтроки",
+            ppr.clone(),
+            Some(&make_list_label("БТ-01.", 20)),
+            90.0,
+        );
+        assert!(
+            laid.lines.len() >= 2,
+            "тело должно переноситься: {}",
+            laid.lines.len()
+        );
+        let l0 = &laid.lines[0];
+        let label_frag = l0
+            .fragments
+            .iter()
+            .find(|f| &l0.text[f.range.clone()] == "БТ-01.")
+            .unwrap_or_else(|| panic!("полная метка одним фрагментом в строке 1: {:?}", l0.text));
+        assert!(
+            !l0.text.contains("БТ-\n") && !l0.text.contains("БТ-\r"),
+            "в строке метки нет перевода строки"
+        );
+        assert!(
+            laid.lines
+                .iter()
+                .skip(1)
+                .all(|line| !line.text.contains("01.")),
+            "суффикс 01. метки не уходит на строки переноса тела"
+        );
+        let label_end_x = label_frag.x + label_frag.width;
+        for frag in &l0.fragments {
+            if frag.range.start >= label_frag.range.end {
+                assert!(
+                    frag.x >= label_end_x - 0.05,
+                    "текст после метки не накладывается на неё: frag.x={} label_end_x={label_end_x}",
+                    frag.x
+                );
+            }
+        }
+
+        let long_label = make_list_label("10.20.30.", 20);
+        let laid2 = layout_with_label_for_test("Текст проверки", ppr, Some(&long_label), 70.0);
+        assert!(
+            laid2.lines[0]
+                .fragments
+                .iter()
+                .any(|f| &laid2.lines[0].text[f.range.clone()] == "10.20.30."),
+            "точечная метка тоже не разрывается: {:?}",
+            laid2.lines[0].text
+        );
+    }
+
+    #[test]
+    fn list_label_fragment_never_raises_body_line_height() {
+        let ppr = RawPPr::default();
+        let plain = layout_with_label_for_test("Строка с кеглем десять", ppr.clone(), None, 300.0);
+        let big_label = make_list_label("•", 48);
+        let labeled =
+            layout_with_label_for_test("Строка с кеглем десять", ppr, Some(&big_label), 300.0);
+        assert_eq!(plain.lines.len(), labeled.lines.len());
+        assert!(
+            (labeled.lines[0].height - plain.lines[0].height).abs() < 0.01,
+            "метка 24 pt не должна раздувать высоту строки текста 10 pt: label_h={} plain_h={}",
+            labeled.lines[0].height,
+            plain.lines[0].height
+        );
     }
 
     #[test]

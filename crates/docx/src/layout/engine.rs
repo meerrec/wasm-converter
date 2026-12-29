@@ -17,17 +17,18 @@ use std::collections::HashMap;
 
 use crate::layout::borders::ParagraphBorderLayout;
 use crate::layout::cascade::StyleCache;
-use crate::layout::fields::{resolve_paragraph, FieldPass};
+use crate::layout::fields::{resolve_paragraph, BookmarkPages, FieldPass};
 use crate::layout::float::{emu_to_px, layout_floats_on_page, FloatElement, FloatKind};
 use crate::layout::line_break::LineBreaker;
 use crate::layout::pagination::{FooterExtent, HeaderExtent, Paginator};
 use crate::layout::paragraph::{
-    layout_paragraph, layout_paragraph_addressed, Line, LineAlign, LineFragment, ParagraphLayout,
+    layout_paragraph_labeled, Line, LineAlign, LineFragment, ParagraphLayout,
 };
 use crate::layout::tables::{
-    compute_table_frame, fragment_bottom_line_size, layout_table_fragments,
+    compute_table_frame, fragment_bottom_line_size, layout_table_fragments_with_labels,
     table_c15_inset_defaults, table_item, PageBand, TableRowLayout,
 };
+use crate::list_label::LabelMap;
 
 use crate::model::drawing::{Anchor, InlineImage, InlineOrAnchor, MediaPart};
 use crate::model::raw::HalfPoint;
@@ -43,7 +44,7 @@ pub use doc_converter_core::units::PX_PER_POINT;
 
 /// Кегль по умолчанию, пока каскад не отдаёт размер знака: 10 pt.
 ///
-/// Тот же, что берёт [`layout_paragraph`] для строк: 10 pt — политика
+/// Тот же, что берёт [`layout_paragraph`](super::paragraph::layout_paragraph) для строк: 10 pt — политика
 /// совместимости с эталонным `LibreOffice`, а не требование OOXML.
 const DEFAULT_HALF_POINTS: i32 = 20;
 
@@ -466,8 +467,16 @@ pub(crate) fn layout_document_with_cancel_blocks(
     cancelled: &Cell<bool>,
     layout_blocks: &[(Cow<'_, BlockItem>, bool)],
 ) -> Result<PageLayout, LayoutError> {
-    let (mut layout, pass) = layout_pass(document, options, fonts, None, cancelled, layout_blocks)?;
-    if !pass.saw_num_pages() {
+    let (mut layout, pass) = layout_pass(
+        document,
+        options,
+        fonts,
+        None,
+        None,
+        cancelled,
+        layout_blocks,
+    )?;
+    if !pass.saw_num_pages() && !pass.saw_pageref() {
         return Ok(layout);
     }
 
@@ -476,22 +485,29 @@ pub(crate) fn layout_document_with_cancel_blocks(
     // проход и возвращается — в нём поля несут вычисленные значения. Третий
     // нужен, только если подстановка сдвинула пагинацию: тогда число страниц
     // изменилось и его надо посчитать заново.
+    // `NUMPAGES` и `PAGEREF` известны точно только после первой пагинации:
+    // сходимость проверяем одновременно по числу страниц и страницам закладок.
     let mut num_pages = page_count(&layout);
+    let mut bookmark_pages = std::sync::Arc::new(pass.collected_bookmarks);
     for _ in 1..FIELD_PASSES {
-        let (next, _) = layout_pass(
+        let (next, next_pass) = layout_pass(
             document,
             options,
             fonts,
             Some(num_pages),
+            Some(bookmark_pages.clone()),
             cancelled,
             layout_blocks,
         )?;
         let counted = page_count(&next);
+        let next_bookmarks = next_pass.collected_bookmarks;
+        let stable = counted == num_pages && next_bookmarks == *bookmark_pages;
         layout = next;
-        if counted == num_pages {
+        num_pages = counted;
+        bookmark_pages = std::sync::Arc::new(next_bookmarks);
+        if stable {
             break;
         }
-        num_pages = counted;
     }
     Ok(layout)
 }
@@ -501,7 +517,7 @@ pub(crate) fn layout_document_with_cancel_blocks(
 /// Сходимость гарантирует счётчик страниц, а не число проходов: подстановка
 /// номера в колонтитул пагинацию не двигает, и второй проход уже сходится.
 /// Предел стоит на случай, когда номер в теле перевешивает строку туда-сюда.
-const FIELD_PASSES: usize = 3;
+const FIELD_PASSES: usize = 4;
 
 /// Число страниц для `NUMPAGES`.
 ///
@@ -511,6 +527,72 @@ fn page_count(layout: &PageLayout) -> u32 {
     u32::try_from(layout.pages.len()).unwrap_or(u32::MAX)
 }
 
+/// Имена закладок по `NodeId` абзаца (тело и ячейки таблиц, включая вложенные).
+/// Отсортированный вектор пар — без тяжёлых BTree-узлов под каждую закладку.
+fn bookmark_names_by_paragraph(document: &Document) -> Vec<(NodeId, Vec<String>)> {
+    fn inlines_names(inlines: &[Inline], out: &mut Vec<String>) {
+        for inline in inlines {
+            match inline {
+                Inline::Bookmark(bookmark) if !bookmark.name.is_empty() => {
+                    out.push(bookmark.name.clone());
+                }
+                Inline::Hyperlink(link) => inlines_names(&link.runs, out),
+                _ => {}
+            }
+        }
+    }
+    fn walk(blocks: &[BlockItem], out: &mut Vec<(NodeId, Vec<String>)>) {
+        for block in blocks {
+            match block {
+                BlockItem::Paragraph(p) => {
+                    let mut names = Vec::new();
+                    inlines_names(&p.runs, &mut names);
+                    if !names.is_empty() {
+                        out.push((p.id, names));
+                    }
+                }
+                BlockItem::Table(table) => {
+                    for row in &table.rows {
+                        for cell in &row.cells {
+                            walk(&cell.items, out);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut map = Vec::new();
+    walk(&document.body.items, &mut map);
+    map
+}
+
+/// Записать 1-based номер страницы закладок размещённых абзацев (первое вхождение).
+fn record_bookmark_pages(
+    items: &[LayoutItem],
+    page_no: u32,
+    names: &[(NodeId, Vec<String>)],
+    out: &mut BookmarkPages,
+) {
+    for item in items {
+        match item {
+            LayoutItem::Paragraph { node_id, .. } => {
+                if let Some((_, list)) = names.iter().find(|(id, _)| id == node_id) {
+                    for name in list {
+                        out.insert_first(name, page_no);
+                    }
+                }
+            }
+            LayoutItem::Table { cells, .. } => {
+                for cell in cells {
+                    record_bookmark_pages(&cell.content, page_no, names, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Один проход раскладки: `num_pages` — число страниц из прошлого прохода
 /// (`None` — их ещё не считали).
 ///
@@ -518,15 +600,27 @@ fn page_count(layout: &PageLayout) -> u32 {
 /// сигнатуре ради потребителей, а падать раскладке нечем — неизвестные поля и
 /// битые колонтитулы она пропускает. [`LayoutError::Cancelled`] возвращается,
 /// когда флаг `cancelled` взведён между блоками (ADR-0032).
+#[allow(clippy::too_many_lines)]
 fn layout_pass(
     document: &Document,
     options: &LayoutOptions,
     fonts: &mut FontRegistry,
     num_pages: Option<u32>,
+    bookmark_pages: Option<std::sync::Arc<BookmarkPages>>,
     cancelled: &Cell<bool>,
     layout_blocks: &[(Cow<'_, BlockItem>, bool)],
 ) -> Result<(PageLayout, FieldPass), LayoutError> {
-    let mut pass = FieldPass::new(num_pages);
+    let list_labels = crate::list_label::compute_labels(document);
+    let bookmark_labels = std::sync::Arc::new(crate::layout::fields::bookmark_labels_from_model(
+        document,
+        &list_labels,
+    ));
+    let mut pass = FieldPass::new(
+        num_pages,
+        bookmark_pages,
+        document.settings.update_fields,
+        Some(bookmark_labels),
+    );
     let mut placed_floats: Vec<crate::layout::float::FloatElement> = Vec::new();
     // Анкоры, которым не хватило места на их странице: очередь переживает
     // смену страницы, в отличие от `placed_floats`, которые она очищает.
@@ -604,6 +698,13 @@ fn layout_pass(
             &mut pass,
             address,
             &mut previous_paragraph_after,
+            // Проецируемые из w:sdt блоки разобраны отдельным ParseCtx и переиспользуют
+            // младшие NodeId: карта меток исходной модели к ним не применяется.
+            if *is_original {
+                Some(&list_labels)
+            } else {
+                None
+            },
         );
 
         // Абзац со встроенным `w:sectPr` закрывает секцию: он сам ещё
@@ -626,6 +727,19 @@ fn layout_pass(
     }
 
     let (mut pages, page_sections) = paginator.finish_with_sections();
+    if document.settings.update_fields {
+        let names_by_para = bookmark_names_by_paragraph(document);
+        if !names_by_para.is_empty() {
+            for page in &pages {
+                record_bookmark_pages(
+                    &page.items,
+                    page.number,
+                    &names_by_para,
+                    &mut pass.collected_bookmarks,
+                );
+            }
+        }
+    }
     for page in &mut pages {
         snap_items_to_twips_grid(&mut page.items);
     }
@@ -643,10 +757,19 @@ fn layout_pass(
     ))
 }
 
+/// Предыдущий абзац для схлопывания `before`/`after` и `w:contextualSpacing`.
+struct PreviousParaSpace {
+    is_list: bool,
+    after: f32,
+    style_id: Option<crate::model::StyleId>,
+    contextual_spacing: bool,
+    page_number: u32,
+}
+
 /// Разложить один блок потока в текущую страницу пагинатора.
 ///
 /// Один путь для тела документа и для колонтитулов: абзац и таблица колонтитула
-/// раскладываются теми же средствами, что и в теле, — вместе с встроенными
+/// раскладываются теми же средствами, что и тело, — вместе с встроенными
 /// рисунками, плавающими элементами и нумерацией абзацев.
 ///
 /// Здесь же вычисляются поля `PAGE`/`NUMPAGES` (см. [`crate::layout::fields`]):
@@ -667,7 +790,8 @@ fn layout_block(
     floating_text_offset: &mut f32,
     pass: &mut FieldPass,
     paragraph_index: Option<u32>,
-    previous_paragraph_after: &mut Option<f32>,
+    previous_paragraph_after: &mut Option<PreviousParaSpace>,
+    list_labels: Option<&LabelMap>,
 ) {
     match block {
         BlockItem::Paragraph(paragraph) => {
@@ -684,26 +808,17 @@ fn layout_block(
             let paragraph = resolved.as_ref().unwrap_or(paragraph);
 
             let mut line_breaker = LineBreaker::new(fonts, FontId::default());
-            let mut layout = match paragraph_index {
-                Some(index) => layout_paragraph_addressed(
-                    document,
-                    paragraph,
-                    state,
-                    options,
-                    cache,
-                    &mut line_breaker,
-                    index,
-                    run_indices.as_ref(),
-                ),
-                None => layout_paragraph(
-                    document,
-                    paragraph,
-                    state,
-                    options,
-                    cache,
-                    &mut line_breaker,
-                ),
-            };
+            let mut layout = layout_paragraph_labeled(
+                document,
+                paragraph,
+                state,
+                options,
+                cache,
+                &mut line_breaker,
+                paragraph_index,
+                run_indices.as_ref(),
+                list_labels.and_then(|map| map.get(&paragraph.id)),
+            );
 
             // `w:between` рисуется, когда следующий блок — абзац с теми же
             // границами (ECMA-376 §17.3.1.24). Сравнение идёт по резолвленным
@@ -739,6 +854,13 @@ fn layout_block(
                 sync_frame(paginator, state);
             }
 
+            let cs_meta = (
+                crate::layout::cascade::effective_style_id(&document.styles, paragraph).cloned(),
+                crate::layout::cascade::resolve_paragraph(document, paragraph, cache)
+                    .ppr
+                    .contextual_spacing,
+                list_labels.is_some_and(|m| m.get(&paragraph.id).is_some()),
+            );
             let placement = place_lines(
                 paginator,
                 paragraph,
@@ -748,6 +870,7 @@ fn layout_block(
                 placed_floats,
                 state,
                 previous_paragraph_after,
+                cs_meta,
             );
 
             // Плавающие рисунки встают после строк абзаца: их база —
@@ -772,6 +895,8 @@ fn layout_block(
                 placed_floats,
                 state,
                 document.settings.compat.compatibility_mode.unwrap_or(0),
+                list_labels,
+                pass.bookmark_labels(),
             );
         }
         // Секции в поток колонтитула не попадают, чужие блоки раскладке не видны.
@@ -875,7 +1000,8 @@ fn place_lines(
     media: &[MediaPart],
     placed_floats: &mut Vec<FloatElement>,
     state: &mut LayoutState,
-    previous_paragraph_after: &mut Option<f32>,
+    previous_paragraph_after: &mut Option<PreviousParaSpace>,
+    cs_meta: (Option<crate::model::StyleId>, bool, bool),
 ) -> ParagraphPlacement {
     let images = collect_inline_images(paragraph);
     let images_first = layout.lines.is_empty() && !images.is_empty();
@@ -896,6 +1022,15 @@ fn place_lines(
             .items
             .push(LayoutItem::PageBreak);
         break_page(paginator, placed_floats, state);
+        if only_breaks_paragraph(paragraph) {
+            // Пустой абзац-носитель `<w:br w:type="page"/>`: его знак абзаца
+            // остаётся на предыдущей странице перед разрывом, а не занимает
+            // пустую строку сверху на новой странице (поведение Word и LO).
+            return ParagraphPlacement {
+                top: state.y,
+                height: 0.0,
+            };
+        }
     }
 
     // Явный разрыв колонки: знак абзаца Word оставляет уже в следующей колонке.
@@ -953,15 +1088,33 @@ fn place_lines(
         // из `after` предыдущего и `before` следующего, а не их сумма. `after`
         // предыдущего уже добавлен в курсор, поэтому здесь добавляется только
         // превышение `before`. Таблица и разрыв страницы пару разрывают.
-        let previous_after = if first {
+        let previous = if first {
             previous_paragraph_after.take()
         } else {
             None
         };
         if first && !starts_page {
-            height += previous_after.map_or(layout.space_before, |after| {
-                (layout.space_before - after).max(0.0)
+            // `w:contextualSpacing` применяем только между соседями одного `pStyle`,
+            // где ни один не является пунктом списка (`w:numPr`): A/B на реальном
+            // D06 показал, что снятие `after` у одностилевых списков сжимает книгу
+            // сильнее эталона (ADR-0070 §3).
+            let suppress_cs = previous.as_ref().is_some_and(|prev| {
+                prev.page_number == paginator.current_page().number
+                    && prev.style_id == cs_meta.0
+                    && prev.contextual_spacing
+                    && cs_meta.1
+                    && !prev.is_list
+                    && !cs_meta.2
             });
+            if suppress_cs {
+                if let Some(prev) = previous.as_ref().filter(|p| p.after > 0.0) {
+                    paginator.advance(-prev.after);
+                }
+            } else {
+                height += previous.as_ref().map_or(layout.space_before, |prev| {
+                    (layout.space_before - prev.after).max(0.0)
+                });
+            }
         }
         // `w:pageBreakBefore` — разрыв перед абзацем, флагом в `add_item`;
         // после уже сделанного разрыва он не нужен: страница и так новая.
@@ -1050,7 +1203,13 @@ fn place_lines(
         place_inline_images(paginator, &images, media, placed_floats, state);
     }
 
-    *previous_paragraph_after = Some(trailing_after);
+    *previous_paragraph_after = Some(PreviousParaSpace {
+        is_list: cs_meta.2,
+        after: trailing_after,
+        style_id: cs_meta.0,
+        contextual_spacing: cs_meta.1,
+        page_number,
+    });
 
     ParagraphPlacement {
         top: fragment_top,
@@ -1246,6 +1405,7 @@ fn place_floats_on_page(
 /// [`layout_table_fragments`]: здесь остаётся только разложить готовые фрагменты
 /// по страницам. Фрагмент уже несёт координаты той полосы, на которую лёг, —
 /// курсор лишь продвигается за ним.
+#[allow(clippy::too_many_arguments)]
 fn place_table(
     table: &Table,
     styles: &StyleTable,
@@ -1254,6 +1414,8 @@ fn place_table(
     placed_floats: &mut Vec<FloatElement>,
     state: &mut LayoutState,
     compat_mode: u32,
+    list_labels: Option<&LabelMap>,
+    bookmark_labels: Option<&crate::layout::fields::BookmarkLabels>,
 ) -> f32 {
     // Таблица ложится в текущую колонку: её левый край и ширину задаёт она.
     sync_frame(paginator, state);
@@ -1289,7 +1451,16 @@ fn place_table(
         top: state.content_top,
         height: (state.content_bottom - state.content_top).max(0.0),
     };
-    let fragments = layout_table_fragments(table, &frame, first, next, fonts, styles);
+    let fragments = layout_table_fragments_with_labels(
+        table,
+        &frame,
+        first,
+        next,
+        fonts,
+        styles,
+        list_labels,
+        bookmark_labels,
+    );
 
     let last_bottom_line = fragments
         .last()
@@ -1532,6 +1703,28 @@ fn has_column_break(paragraph: &Paragraph) -> bool {
     })
 }
 
+/// Абзац содержит только разрывы и пустой пробельный текст (`w:br` + разметка).
+fn only_breaks_paragraph(paragraph: &Paragraph) -> bool {
+    let mut saw_break = false;
+    for inline in &paragraph.runs {
+        match inline {
+            Inline::Bookmark(_) | Inline::Unknown { .. } => {}
+            Inline::Break(_) => saw_break = true,
+            Inline::Run(run) => {
+                for piece in &run.content {
+                    match piece {
+                        RunContent::Break(_) => saw_break = true,
+                        RunContent::Text(text) if text.trim().is_empty() => {}
+                        _ => return false,
+                    }
+                }
+            }
+            _ => return false,
+        }
+    }
+    saw_break
+}
+
 /// Есть ли в абзаце явный разрыв страницы (`w:br w:type="page"`).
 fn has_page_break(paragraph: &Paragraph) -> bool {
     paragraph.runs.iter().any(|inline| match inline {
@@ -1573,12 +1766,33 @@ fn enter_section(
     let Some(section) = document.body.sections.get(index) else {
         return;
     };
-    let needs_break = Paginator::needs_section_break(
-        section.properties.section_type,
-        paginator.current_page().number,
-    );
-
-    if needs_break {
+    let section_type = section.properties.section_type;
+    let needs_break = Paginator::needs_section_break(section_type, paginator.current_page().number);
+    let parity_ok = match section_type {
+        Some(crate::model::SectionType::OddPage) => {
+            !paginator.current_page().number.is_multiple_of(2)
+        }
+        Some(crate::model::SectionType::EvenPage) => {
+            paginator.current_page().number.is_multiple_of(2)
+        }
+        _ => true,
+    };
+    let page_empty =
+        paginator.current_page().items.iter().all(
+            |item| matches!(item, LayoutItem::Paragraph { text, .. } if text.trim().is_empty()),
+        ) && placed_floats.is_empty()
+            && paginator.current_y() <= paginator.content_top() + 240.0;
+    if page_empty
+        && parity_ok
+        && !matches!(section_type, Some(crate::model::SectionType::Continuous))
+    {
+        // Разрыв уже открыл пустую страницу (например, явным `<w:br page>` или
+        // переполнением пустых абзацев/знака с `sectPr`). Повторный `NextPage` дал бы
+        // пустой лист старой ориентации перед новой секцией — применяем геометрию
+        // новой секции к текущей пустой странице.
+        paginator.reuse_empty_page_for_section(section, index);
+        reset_page_state(paginator, placed_floats, state);
+    } else if needs_break {
         paginator.push_page_with_section(section, index);
         reset_page_state(paginator, placed_floats, state);
     } else {
@@ -1795,6 +2009,7 @@ fn layout_chrome_items(
             pass,
             None,
             &mut previous_paragraph_after,
+            None,
         );
         // Курсор — высота содержимого вместе с отбивкой за последним блоком.
         // Берётся только с первой страницы полосы: колонтитул выше страницы —
@@ -4662,5 +4877,71 @@ mod tests {
             .sum();
         // У первого абзаца — верхняя и `between`, у второго — только верхняя.
         assert_eq!(count, 3, "верхние линии обоих абзацев и одна between");
+    }
+
+    #[test]
+    fn page_break_only_paragraph_leaves_no_empty_line_on_the_new_page() {
+        use crate::model::Bookmark;
+
+        let break_only = Paragraph {
+            id: NodeId::new(50),
+            runs: vec![
+                Inline::Bookmark(Bookmark {
+                    id: NodeId::new(51),
+                    name: "_break_mark".into(),
+                    bookmark_id: 4,
+                }),
+                Inline::Run(Run {
+                    id: NodeId::new(52),
+                    content: vec![
+                        RunContent::Break(BreakKind::Page),
+                        RunContent::Text(" ".into()),
+                    ],
+                    ..Run::default()
+                }),
+            ],
+            ppr: Box::default(),
+            ..Paragraph::default()
+        };
+        let mut mixed_break = paragraph(60, "mixed target");
+        mixed_break.runs.insert(
+            0,
+            Inline::Run(Run {
+                id: NodeId::new(61),
+                content: vec![RunContent::Break(BreakKind::Page)],
+                ..Run::default()
+            }),
+        );
+
+        let document = document_with(
+            vec![
+                BlockItem::Paragraph(paragraph(1, "page one")),
+                BlockItem::Paragraph(break_only),
+                BlockItem::Paragraph(paragraph(20, "after break")),
+                BlockItem::Paragraph(mixed_break),
+            ],
+            Vec::new(),
+        );
+        let mut fonts = FontRegistry::new(64);
+        let layout = layout_document(&document, &LayoutOptions::default(), &mut fonts)
+            .expect("раскладка не должна падать");
+
+        assert_eq!(layout.pages.len(), 3, "по одному разрыву на страницу");
+        assert_eq!(page_texts(&layout.pages[0]), ["page one"]);
+        assert_eq!(
+            page_texts(&layout.pages[1]),
+            ["after break"],
+            "пустой абзац с w:br page не оставляет пустой строки сверху новой страницы"
+        );
+        assert_px(
+            paragraph_rects(&layout.pages[1])[0].y,
+            layout.pages[1].margins.top,
+            "следующий абзац начинается сразу от верхнего поля страницы",
+        );
+        assert_eq!(
+            page_texts(&layout.pages[2]),
+            ["mixed target"],
+            "разрыв в непустом абзаце по-прежнему переносит и его текст"
+        );
     }
 }

@@ -44,7 +44,7 @@ pub use settings::{
 };
 pub use style::{
     CharacterStyle, ConditionalFormat, DefaultStyleIds, DocDefaults, NumberingStyle,
-    ParagraphStyle, StyleTable, TableStyle, TableStyleCondition,
+    ParagraphStyle, StyleTable, TableStyle, TableStyleCondition, ThemeFonts,
 };
 pub use table::{
     Cell, CellBorders, CellMargins, CellWidth, GridCol, HeightRule, Row, RowHeight, Table,

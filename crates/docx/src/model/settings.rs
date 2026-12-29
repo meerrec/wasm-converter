@@ -20,6 +20,15 @@ pub struct Settings {
     pub compat: CompatSettings,
     /// Правила сжатия интервалов (`w:characterSpacingControl`).
     pub character_spacing_control: CharacterSpacingControl,
+    /// `w:updateFields`: пересчитывать ли `PAGEREF` при раскладке; `false` — кэш.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub update_fields: bool,
+}
+
+// Сигнатура `skip_serializing_if` в serde принимает ссылку на поле.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Нумерация и положение сносок (`w:footnotePr`).
