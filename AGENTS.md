@@ -130,7 +130,7 @@ bash scripts/subset-fonts.sh   # пересборка подрезанных Car
 - `packages/core/src/protocol.ts` — источник истины протокола Main ↔ Worker.
 - `packages/core/src/render/selection_controller.ts`, `selection.ts`, `logical_scroll.ts` — выделение XLSX, A1-диапазоны и виртуальная прокрутка полного листа (ADR-0055).
 - `crates/render/src/display_list.rs` — бинарный формат кадра (`DL_VERSION`).
-- `.size-limit.mjs` — бюджеты бандлов и wasm-модулей (жёсткий гейт CI) и заодно сторож ленивости PDF/DOCX/PPTX: воркеры по 550 КБ, `index.js` 200 КБ, wasm viewer 510 КБ, docx 435 КБ, pptx 480 КБ, pptx-pdf 830 КБ, pdf 1120 КБ, обёртки по 25 КБ.
+- `.size-limit.mjs` — бюджеты бандлов и wasm-модулей (жёсткий гейт CI) и заодно сторож ленивости PDF/DOCX/PPTX: воркеры по 550 КБ, `index.js` 200 КБ, wasm viewer 510 КБ, docx 450 КБ, pptx 480 КБ, pptx-pdf 830 КБ, pdf 1120 КБ, обёртки по 25 КБ.
 - `.github/workflows/ci.yml` — канонический набор гейтов; `oracle.yml`, `fuzz.yml`, `release.yml`, `pages.yml`, `cli-runtimes.yml` — отдельные контуры.
 - `examples/viewer/playwright.config.ts` — порт 5178, проекты браузеров, каталог e2e.
 - `ROADMAP.md` — статус, бюджеты (§9) и DoD (§12); `docs/agent-contract.md` — правила постановки задач субагентам и список стоп-сигналов.

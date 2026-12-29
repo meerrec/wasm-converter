@@ -112,9 +112,12 @@ export default [
     // в модели DOCX и его подстановка в раскладку. Шрифты в рантайме
     // (ADR-0060) бюджета не двигали: они сетевые ассеты, а в модуле только
     // регистрация семейства и `docx_fonts` для экспорта PDF. Замер 430,92 КБ.
+    // 435 → 450 КБ: пред-проход меток списков (`list_label`), шрифты темы
+    // `theme1.xml`, разрывы `<w:br/>` и условный `PAGEREF` (`w:updateFields`).
+    // Замер без `wasm-opt` 437,46 КБ (остальные 16 бюджетов не менялись).
     name: 'wasm (docx)',
     path: 'packages/wasm-docx/pkg/*.wasm',
-    limit: '435 KB',
+    limit: '450 KB',
     gzip: true,
     modifyEsbuildConfig: (config) => ({ ...config, loader: { '.wasm': 'copy' } }),
   },
