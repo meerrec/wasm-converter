@@ -1,5 +1,11 @@
 # @doc-converter/wasm
 
+## 2.4.1
+
+### Patch Changes
+
+- Синхронный lockstep-релиз `2.4.1` вместе с `@meerrec/core@2.4.1`: в `render` при полном попадании в LRU-кэш ширин глифов `FontRegistry::measure_face` больше не разбирает таблицы шрифта.
+
 ## 2.4.0
 
 ### Minor Changes

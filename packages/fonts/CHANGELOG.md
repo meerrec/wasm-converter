@@ -1,5 +1,11 @@
 # @meerrec/fonts
 
+## 2.4.1
+
+### Patch Changes
+
+- Синхронный lockstep-релиз `2.4.1` вместе с `@meerrec/core@2.4.1`; ассеты и код пакета не менялись.
+
 ## 2.4.0
 
 ### Minor Changes

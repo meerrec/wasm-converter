@@ -1,5 +1,12 @@
 # @doc-converter/cli
 
+## 2.4.1
+
+### Patch Changes
+
+- Updated dependencies [8fc00ae]
+  - @meerrec/core@2.4.1
+
 ## 2.4.0
 
 ### Minor Changes
