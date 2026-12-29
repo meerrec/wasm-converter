@@ -9,7 +9,7 @@ import { dirname } from 'node:path';
 import { toDiagnostic, type ConversionStats, type PdfOptions } from '@meerrec/core';
 
 import { CliError } from './errors.js';
-import { loadExtraFonts } from './fonts.js';
+import { loadExtraFonts, type ExtraFont } from './fonts.js';
 import { assertSupported, INPUT_EXTENSIONS, inputKind, type InputKind, type OutputFormat } from './formats.js';
 import { loadDocxWasm, loadOdpWasm, loadOdtWasm, loadPdfWasm, loadPptxPdfWasm, loadPptxWasm, loadXlsxWasm } from './wasm.js';
 
@@ -98,13 +98,10 @@ async function toPdf(kind: InputKind, bytes: Uint8Array, pdf: PdfOptions): Promi
     const families: string[] = docx.docx_font_families(bytes);
     const fonts = await loadExtraFonts(families);
     const wasm = await loadPdfWasm();
-    // Правок текста у CLI нет — третий аргумент пуст.
-    return wasm.export_docx_pdf_with(
-      bytes,
-      options,
-      undefined,
-      fonts.map((font) => ({ family: font.family, bytes: font.bytes })),
-    );
+    // Правок текста у CLI нет — третий аргумент пуст. Лица передаются со
+    // своими `weight`/`style`: без них `pdf-wasm` принял бы все четыре файла
+    // за regular 400 и перезаписал бы regular последним начертанием.
+    return wasm.export_docx_pdf_with(bytes, options, undefined, extraFontsWire(fonts));
   }
 
   if (kind === 'xlsx') {
@@ -112,7 +109,7 @@ async function toPdf(kind: InputKind, bytes: Uint8Array, pdf: PdfOptions): Promi
     const families: string[] = xlsx.xlsx_font_families(bytes);
     const fonts = await loadExtraFonts(families);
     const wasm = await loadPdfWasm();
-    const extra = fonts.map((font) => ({ family: font.family, bytes: font.bytes }));
+    const extra = extraFontsWire(fonts);
     return pdf.sheetIndex === undefined
       ? wasm.export_pdf_book_with_fonts(bytes, options, undefined, extra)
       : wasm.export_pdf_with_fonts(bytes, pdf.sheetIndex, options, undefined, extra);
@@ -126,6 +123,18 @@ async function toPdf(kind: InputKind, bytes: Uint8Array, pdf: PdfOptions): Promi
   if (kind === 'xlsb') return wasm.export_xlsb_pdf(bytes, options);
   // XLSX возвращён выше; этот fallback недостижим для поддержанных форматов.
   return wasm.export_pdf_book(bytes, options);
+}
+
+/** Записи `extra` для `pdf-wasm` в явном типе (exactOptionalPropertyTypes). */
+function extraFontsWire(
+  fonts: readonly ExtraFont[],
+): Array<{ family: string; bytes: Uint8Array; weight: 400 | 700; style: 'normal' | 'italic' }> {
+  return fonts.map((font) => ({
+    family: font.family,
+    bytes: font.bytes,
+    weight: font.weight,
+    style: font.style,
+  }));
 }
 
 async function toText(kind: InputKind, bytes: Uint8Array, format: OutputFormat): Promise<Uint8Array> {
