@@ -1478,6 +1478,31 @@ pub(crate) fn layout_paragraph_styled(
         });
     }
 
+    // Прямой `<w:object>` хранится как `RunContent::Unknown` и не даёт текста в
+    // `run_text`. Резервируем для его превью инлайн-бокс ширины и высоты из
+    // `v:shape`: пустой текст ничего не рисует в PDF/канвасе, но строка получает
+    // ровно высоту превью вместо высоты пустого знака абзаца, как в LibreOffice.
+    let ole_boxes = super::ole::object_box_sizes(paragraph);
+    if !ole_boxes.is_empty() {
+        if let Some(template) = lines.first().cloned() {
+            let all_empty = lines.iter().all(|l| l.text.trim().is_empty());
+            let start_x = if all_empty {
+                lines.clear();
+                origin + ind.first_line_px
+            } else {
+                origin + ind.left_px
+            };
+            for (w_px, h_px) in ole_boxes {
+                let mut line = template.clone();
+                line.x = start_x;
+                line.width = w_px;
+                line.height = h_px;
+                line.line_rule_excess = 0.0;
+                lines.push(line);
+            }
+        }
+    }
+
     let (border_before, border_after) =
         crate::layout::borders::vertical_spacing(resolved.ppr.p_bdr.as_ref());
     ParagraphLayout {
