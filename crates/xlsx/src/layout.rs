@@ -317,8 +317,8 @@ impl SheetLayout {
     /// Без `customHeight` файл хранит лишь кэш автоподбора записавшего
     /// приложения: `LibreOffice` на открытии пересчитывает высоту таких строк
     /// по числу перенесённых строк текста и метрикам своего шрифта. Высота
-    /// берётся как `max(defaultRowHeight, lines * (ascent - descent) + pad)`
-    /// и квантуется в mm100, как остальные высоты раскладки. Многострочные
+    /// берётся как `max(defaultRowHeight_mm100, lines * lineStep_mm100 + pad_mm100)`
+    /// прямо в целых mm100, как её считает `EditEngine`. Многострочные
     /// объединения в высоту одной строки не включаются: их текст
     /// распределяется по всему объединению.
     pub fn apply_auto_row_heights(
@@ -330,19 +330,25 @@ impl SheetLayout {
         use doc_converter_render::font::FontFaceKey;
         use doc_converter_render::text_measure::break_lines_xlsx_face;
 
-        // Вертикальная добавка авто-высоты в пункты (пересчитывается в px ниже).
-        const ROW_VERTICAL_PAD_PT: f32 = 1.0;
+        // Межстрочный шаг авто-высоты и вертикальная добавка в целых 1/100 mm:
+        // EditEngine `LibreOffice` ведёт высоты строк в mm100, а не в дробных pt.
+        // Перевод целого Win32-шага 96 dpi в mm100 без поправки даёт 450 mm100
+        // (при 17 px) и 397 mm100 (при 15 px) вместо измеренных в LO 448 и 395 mm100;
+        // вычитание 2 mm100 перед округлением совпадает с обоими шагами, а добавка
+        // 50 mm100 (0,5 mm) повторяет вертикальный зазор авто-высоты LO.
+        const ROW_VERTICAL_PAD_MM100: f32 = 50.0;
+        const STEP_MM100_TRIM: f32 = 2.0;
         const PX_PER_MM100: f32 = 96.0 / 2540.0;
         const MM100_PER_PX: f32 = 2540.0 / 96.0;
         let sheet_index = book.sheet_index(sheet).unwrap_or(usize::MAX);
-        let default_px = self.default_row_height;
+        let default_mm100 = (self.default_row_height * MM100_PER_PX).floor();
         let mut heights: Vec<(u32, f32)> = Vec::new();
         for entry in sheet.dims.rows.rows() {
             if entry.custom || entry.row >= self.rows || entry.hidden {
                 continue;
             }
             let row = entry.row;
-            let mut best_px = default_px;
+            let mut best_mm100 = default_mm100;
             for cell in sheet.cells.cells_of_row(row) {
                 let at = cell.at(row);
                 let mut width_px = self.column_width(at.col);
@@ -370,7 +376,9 @@ impl SheetLayout {
                 // Межстрочный шаг авто-высоты — целые пиксели устройства 96 dpi
                 // (Win32 tmAscent/tmDescent), а не дробная сумма метрик шрифта.
                 let line_step_px = (metrics.ascent.round() - metrics.descent.round()).max(1.0);
-                let pad_px = ROW_VERTICAL_PAD_PT * PX_PER_POINT;
+                let line_step_mm100 = (line_step_px * MM100_PER_PX - STEP_MM100_TRIM)
+                    .round()
+                    .max(1.0);
                 let lines = if format.alignment.wrap_text {
                     // Окно `OptimalHeight` в EditEngine LibreOffice чуть уже окна
                     // отрисовки: дополнительные 3 px раскладки воспроизводят его
@@ -389,13 +397,13 @@ impl SheetLayout {
                 };
                 #[allow(clippy::cast_precision_loss)]
                 let lines_f = lines as f32;
-                let need_px = (lines_f * line_step_px + pad_px).max(default_px);
-                if need_px > best_px {
-                    best_px = need_px;
+                let need_mm100 =
+                    (lines_f * line_step_mm100 + ROW_VERTICAL_PAD_MM100).max(default_mm100);
+                if need_mm100 > best_mm100 {
+                    best_mm100 = need_mm100;
                 }
             }
-            let mm100 = (best_px * MM100_PER_PX).floor();
-            heights.push((entry.row, mm100 * PX_PER_MM100));
+            heights.push((entry.row, best_mm100 * PX_PER_MM100));
         }
         for (row, px) in heights {
             if let Ok(i) = self.row_heights.binary_search_by_key(&row, |(r, _)| *r) {

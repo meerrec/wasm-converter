@@ -97,8 +97,10 @@ pub fn clip_number(
 /// переноса не рисуют ничего. Строки целиком вне `clip` не эмитятся (поток
 /// остаётся целым для `pdftotext`/`ToUnicode`); если видимая строка всё же
 /// пересекает горизонтальную границу `clip` (длинный баннер `mergeCell` или
-/// `text_overflow` шире полосы), вокруг вывода ставится один PDF clip path
-/// `q`/`W n`/`Q` на ячейку, а внутри полосы клип-операторы не добавляются.
+/// `text_overflow` шире полосы) либо перенесённая строка целиком уходит за
+/// вертикальные границы `rect` (строка выходит за бордюр строки, как у холста
+/// с `PushClip`), вокруг вывода ставится один PDF clip path `q`/`W n`/`Q` на
+/// ячейку, а внутри полосы клип-операторы не добавляются.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_cell_text(
     ops: &mut Vec<Op>,
@@ -140,22 +142,20 @@ pub fn draw_cell_text(
     // 394,1 / 472,9 mm100 сырого hhea.
     let em_mm100 = ((metrics.ascent - metrics.descent) / PX_PER_POINT * (2540.0 / 72.0)).ceil();
     let em_height_px = em_mm100 * PX_PER_MM100;
-    // Число строк много меньше 2^24 — точность f32 достаточна.
-    #[allow(clippy::cast_precision_loss)]
-    let em_block_h_px = em_height_px * lines.len() as f32;
-    #[allow(clippy::cast_precision_loss)]
-    let preceding_lines_h_px = em_height_px * (lines.len() - 1) as f32;
-    let first_baseline_px = match style.vertical {
-        VerticalAlign::Top => rect.y + padding_px + metrics.ascent,
-        VerticalAlign::Center => rect.y + (rect.h - em_block_h_px) / 2.0 + metrics.ascent,
-        VerticalAlign::Bottom | VerticalAlign::Justify | VerticalAlign::Distributed => {
-            rect.y + rect.h - padding_px + metrics.descent - preceding_lines_h_px
-        }
-    };
+    let first_baseline_px = first_baseline_y_px(
+        style.vertical,
+        rect,
+        padding_px,
+        metrics.ascent,
+        metrics.descent,
+        em_height_px,
+        lines.len(),
+    );
 
     // Собираем только строки, пересекающие прямоугольник `clip` (как на main).
     let mut visible: Vec<(&str, f32, f32)> = Vec::with_capacity(lines.len());
     let mut crosses_x = false;
+    let mut outside_cell_y = false;
     for (index, range) in lines.iter().enumerate() {
         let line = &text[range.clone()];
         let width_px = measure_text_face(fonts, font_id, key, size_px, line);
@@ -166,13 +166,13 @@ pub fn draw_cell_text(
         };
         #[allow(clippy::cast_precision_loss)]
         let baseline_px = first_baseline_px + em_height_px * index as f32;
+        let line_top = baseline_px - metrics.ascent;
+        let line_bottom = baseline_px - metrics.descent;
         if let Some(clip) = clip {
             // По вертикали строки целиком вне `clip` не эмитятся; по горизонтали
             // полосы текст обрезает PDF clip path (`W n`), а целая строка
             // остаётся в потоке (ToUnicode/`pdftotext` и печать merge-частей на
             // соседних полосах не ломаются).
-            let line_top = baseline_px - metrics.ascent;
-            let line_bottom = baseline_px - metrics.descent;
             if line_top >= clip.y + clip.h || line_bottom <= clip.y {
                 continue;
             }
@@ -184,10 +184,19 @@ pub fn draw_cell_text(
         if line.trim().is_empty() {
             continue;
         }
+        // Холст уже ограничивает перенесённый текст прямоугольником ячейки
+        // (`PushClip` в `xlsx::paint::draw_text`), а в PDF раньше обрезалась
+        // только полоса страницы: хвостовая строка выходила ниже бордюра ячейки
+        // и наезжала на следующую строку листа. Здесь добавляем визуальный
+        // PDF clip path по ячейке, но все строки оставляем в потоке для
+        // `pdftotext`/`ToUnicode` и совпадения с `DisplayList` холста.
+        if style.wrap && (line_top >= rect.y + rect.h || line_bottom <= rect.y) {
+            outside_cell_y = true;
+        }
         visible.push((line, line_x_px, baseline_px));
     }
 
-    let active_clip = clip.filter(|_| crosses_x);
+    let active_clip = active_clip_rect(rect, clip, crosses_x, outside_cell_y);
     if let Some(c) = active_clip {
         ops.push(Op::SaveGraphicsState);
         ops.push(Op::DrawPolygon {
@@ -229,6 +238,64 @@ pub fn draw_cell_text(
     }
     if active_clip.is_some() {
         ops.push(Op::RestoreGraphicsState);
+    }
+}
+
+/// Первая базовая линия текста в пикселях раскладки по вертикальному
+/// выравниванию стиля (`Center` и `Bottom` опираются на блок из `em_height_px`).
+#[allow(clippy::too_many_arguments)]
+fn first_baseline_y_px(
+    vertical: VerticalAlign,
+    rect: RectPx,
+    padding_px: f32,
+    ascent_px: f32,
+    descent_px: f32,
+    em_height_px: f32,
+    line_count: usize,
+) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let block_h_px = em_height_px * line_count as f32;
+    #[allow(clippy::cast_precision_loss)]
+    let preceding_h_px = em_height_px * (line_count - 1) as f32;
+    match vertical {
+        VerticalAlign::Top => rect.y + padding_px + ascent_px,
+        VerticalAlign::Center => rect.y + (rect.h - block_h_px) / 2.0 + ascent_px,
+        VerticalAlign::Bottom | VerticalAlign::Justify | VerticalAlign::Distributed => {
+            rect.y + rect.h - padding_px + descent_px - preceding_h_px
+        }
+    }
+}
+
+/// Область одного PDF clip path вокруг вывода ячейки: вертикальные границы
+/// ячейки (в общем случае с учётом полосы `clip`), а при горизонтальном
+/// переполнении — и границы полосы либо ячейки.
+#[must_use]
+fn active_clip_rect(
+    rect: RectPx,
+    clip: Option<RectPx>,
+    crosses_x: bool,
+    outside_cell_y: bool,
+) -> Option<RectPx> {
+    if outside_cell_y {
+        return Some(match clip {
+            Some(c) => {
+                let x0 = if crosses_x { rect.x.max(c.x) } else { c.x };
+                let x1 = if crosses_x {
+                    (rect.x + rect.w).min(c.x + c.w)
+                } else {
+                    c.x + c.w
+                };
+                let y0 = rect.y.max(c.y);
+                let y1 = (rect.y + rect.h).min(c.y + c.h);
+                RectPx::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+            }
+            None => rect,
+        });
+    }
+    if crosses_x {
+        clip
+    } else {
+        None
     }
 }
 
@@ -680,6 +747,57 @@ mod tests {
         assert!(
             ind_c.len() >= plain_c.len(),
             "уменьшенное окно переноса не уменьшает число строк"
+        );
+    }
+
+    #[test]
+    fn wrapped_overflow_is_visually_clipped_but_kept_in_stream() {
+        let mut fonts = test_fonts();
+        let page = PageGeometry::new(&PageConfig::default());
+        let text =
+            "один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать";
+        let run = |fonts: &mut FontRegistry, st: &CellStyle| {
+            let mut ops = Vec::new();
+            draw_cell_text(
+                &mut ops,
+                fonts,
+                &FontId("F1".to_owned()),
+                &page,
+                text,
+                st,
+                RectPx::new(10.0, 10.0, 140.0, 30.0),
+                None,
+            );
+            ops
+        };
+        let wrapped = run(&mut fonts, &style());
+        let writes = wrapped
+            .iter()
+            .filter(|op| matches!(op, Op::WriteText { .. }))
+            .count();
+        assert!(
+            writes > 2,
+            "строки за нижней границей остаются в потоке PDF: writes={writes}"
+        );
+        assert!(
+            wrapped.iter().any(|op| matches!(op, Op::SaveGraphicsState))
+                && wrapped
+                    .iter()
+                    .any(|op| matches!(op, Op::DrawPolygon { .. }))
+                && matches!(wrapped.last(), Some(Op::RestoreGraphicsState)),
+            "вокруг вывода ставится визуальный clip path по прямоугольнику ячейки"
+        );
+
+        let nowrap = run(
+            &mut fonts,
+            &CellStyle {
+                wrap: false,
+                ..style()
+            },
+        );
+        assert!(
+            !nowrap.iter().any(|op| matches!(op, Op::SaveGraphicsState)),
+            "непереносимый текст по вертикали ячейкой не клиппуется"
         );
     }
 }

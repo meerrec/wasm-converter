@@ -214,6 +214,8 @@ fn is_xlsx_break_ws(ch: char) -> bool {
 /// - Разрыв после `'-'` допустим только перед буквой (не перед цифрой и не перед
 ///   пробелом): дефис остаётся на конце левого среза, а разделитель между
 ///   сегментами дефиса имеет нулевую ширину. Перед цифрой разрыва нет (`HY × NU`).
+/// - В шаблонных метках вида `${...}` допустим разрыв между `'$'` и `'{'`:
+///   `'$'` остаётся в конце левого среза (так переносит `EditEngine` LibreOffice).
 /// - Разрывов по `'/'` и посимвольного заполнения остатка занятой строки длинным
 ///   словом нет: оба варианта на контрольных листах ухудшали совпадение с LO.
 ///
@@ -272,6 +274,9 @@ pub fn break_lines_xlsx_face(
                 .next()
                 .expect("byte is a char boundary");
             if c == '\n' || is_xlsx_break_ws(c) {
+                break;
+            }
+            if c == '{' && byte > word_start && text[..byte].ends_with('$') {
                 break;
             }
             byte += c.len_utf8();
@@ -623,5 +628,26 @@ mod tests {
             max_d,
         );
         assert_eq!(lines_d.first().cloned(), Some(0..6));
+    }
+
+    #[test]
+    fn xlsx_wrap_dollar_brace_breaks_before_open_brace() {
+        let mut fonts = FontRegistry::new(64);
+        let text = "doc [(${number})]";
+        let max = measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "doc [($").max(measure_text(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            PX_11PT,
+            "{number})]",
+        )) + 0.5;
+        let lines = break_lines_xlsx_face(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            FontFaceKey::REGULAR,
+            PX_11PT,
+            text,
+            max,
+        );
+        assert_eq!(ranges(text, &lines), vec!["doc [($", "{number})]"]);
     }
 }
