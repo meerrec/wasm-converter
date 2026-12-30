@@ -4,6 +4,8 @@
 "@meerrec/wasm": patch
 "@meerrec/wasm-docx": patch
 "@meerrec/wasm-pdf": patch
+"@meerrec/wasm-pptx-pdf": patch
+"@meerrec/wasm-odt": patch
 ---
 
 Экспорт PDF передаёт в рендерер все начертания шрифтов (regular, bold, italic, bold-italic),
