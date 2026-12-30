@@ -194,6 +194,179 @@ pub fn break_lines_face(
     lines
 }
 
+/// Разрываемый пробел для XLSX: обычный whitespace, кроме неразрывного пробела NBSP.
+///
+/// `LibreOffice` не ставит точку переноса внутри серий `\u{00a0}` из YAML и шаблонов:
+/// NBSP склеивает соседние куски в одно слово и входит в их ширину целиком.
+fn is_xlsx_break_ws(ch: char) -> bool {
+    ch.is_whitespace() && ch != '\u{00a0}'
+}
+
+/// Перенос строк ячейки XLSX (PDF-экспорт, авто-высота и canvas) по правилам, близким
+/// к EditEngine LibreOffice.
+///
+/// Отличия от общего [`break_lines_face`] (который использует и DOCX):
+/// - `line_width` всегда равен ширине реального рисуемого среза `start..line_end`:
+///   учитываются ведущие пробелы первой строки абзаца и полные ширины пробельных
+///   ранов, а не один пробел на стык слов. Иначе строка с двойными пробелами или
+///   ведущим отступом помещается при проверке, но вылезает за рамку при рисовании.
+/// - NBSP не разрывает слово и измеряется в его ширине.
+/// - Разрыв после `'-'` допустим только перед буквой (не перед цифрой и не перед
+///   пробелом): дефис остаётся на конце левого среза, а разделитель между
+///   сегментами дефиса имеет нулевую ширину. Перед цифрой разрыва нет (`HY × NU`).
+/// - В шаблонных метках вида `${...}` допустим разрыв между `'$'` и `'{'`:
+///   `'$'` остаётся в конце левого среза (так переносит `EditEngine` LibreOffice).
+/// - Разрывов по `'/'` и посимвольного заполнения остатка занятой строки длинным
+///   словом нет: оба варианта на контрольных листах ухудшали совпадение с LO.
+///
+/// Ширина пробельного рана измеряется отдельно за один проход, поэтому сложность
+/// остаётся O(N) по символам (без перемеривания всей строки на каждое слово).
+#[must_use]
+pub fn break_lines_xlsx_face(
+    fonts: &mut FontRegistry,
+    font_id: FontId,
+    key: FontFaceKey,
+    size_px: f32,
+    text: &str,
+    max_width: f32,
+) -> Vec<Range<usize>> {
+    if text.is_empty() || text.trim().is_empty() || max_width <= 0.0 {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::new();
+    let mut line_start: Option<usize> = None;
+    let mut line_end = 0usize;
+    let mut line_width = 0.0;
+    let mut after_newline = false;
+    let mut para_start_byte = 0usize;
+    let mut para_has_line = false;
+
+    let mut byte = 0usize;
+    while byte < text.len() {
+        let ch = text[byte..]
+            .chars()
+            .next()
+            .expect("byte is a char boundary");
+        if ch == '\n' {
+            if let Some(start) = line_start.take() {
+                lines.push(start..line_end);
+            } else {
+                lines.push(byte..byte);
+            }
+            line_width = 0.0;
+            byte += 1;
+            para_start_byte = byte;
+            para_has_line = false;
+            after_newline = true;
+            continue;
+        }
+        if is_xlsx_break_ws(ch) {
+            byte += ch.len_utf8();
+            continue;
+        }
+
+        // Сегмент — слово или кусок слова до дефиса, за которым стоит буква.
+        let word_start = byte;
+        while byte < text.len() {
+            let c = text[byte..]
+                .chars()
+                .next()
+                .expect("byte is a char boundary");
+            if c == '\n' || is_xlsx_break_ws(c) {
+                break;
+            }
+            if c == '{' && byte > word_start && text[..byte].ends_with('$') {
+                break;
+            }
+            byte += c.len_utf8();
+            if c == '-' && byte < text.len() {
+                let next = text[byte..]
+                    .chars()
+                    .next()
+                    .expect("byte is a char boundary");
+                if !is_xlsx_break_ws(next) && next.is_alphabetic() {
+                    break;
+                }
+            }
+        }
+        let word_end = byte;
+        let width = measure_text_face(fonts, font_id, key, size_px, &text[word_start..word_end]);
+        after_newline = false;
+
+        match line_start {
+            None => {
+                let begin = if para_has_line {
+                    word_start
+                } else {
+                    para_start_byte
+                };
+                para_has_line = true;
+                // Ведущие пробелы первой строки абзаца входят в рисуемый срез
+                // `begin..word_end`, поэтому входят и в измеряемую ширину.
+                let lead_w = if begin < word_start {
+                    measure_text_face(fonts, font_id, key, size_px, &text[begin..word_start])
+                } else {
+                    0.0
+                };
+                if lead_w + width <= max_width {
+                    line_start = Some(begin);
+                    line_end = word_end;
+                    line_width = lead_w + width;
+                } else {
+                    lines.extend(break_word(
+                        fonts,
+                        font_id,
+                        key,
+                        size_px,
+                        &text[word_start..word_end],
+                        word_start,
+                        max_width,
+                    ));
+                }
+            }
+            Some(start) => {
+                // Между `line_end` и `word_start` лежит только пропущенный
+                // пробельный ран (либо нулевой интервал после дефиса).
+                let gap_w = if line_end < word_start {
+                    measure_text_face(fonts, font_id, key, size_px, &text[line_end..word_start])
+                } else {
+                    0.0
+                };
+                if line_width + gap_w + width <= max_width {
+                    line_width += gap_w + width;
+                    line_end = word_end;
+                } else {
+                    lines.push(start..line_end);
+                    line_start = None;
+                    line_width = 0.0;
+                    if width <= max_width {
+                        line_start = Some(word_start);
+                        line_end = word_end;
+                        line_width = width;
+                    } else {
+                        lines.extend(break_word(
+                            fonts,
+                            font_id,
+                            key,
+                            size_px,
+                            &text[word_start..word_end],
+                            word_start,
+                            max_width,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(start) = line_start {
+        lines.push(start..line_end);
+    } else if after_newline {
+        lines.push(text.len()..text.len());
+    }
+    lines
+}
+
 /// Диапазоны строк без переноса по ширине: разбиение ровно по `\n`, включая
 /// пустые строки между последовательными переводами строк и последнюю пустую
 /// строку после финального `\n`.
@@ -343,5 +516,138 @@ mod tests {
         assert_eq!(ranges(text, &lines), vec!["a", "  b", "", "c"]);
         let lead = break_lines(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "   x", 1000.0);
         assert_eq!(ranges("   x", &lead), vec!["   x"]);
+    }
+
+    #[test]
+    fn xlsx_wrap_counts_leading_space_of_first_line() {
+        let mut fonts = FontRegistry::new(64);
+        // Ведущий пробел делает строку « i W» шире, чем «i W»: при старом
+        // подсчёте `line_width` без него «i W» проходил проверку целиком.
+        let max = measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "i W");
+        let text = " i W";
+        let lines = break_lines_xlsx_face(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            FontFaceKey::REGULAR,
+            PX_11PT,
+            text,
+            max,
+        );
+        assert_eq!(ranges(text, &lines), vec![" i", "W"]);
+    }
+
+    #[test]
+    fn xlsx_wrap_counts_full_whitespace_run_width() {
+        let mut fonts = FontRegistry::new(64);
+        // Два пробела шире одного: «i  W» не обязан умещаться в ширину «i W».
+        let max = measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "i W");
+        let text = "i  W";
+        let lines = break_lines_xlsx_face(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            FontFaceKey::REGULAR,
+            PX_11PT,
+            text,
+            max,
+        );
+        assert_eq!(ranges(text, &lines), vec!["i", "W"]);
+
+        // Общий инвариант: ни один не-overlong срез не шире max_width.
+        let mixed = " a  bb   c d\u{00a0}e  f\n  g h";
+        let cap = measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "bb");
+        let wrapped = break_lines_xlsx_face(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            FontFaceKey::REGULAR,
+            PX_11PT,
+            mixed,
+            cap,
+        );
+        for range in &wrapped {
+            let slice = &mixed[range.clone()];
+            if !slice.is_empty() {
+                assert!(
+                    measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, slice) <= cap + 0.05,
+                    "срез {slice:?} шире окна {cap}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn xlsx_wrap_nbsp_stays_inside_word_not_break_separator() {
+        let mut fonts = FontRegistry::new(64);
+        let text = "ab\u{00a0}cd";
+        // Ширины хватает только на «ab», но NBSP не является точкой разрыва:
+        // слово режется по символам, а не разделяется по NBSP с потерей NBSP.
+        let max = measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "ab");
+        let lines = break_lines_xlsx_face(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            FontFaceKey::REGULAR,
+            PX_11PT,
+            text,
+            max,
+        );
+        assert!(
+            lines.len() >= 2,
+            "слово с NBSP шире окна и обязано резаться"
+        );
+        let joined: String = lines.iter().map(|r| &text[r.clone()]).collect();
+        assert_eq!(joined, text);
+        assert_ne!(ranges(text, &lines), vec!["ab", "cd"]);
+    }
+
+    #[test]
+    fn xlsx_wrap_hyphen_breaks_only_before_letter() {
+        let mut fonts = FontRegistry::new(64);
+        let text = "cust-prj";
+        let max = measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "cust-") + 0.5;
+        let lines = break_lines_xlsx_face(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            FontFaceKey::REGULAR,
+            PX_11PT,
+            text,
+            max,
+        );
+        assert_eq!(ranges(text, &lines), vec!["cust-", "prj"]);
+
+        // Дефис перед цифрой — не точка переноса: при окне, куда входит «cust-1»,
+        // но не всё «cust-15», посимвольная резка берёт первым куском «cust-1»,
+        // а не сегмент «cust-» (первый кусок начинается не с 0..5).
+        let digits = "cust-15";
+        let max_d = measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "cust-1") + 0.5;
+        assert!(max_d < measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, digits));
+        let lines_d = break_lines_xlsx_face(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            FontFaceKey::REGULAR,
+            PX_11PT,
+            digits,
+            max_d,
+        );
+        assert_eq!(lines_d.first().cloned(), Some(0..6));
+    }
+
+    #[test]
+    fn xlsx_wrap_dollar_brace_breaks_before_open_brace() {
+        let mut fonts = FontRegistry::new(64);
+        let text = "doc [(${number})]";
+        let max = measure_text(&mut fonts, DEFAULT_FONT_ID, PX_11PT, "doc [($").max(measure_text(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            PX_11PT,
+            "{number})]",
+        )) + 0.5;
+        let lines = break_lines_xlsx_face(
+            &mut fonts,
+            DEFAULT_FONT_ID,
+            FontFaceKey::REGULAR,
+            PX_11PT,
+            text,
+            max,
+        );
+        assert_eq!(ranges(text, &lines), vec!["doc [($", "{number})]"]);
     }
 }

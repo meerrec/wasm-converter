@@ -25,8 +25,9 @@ use crate::layout::paragraph::{
     layout_paragraph_labeled, Line, LineAlign, LineFragment, ParagraphLayout,
 };
 use crate::layout::tables::{
-    compute_table_frame, fragment_bottom_line_size, layout_table_fragments_with_labels,
-    table_c15_inset_defaults, table_item, PageBand, TableRowLayout,
+    compute_row_heights, compute_table_frame, fragment_bottom_line_size,
+    layout_table_fragments_with_labels, table_c15_inset_defaults, table_item, PageBand,
+    TableRowLayout,
 };
 use crate::list_label::LabelMap;
 
@@ -766,6 +767,39 @@ struct PreviousParaSpace {
     page_number: u32,
 }
 
+/// Минимальная высота первой единицы следующего блока для `w:keepNext` (px):
+/// первая строка следующего абзаца с его `before` либо первая строка таблицы.
+fn next_keep_min_height_px(
+    next_block: Option<&BlockItem>,
+    document: &Document,
+    cache: &mut StyleCache,
+    line_breaker: &mut LineBreaker,
+) -> Option<f32> {
+    match next_block {
+        Some(BlockItem::Paragraph(next_p)) => {
+            let next_resolved = crate::layout::cascade::resolve_paragraph(document, next_p, cache);
+            let rpr = &next_resolved.rpr;
+            let font_id = line_breaker.resolve_family(rpr.font_family.as_deref());
+            Some(
+                next_resolved.ppr.spacing.before_px
+                    + line_breaker.line_height_for(
+                        font_id,
+                        rpr.size,
+                        next_resolved.ppr.spacing.line,
+                    ),
+            )
+        }
+        Some(BlockItem::Table(next_t)) => Some(
+            compute_row_heights(&next_t.rows)
+                .into_iter()
+                .next()
+                .filter(|h| *h > 0.0)
+                .unwrap_or_else(|| twips_to_px(Twips::new(400))),
+        ),
+        Some(BlockItem::SectPr(_) | BlockItem::Unknown { .. }) | None => None,
+    }
+}
+
 /// Разложить один блок потока в текущую страницу пагинатора.
 ///
 /// Один путь для тела документа и для колонтитулов: абзац и таблица колонтитула
@@ -861,6 +895,14 @@ fn layout_block(
                     .contextual_spacing,
                 list_labels.is_some_and(|m| m.get(&paragraph.id).is_some()),
             );
+            // Минимальная высота первой единицы следующего блока для `w:keepNext`
+            // (первая строка следующего абзаца с его `before` либо первая строка
+            // таблицы): абзац с `keepNext` не остаётся оторванным внизу страницы.
+            let next_keep_min_px = if layout.keep_next && !layout.page_break_before {
+                next_keep_min_height_px(next_block, document, cache, &mut line_breaker)
+            } else {
+                None
+            };
             let placement = place_lines(
                 paginator,
                 paragraph,
@@ -871,6 +913,7 @@ fn layout_block(
                 state,
                 previous_paragraph_after,
                 cs_meta,
+                next_keep_min_px,
             );
 
             // Плавающие рисунки встают после строк абзаца: их база —
@@ -1002,6 +1045,7 @@ fn place_lines(
     state: &mut LayoutState,
     previous_paragraph_after: &mut Option<PreviousParaSpace>,
     cs_meta: (Option<crate::model::StyleId>, bool, bool),
+    next_keep_min_px: Option<f32>,
 ) -> ParagraphPlacement {
     let images = collect_inline_images(paragraph);
     let images_first = layout.lines.is_empty() && !images.is_empty();
@@ -1044,7 +1088,7 @@ fn place_lines(
     }
 
     // Сколько строк остаётся на текущей странице; хвост — на следующей.
-    let kept = lines_kept_on_page(paginator, lines, layout);
+    let kept = lines_kept_on_page(paginator, lines, layout, next_keep_min_px);
 
     // Абзац начинает страницу: интервал `before` пришёлся бы на разрыв,
     // а строка и так стоит у верхнего поля — Word интервал не рисует.
@@ -1649,7 +1693,12 @@ fn reset_page_state(
 /// Абзац, влезающий целиком, отдаёт все строки; `0` означает, что он уходит
 /// на следующую страницу весь — так ведут себя `w:keepLines` и висячие строки:
 /// ни одна строка при этом не остаётся на прежней странице.
-fn lines_kept_on_page(paginator: &Paginator, lines: &[&Line], layout: &ParagraphLayout) -> usize {
+fn lines_kept_on_page(
+    paginator: &Paginator,
+    lines: &[&Line],
+    layout: &ParagraphLayout,
+    keep_next_min_px: Option<f32>,
+) -> usize {
     let mut height = layout.space_before;
     let mut fit = 0;
     for line in lines {
@@ -1672,6 +1721,27 @@ fn lines_kept_on_page(paginator: &Paginator, lines: &[&Line], layout: &Paragraph
     }
     if layout.keep_lines {
         return 0;
+    }
+
+    // `w:keepNext` (ECMA-376 §17.3.1.14): если абзац целиком влезал бы на текущую
+    // страницу, но за ним не поместилась хотя бы первая единица следующего блока,
+    // переносим абзац целиком на следующую страницу вместе с ним. На уже пустой
+    // странице перенос запрещён (иначе два коротких keepNext-блока или сам абзац
+    // зациклит перенос). Абзацы, которые и так делятся между страницами, режутся
+    // штатно — `keepNext` связывает их хвост с следующим блоком уже на новой
+    // странице.
+    if layout.keep_next {
+        if let Some(next_min_px) = keep_next_min_px {
+            let para_height = layout.space_before
+                + layout.space_after
+                + lines.iter().map(|line| line.height).sum::<f32>();
+            let avail = paginator.content_bottom() - paginator.current_y();
+            if para_height + next_min_px > avail + 0.01
+                && paginator.current_y() > paginator.content_top() + 0.01
+            {
+                return 0;
+            }
+        }
     }
 
     let mut kept = fit;

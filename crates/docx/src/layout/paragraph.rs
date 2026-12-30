@@ -830,11 +830,19 @@ fn push_segment(
     cache: &mut StyleCache,
     line_breaker: &LineBreaker,
 ) {
-    let text = edited.map_or_else(|| run_text(run), str::to_owned);
-    if text.is_empty() {
+    let raw_text = edited.map_or_else(|| run_text(run), str::to_owned);
+    if raw_text.is_empty() {
         return;
     }
     let rpr = resolve_run_styled(styles, resolved, run, cache);
+    // `w:caps` переводит текст в верхний регистр до измерения ширины и переносов:
+    // и экран, и PDF получают один и тот же строковый текст в том же регистре,
+    // что и LibreOffice, и меряют ширину уже заглавных глифов.
+    let text = if rpr.all_caps {
+        raw_text.to_uppercase()
+    } else {
+        raw_text
+    };
     for (chunk, rtl) in split_script(&text, rpr.rtl) {
         // RTL-кусок меряется гарнитурой и кеглем сложной раскладки (`w:cs`/
         // `w:szCs`), LTR — обычными `w:rFonts`/`w:sz`. Координаты строки
@@ -967,6 +975,50 @@ type LaidLine = (super::line_break::SpannedLine, f32, f32);
 
 // Параметры полосы/отступов и длина метки приходят из одного вызова `expand_and_break`
 // (как у соседних функций раскладки строк этого модуля).
+/// Первая визуальная строка с атомарной меткой списка: префикс `0..body_start`
+/// (метка и разделитель) не разрывается, а тело укладывается в остаток полосы
+/// `width_band - prefix_w`. Возвращает строку и байт, с которого продолжать тело.
+#[allow(clippy::too_many_arguments)] // параметры одной строки из единого вызова `break_flow_lines`
+fn break_labeled_first_line(
+    flow: &ParagraphText,
+    line_breaker: &mut LineBreaker,
+    width_band: f32,
+    line_x: f32,
+    end: usize,
+    lbl_len: usize,
+    space_compression: Option<&[std::ops::Range<usize>]>,
+) -> (LaidLine, usize) {
+    let skip_ws = flow.text[lbl_len..end]
+        .char_indices()
+        .find(|(_, ch)| !ch.is_whitespace())
+        .map_or(end - lbl_len, |(offset, _)| offset);
+    let body_start = (lbl_len + skip_ws).min(end);
+    let prefix_w = line_breaker.measure_spanned(&flow.text, &flow.spans, 0..body_start);
+    let body_band = (width_band - prefix_w).max(1.0);
+    let body_first = line_breaker
+        .break_spanned_to(
+            &flow.text,
+            &flow.spans,
+            body_band,
+            body_start..end,
+            Some(1),
+            space_compression,
+        )
+        .into_iter()
+        .next();
+    let full_end = body_first.map_or(end, |line| line.range.end.max(body_start));
+    let range = 0..full_end.max(body_start).min(end.max(lbl_len));
+    let width = line_breaker.measure_spanned(&flow.text, &flow.spans, range.clone());
+    (
+        (
+            LineBreaker::spanned_line(&flow.spans, range, width),
+            line_x,
+            width_band,
+        ),
+        full_end,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn break_flow_lines(
     flow: &ParagraphText,
@@ -1001,50 +1053,26 @@ fn break_flow_lines(
             } else {
                 (band, origin, None)
             };
-            // Метка списка атомарна: её байты `0..lbl_len` никогда не разбиваются
-            // на строки (даже по дефису или при нехватке `first_line_band`).
-            // На первую визуальную строку кладём всю метку, а следом — первую
-            // строку остального тела; тело начинается после ширины метки и
-            // табуляции разделителя (`fragments` меряет x по тем же спанам).
+            // Метка списка атомарна: её байты не разбиваются на строки; полоса
+            // тела первой строки сужается на измеренную ширину метки и разделителя.
             if let Some(lbl_len) = label_len.filter(|len| is_para_first && *len > 0 && *len <= end)
             {
-                let lbl_range = 0..lbl_len;
-                let body_first = line_breaker
-                    .break_spanned_to(
-                        &flow.text,
-                        &flow.spans,
-                        width_band,
-                        lbl_len..end,
-                        Some(1),
-                        space_compression,
-                    )
-                    .into_iter()
-                    .next();
-                if let Some(first_body) = body_first {
-                    let full_end = first_body.range.end.max(lbl_len);
-                    let range = 0..full_end;
-                    let width =
-                        line_breaker.measure_spanned(&flow.text, &flow.spans, range.clone());
-                    broken.push((
-                        LineBreaker::spanned_line(&flow.spans, range, width),
-                        line_x,
-                        width_band,
-                    ));
-                    sub = full_end;
-                    first_sub = false;
-                    if sub >= end {
-                        break;
-                    }
-                    continue;
-                }
-                let lbl_w =
-                    line_breaker.measure_spanned(&flow.text, &flow.spans, lbl_range.clone());
-                broken.push((
-                    LineBreaker::spanned_line(&flow.spans, lbl_range, lbl_w),
-                    line_x,
+                let (laid, next_sub) = break_labeled_first_line(
+                    flow,
+                    line_breaker,
                     width_band,
-                ));
-                break;
+                    line_x,
+                    end,
+                    lbl_len,
+                    space_compression,
+                );
+                broken.push(laid);
+                sub = next_sub;
+                first_sub = false;
+                if sub >= end {
+                    break;
+                }
+                continue;
             }
             let mut lines = line_breaker.break_spanned_to(
                 &flow.text,
@@ -1194,14 +1222,18 @@ pub(crate) fn layout_paragraph_styled(
 ) -> ParagraphLayout {
     let mut resolved = resolve_paragraph_styled(styles, paragraph, cache);
     if let Some(label) = list_label {
-        // Приоритет `w:ind` у списка — как в Word/LO: прямой `w:pPr/w:ind` абзаца,
-        // затем `w:ind` уровня списка, и только потом стиль абзаца. Нельзя
-        // брать `left` из стиля и `hanging` из уровня или решать по `== 0.0`
-        // (явный `left=0` в узкой ячейке `№` — не «отступ не задан»).
+        // Приоритет `w:ind` проверен пробниками LibreOffice: прямой `w:numPr` на
+        // абзаце подтягивает `left` уровня нумерации (если нет прямого `ind.left`),
+        // а `numPr`, унаследованный от стиля абзаца (`pStyle`), оставляет `left`
+        // из каскада стилей (например `993` в стиле заголовка), дополняя его
+        // `hanging` уровня. Выступ строки метки считается от `origin`.
         let direct_ind = paragraph.ppr.ind.as_ref();
         resolved.ppr.ind.left_px = match direct_ind.and_then(|ind| ind.left) {
             Some(left) => super::engine::twips_to_px(left),
-            None => super::engine::twips_to_px(Twips::new(label.left_twips)),
+            None if paragraph.ppr.num_pr.is_some() => {
+                super::engine::twips_to_px(Twips::new(label.left_twips))
+            }
+            None => resolved.ppr.ind.left_px,
         };
         resolved.ppr.ind.first_line_px = match direct_ind.and_then(|ind| ind.hanging) {
             Some(hanging) => -super::engine::twips_to_px(hanging),
@@ -1444,6 +1476,31 @@ pub(crate) fn layout_paragraph_styled(
             align: line_align(jc, rtl),
             rtl,
         });
+    }
+
+    // Прямой `<w:object>` хранится как `RunContent::Unknown` и не даёт текста в
+    // `run_text`. Резервируем для его превью инлайн-бокс ширины и высоты из
+    // `v:shape`: пустой текст ничего не рисует в PDF/канвасе, но строка получает
+    // ровно высоту превью вместо высоты пустого знака абзаца, как в LibreOffice.
+    let ole_boxes = super::ole::object_box_sizes(paragraph);
+    if !ole_boxes.is_empty() {
+        if let Some(template) = lines.first().cloned() {
+            let all_empty = lines.iter().all(|l| l.text.trim().is_empty());
+            let start_x = if all_empty {
+                lines.clear();
+                origin + ind.first_line_px
+            } else {
+                origin + ind.left_px
+            };
+            for (w_px, h_px) in ole_boxes {
+                let mut line = template.clone();
+                line.x = start_x;
+                line.width = w_px;
+                line.height = h_px;
+                line.line_rule_excess = 0.0;
+                lines.push(line);
+            }
+        }
     }
 
     let (border_before, border_after) =

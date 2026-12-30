@@ -590,6 +590,36 @@ pub(crate) fn layout_table_fragments_with_labels(
         }
 
         while let Some(measure) = measured.get(row) {
+            // Связка строк `w:keepNext` (первая ячейка с `keepNext`, проверено
+            // пробниками LibreOffice): цепочка строк, которая не помещается в
+            // остаток полосы, начинается с новой страницы, если текущая полоса
+            // уже занята телом выше неё. Цепочка длиннее страницы с вершины
+            // пустой полосы не сдвигается снова, а заполняет страницу как обычно.
+            if !partial && measure.keep_next {
+                let full_h = next.height.max(1.0);
+                let mut chain_h = 0.0f32;
+                for item in measured.iter().skip(row).take(32) {
+                    chain_h += item.height;
+                    if !item.keep_next || chain_h > full_h + EPS {
+                        break;
+                    }
+                }
+                if chain_h > avail + EPS {
+                    // Короткая цепочка (влезает на одну страницу) переносится
+                    // целиком со связанным следующим рядом. Длиннее страницы
+                    // цепочка переносится только со старта таблицы ниже верха
+                    // листа (как у LO на подписи перед таблицей); на страницах
+                    // продолжения длинная цепочка заполняет полосу обычным ходом,
+                    // иначе на каждом листе оставался бы один ряд.
+                    let push_short_chain = chain_h <= full_h + EPS && body > 0;
+                    let push_table_start =
+                        pieces.is_empty() && !starts_new_page && band.top > next.top + EPS;
+                    if push_short_chain || push_table_start {
+                        break;
+                    }
+                }
+            }
+
             let remainder = if partial {
                 row_rest_height(measure, &start)
             } else {
@@ -1001,6 +1031,33 @@ fn fit_blocks(
                 break;
             }
         }
+        if end > from && end < cell.blocks.len() {
+            let splits_keep_para = matches!(
+                (&cell.blocks[end - 1], &cell.blocks[end]),
+                (MeasuredBlock::Line(a), MeasuredBlock::Line(b))
+                    if a.keep_lines && a.node_id == b.node_id
+            );
+            if splits_keep_para {
+                // Абзац ячейки с `w:keepLines` не делится между фрагментами
+                // разрезанной строки: снимаем его строки с хвоста части и
+                // вычитаем их высоту из занятого места (`from` не опускаемся).
+                while end > from {
+                    end -= 1;
+                    used -= cell.blocks[end].height();
+                    if end == from {
+                        break;
+                    }
+                    let still_linked = matches!(
+                        (&cell.blocks[end - 1], &cell.blocks[end]),
+                        (MeasuredBlock::Line(a), MeasuredBlock::Line(b))
+                            if a.keep_lines && a.node_id == b.node_id
+                    );
+                    if !still_linked {
+                        break;
+                    }
+                }
+            }
+        }
         any |= end > from;
         used_max = used_max.max(used);
         parts.push(from..end);
@@ -1064,6 +1121,8 @@ struct MeasuredRow<'a> {
     border_top: f32,
     /// Содержимое ячеек — по одной записи на ячейку.
     cells: Vec<MeasuredCell<'a>>,
+    /// Первая ячейка держит свои абзацы с `w:keepNext` — строка связана со следующей.
+    keep_next: bool,
 }
 
 /// Измеренное содержимое ячейки: блоки и поля.
@@ -1073,6 +1132,8 @@ struct MeasuredCell<'a> {
     padding_left: f32,
     /// Блоки содержимого в порядке следования.
     blocks: Vec<MeasuredBlock<'a>>,
+    /// Все абзацы ячейки имеют `w:keepNext`.
+    keep_next: bool,
 }
 
 impl MeasuredCell<'_> {
@@ -1167,9 +1228,11 @@ struct CellLine {
     align: LineAlign,
     /// База строки по UAX #9.
     rtl: bool,
-    /// Границы абзаца (`w:pBdr`) и его полоса набора — только у крайних строк
+    /// Границы абзаца ячейки (`w:pBdr`) и его полоса набора — только у крайних строк
     /// абзаца (см. `layout_cell_blocks`).
     borders: Option<CellParagraphBorders>,
+    /// Не разрывать абзац ячейки пополам между страницами (`w:keepLines`).
+    keep_lines: bool,
 }
 
 /// Границы абзаца ячейки: спецификация плюс место строки в абзаце.
@@ -1405,6 +1468,7 @@ fn measure_rows<'a>(
         let mut content_height = 0.0_f32;
         let mut spaces = RowSpaceTwips::default();
         let mut col = row_start(table, row);
+        let mut row_keep_next = false;
         for (cell_index, cell) in row.cells.iter().enumerate() {
             let span = grid_span(cell);
             let (_, width) = frame.cell_box_xw(col, span);
@@ -1433,6 +1497,9 @@ fn measure_rows<'a>(
             } else {
                 index
             };
+            if cell_index == 0 {
+                row_keep_next = measured_cell.keep_next;
+            }
             if merge_end > index {
                 deferred_merges[merge_end].push((
                     index,
@@ -1506,6 +1573,7 @@ fn measure_rows<'a>(
             margin_bottom: twips_to_px(Twips::new(spaces.bottom_dist)),
             border_top,
             cells,
+            keep_next: row_keep_next,
         });
     }
 
@@ -1603,9 +1671,12 @@ fn measure_cell<'a>(
     // нарисована первая строка `tables/cell_margins_valign.docx`. Word считает
     // так же: интервал — часть высоты строки, а не то, что остаётся за ней.
     let mut previous_para: Option<PrevCellPara> = None;
+    let mut all_keep_next = true;
+    let mut has_para = false;
     for item in &cell.items {
         match item {
             BlockItem::Paragraph(paragraph) => {
+                has_para = true;
                 // Абзац ячейки раскладывается тем же `layout_paragraph`, что и
                 // абзац тела: кегль, цвет, начертание, `w:jc` и `w:ind` приходят
                 // из каскада стилей, а не из умолчаний движка. Полосу набора
@@ -1638,6 +1709,10 @@ fn measure_cell<'a>(
                 // высота блока и позиция текста считаются по ним одной арифметикой
                 // (см. [`MeasuredBlock::height`] и `layout_cell_blocks`).
                 let space_after = layout.space_after;
+                let para_keep_lines = layout.keep_lines;
+                if !layout.keep_next {
+                    all_keep_next = false;
+                }
                 let space_before = cell_pair_spacing(
                     &mut blocks,
                     styles,
@@ -1687,6 +1762,7 @@ fn measure_cell<'a>(
                         align: line.align,
                         rtl: line.rtl,
                         borders: border_spec,
+                        keep_lines: para_keep_lines,
                     })));
                 }
             }
@@ -1716,6 +1792,7 @@ fn measure_cell<'a>(
         padding_bottom: padding.bottom,
         padding_left: left_inset,
         blocks,
+        keep_next: has_para && all_keep_next,
     }
 }
 

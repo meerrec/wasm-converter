@@ -75,6 +75,7 @@
 | 0069 | Раскладка `w:sdt` (read-only проекция при `Unknown` в модели) и кэшированные результаты невычисляемых полей | [`0069-docx-sdt-projection-and-cached-fields.md`](0069-docx-sdt-projection-and-cached-fields.md) |
 | 0070 | Нумерация списков DOCX (`w:numPr`) в пред-проходе раскладки и приоритет `w:ind` маркера — пересмотр части ADR-0013 | [`0070-docx-list-numbering-and-indent-cascade.md`](0070-docx-list-numbering-and-indent-cascade.md) |
 | 0071 | Печатный паритет DOCX и XLSX, кэш полей и начертания шрифтов PDF поверх ADR-0069 | [`0071-docx-xlsx-print-parity-and-pdf-fonts.md`](0071-docx-xlsx-print-parity-and-pdf-fonts.md) |
+| 0072 | `w:ind` метки списка при стилевом `numPr`, полоса переноса с префиксом и выключка без сжатия пробелов — пересмотр части ADR-0070 §2 | [`0072-docx-list-label-style-ind-and-justify-guard.md`](0072-docx-list-label-style-ind-and-justify-guard.md) |
 
 ADR-0057 — предложение: фиксирует долг из ADR-0056, расширение схемы отложено
 до отдельного решения. ADR-0058 — принято: фикстуры объявляют Carlito,

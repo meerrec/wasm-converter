@@ -24,13 +24,13 @@ use doc_converter_render::display_list::{
 };
 use doc_converter_render::font::{is_symbol_font_family, symbol_glyph_char, FontFaceKey};
 use doc_converter_render::font::{FontRegistry, DEFAULT_FONT_CACHE, DEFAULT_FONT_FAMILY};
-use doc_converter_render::text_measure::{break_lines_face, measure_text_face};
+use doc_converter_render::text_measure::{break_lines_xlsx_face, measure_text_face};
 use doc_converter_render::viewport::Viewport;
 
 use crate::cellref::{column_name, row_name, CellRef, Range, MAX_COL, MAX_ROW};
 use crate::conditional::{EffectiveStyle, RuleIndex, Visual};
 use crate::drawing::ImageAnchor;
-use crate::layout::{SheetLayout, PX_PER_POINT};
+use crate::layout::{SheetLayout, INDENT_UNIT_PX, PX_PER_POINT};
 use crate::model::{
     Border, BorderSide, BorderStyle, Cell, CellValue, Color as CellColor, HorizontalAlign, Sheet,
     Theme, VerticalAlign,
@@ -2155,12 +2155,13 @@ fn draw_text(
     } else {
         &cell.value
     };
+    let indent_px = f32::from(style.base().alignment.indent) * INDENT_UNIT_PX;
     let (align, tx) = match horizontal(style.base().alignment.horizontal, value) {
         HorizontalAlign::Center | HorizontalAlign::CenterContinuous => {
             (TextAlign::Center, x + w / 2.0)
         }
         HorizontalAlign::Right => (TextAlign::Right, x + w - padding),
-        _ => (TextAlign::Left, x + padding),
+        _ => (TextAlign::Left, x + padding + indent_px),
     };
     let font_ref = frame_font.reference_for(fonts, &font.name, out);
 
@@ -2169,7 +2170,7 @@ fn draw_text(
     // в пустого соседа. Межстрочный интервал берётся из метрик шрифта — то же
     // число, которым измеряет `render::text_measure`.
     if style.base().alignment.wrap_text {
-        let inner_w = (w - padding * 2.0).max(0.0);
+        let inner_w = (w - padding * 2.0 - indent_px).max(0.0);
         let vertical = style.base().alignment.vertical;
         let Some((lines, mut ty, line_step)) = wrap_layout(
             fonts,
@@ -2271,7 +2272,7 @@ fn wrap_layout(
 ) -> Option<(Vec<std::ops::Range<usize>>, f32, f32)> {
     let metrics = fonts.measure_face(font_id, face, size, "");
     let line_step = metrics.ascent - metrics.descent;
-    let lines = break_lines_face(fonts, font_id, face, size, text, inner_w);
+    let lines = break_lines_xlsx_face(fonts, font_id, face, size, text, inner_w);
     if lines.is_empty() {
         return None;
     }

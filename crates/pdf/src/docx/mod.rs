@@ -630,13 +630,14 @@ fn write_fragments(
     baseline_pt: f32,
     space_extra_px: f32,
 ) {
-    // При растянутых пробелах (`w:jc="both"`) X следующего фрагмента
-    // накапливается по целым `/W` ширинам PDF, а не по float `fragment.x`:
-    // `space_extra_px` посчитан от `/W`, поэтому только такой курсор ставит
-    // конец строки ровно в `band_right` (иначе последние слова уезжают
-    // вправо на 0,4–0,7 pt). Модель совпадает с `justify_space_extra_px`
-    // для непрерывных диапазонов; разрывные диапазоны остаются на float.
-    let contiguous = run
+    // При растянутых пробелах (`w:jc="both"`) X следующего фрагмента накапливается
+    // по целым `/W` ширинам PDF, а не по float `fragment.x`: `space_extra_px`
+    // посчитан от `/W`, поэтому такой курсор ставит конец строки ровно в
+    // `band_right`. Для непрерывных диапазонов курсор идёт только по ширинам PDF;
+    // когда между фрагментами пропущен сегмент табуляции (`tab_gap` не входит в
+    // `fragments`), его ширина из раскладки сохраняется как неменяемый зазор, а
+    // растягиваются только пробелы внутри самих фрагментов.
+    let contiguous_ranges = run
         .fragments
         .iter()
         .fold((0usize, true), |(end, contiguous), fragment| {
@@ -644,14 +645,17 @@ fn write_fragments(
                 fragment.range.end,
                 contiguous && fragment.range.start == end,
             )
-        });
-    let pdf_cursor = space_extra_px != 0.0 && contiguous.1;
+        })
+        .1;
+    let use_pdf_cursor = space_extra_px != 0.0 && contiguous_ranges;
+    let use_gap_cursor = space_extra_px != 0.0 && !contiguous_ranges;
     let lo_space_add = if run.fragments.len() == 1 {
         lo_space_add_twips(registry, run)
     } else {
         None
     };
     let mut cursor_x_px = run.rect.x;
+    let mut prev_layout_end_px = 0.0f32;
     let mut spaces_before = 0usize;
     for fragment in run.fragments {
         let text = run.text.get(fragment.range.clone()).unwrap_or_default();
@@ -664,8 +668,10 @@ fn write_fragments(
         let fragment_face = Face::of(fragment.bold, fragment.italic);
         let fragment_font = embedded.id_for(fragment_family, fragment_face).clone();
         let fragment_font_id = registry.resolve_family(fragment_family);
-        let x_px = if pdf_cursor {
+        let x_px = if use_pdf_cursor {
             cursor_x_px
+        } else if use_gap_cursor {
+            cursor_x_px + (fragment.x - prev_layout_end_px).max(0.0)
         } else {
             run.rect.x + fragment.x + space_extra_px * spaces_before as f32
         };
@@ -684,7 +690,7 @@ fn write_fragments(
             space_extra_px,
             lo_space_add,
         );
-        if pdf_cursor {
+        if use_pdf_cursor || use_gap_cursor {
             let width_pt = pdf_natural_width_pt(
                 registry,
                 fragment_family,
@@ -692,8 +698,10 @@ fn write_fragments(
                 page.px_to_pt(fragment_size_px),
                 text,
             );
-            cursor_x_px += width_pt / page.px_to_pt(1.0) + space_extra_px * fragment_spaces as f32;
+            cursor_x_px =
+                x_px + width_pt / page.px_to_pt(1.0) + space_extra_px * fragment_spaces as f32;
         }
+        prev_layout_end_px = fragment.x + fragment.width;
         spaces_before += fragment_spaces;
     }
 }
@@ -1198,6 +1206,7 @@ fn justify_space_extra_px(
     // по float advance: считать естественную ширину по float завышало её на
     // несколько пунктов на строку и недооценивало растяжение пробелов.
     let mut natural_pt = 0.0f32;
+    let mut gaps_pt = 0.0f32;
     let mut spaces = 0usize;
     if run.fragments.is_empty() {
         let size_pt = page.px_to_pt(half_points_to_px(run.size.value()));
@@ -1210,11 +1219,30 @@ fn justify_space_extra_px(
         );
         spaces += run.text.chars().filter(|&ch| ch == ' ').count();
     } else {
+        let ranges_contiguous = run
+            .fragments
+            .iter()
+            .fold((0usize, true), |(end, contiguous), fragment| {
+                (
+                    fragment.range.end,
+                    contiguous && fragment.range.start == end,
+                )
+            })
+            .1;
+        let mut prev_layout_end_px = 0.0f32;
         for fragment in run.fragments {
             let text = run.text.get(fragment.range.clone()).unwrap_or_default();
             if text.is_empty() {
                 continue;
             }
+            // Непрерывные байтовые диапазоны фрагментов не имеют пропущенных
+            // сегментов: их `fragment.x` PDF-курсор намеренно игнорирует. Зазор
+            // из раскладки учитываем только когда диапазоны разорваны (`tab_gap`
+            // исключён из `fragments`).
+            if !ranges_contiguous {
+                gaps_pt += page.px_to_pt((fragment.x - prev_layout_end_px).max(0.0));
+            }
+            prev_layout_end_px = fragment.x + fragment.width;
             let size_pt = page.px_to_pt(half_points_to_px(fragment.size.value()));
             let face = Face::of(fragment.bold, fragment.italic);
             natural_pt += pdf_natural_width_pt(
@@ -1231,10 +1259,11 @@ fn justify_space_extra_px(
     if spaces == 0 || natural_pt <= 0.0 {
         return 0.0;
     }
-    let extra_pt = (band_pt - natural_pt) / spaces as f32;
-    // `w:jc="both"` в Word/LO растягивает строку до правого края полосы без
-    // потолка: прежний clamp `40%` кегля обрезал добавку (TJ `-400` вместо
-    // `-544`) и оставлял последние слова левее эталона на 5–16 pt.
+    // Выключка `w:jc="both"` растягивает пробелы, но не сжимает их ниже
+    // естественной ширины: отрицательная добавка давала наложение соседних слов
+    // и склейку текста в `pdftotext`. Ширину строки ограничивает разбиватель,
+    // а растяжение вверх потолка не имеет (как в Word/LO).
+    let extra_pt = ((band_pt - gaps_pt - natural_pt) / spaces as f32).max(0.0);
     extra_pt / page.px_to_pt(1.0)
 }
 
@@ -1681,43 +1710,35 @@ mod tests {
     }
 
     #[test]
-    fn justified_space_compression_matches_band_without_clamp() {
+    fn justified_space_never_compresses_below_natural_width() {
         let mut registry = FontRegistry::new(64);
         let page = PageGeometry::new(&PageConfig::default());
         let line_text = "alpha beta gamma delta";
         let size_pt = page.px_to_pt(half_points_to_px(20));
         let natural_pt = pdf_natural_width_pt(&registry, None, Face::Regular, size_pt, line_text);
-        // Полоса на 1,2 pt уже текста: 3 пробела -> компрессия 0,4 pt на пробел (ниже cap).
-        let band_pt = natural_pt - 1.2;
-        let band_right_px = 100.0 + band_pt / page.px_to_pt(1.0);
-        let run = LineRun {
-            rect: Rect::new(100.0, 0.0, 300.0, 20.0),
-            text: line_text,
-            size: HalfPoint::new(20),
-            color: None,
-            bold: false,
-            italic: false,
-            underline: false,
-            fragments: &[],
-            family: None,
-            band_right_px: Some(band_right_px),
-        };
-        let extra = justify_space_extra_px(&page, &mut registry, &run);
-        assert!(extra < 0.0, "при natural > band пробелы сжимаются: {extra}");
-        let extra_pt = extra * page.px_to_pt(1.0);
-        assert!(
-            (extra_pt + 0.4).abs() < 1e-2,
-            "ожидалась компрессия 0,4 pt, получено {extra_pt}"
-        );
-        // Глубокий недобор тоже не квантуется: добавка точно доводит строку
-        // до полосы (`-60 pt` на три пробела = по `-20 pt`).
-        let narrow_right_px = 100.0 + (natural_pt - 60.0) / page.px_to_pt(1.0);
-        let narrow = LineRun {
-            band_right_px: Some(narrow_right_px),
-            ..run
-        };
-        let deep = justify_space_extra_px(&page, &mut registry, &narrow);
-        let deep_pt = deep * page.px_to_pt(1.0);
-        assert!((deep_pt + 20.0).abs() < 1e-2, "deep_pt={deep_pt}");
+        // Полоса уже естественной ширины текста: выключка НЕ сжимает пробелы
+        // (компрессия до -0,4 и -20 pt на пробел давала наложение и склейку слов
+        // на заголовках с меткой списка). Ширину строки обеспечивает разбиватель.
+        for deficit_pt in [1.2f32, 60.0] {
+            let band_pt = natural_pt - deficit_pt;
+            let band_right_px = 100.0 + band_pt / page.px_to_pt(1.0);
+            let run = LineRun {
+                rect: Rect::new(100.0, 0.0, 300.0, 20.0),
+                text: line_text,
+                size: HalfPoint::new(20),
+                color: None,
+                bold: false,
+                italic: false,
+                underline: false,
+                fragments: &[],
+                family: None,
+                band_right_px: Some(band_right_px),
+            };
+            let extra = justify_space_extra_px(&page, &mut registry, &run);
+            assert!(
+                extra.abs() < 1e-6,
+                "при natural > band добавка пробела равна 0, получено {extra}"
+            );
+        }
     }
 }
