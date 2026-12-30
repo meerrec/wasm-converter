@@ -267,8 +267,18 @@ fn collect_faces(layout: &PageLayout, registry: &FontRegistry) -> Vec<(String, F
                     font_family,
                     bold,
                     italic,
+                    fragments,
                     ..
-                } => pairs.push((font_family.clone(), *bold, *italic)),
+                } => {
+                    pairs.push((font_family.clone(), *bold, *italic));
+                    // PDF рисует каждый `LineFragment` своим лицом. Если ни одна
+                    // строка не начинается полужирным прогоном, набор лиц строк
+                    // без фрагментов лишил бы встроенный шрифт Bold/Italic, и
+                    // `EmbeddedFonts::id_for` подставил бы regular.
+                    for fragment in fragments {
+                        pairs.push((fragment.font_family.clone(), fragment.bold, fragment.italic));
+                    }
+                }
                 LayoutItem::Table { cells, .. } => {
                     for cell in cells {
                         walk(&cell.content, pairs);

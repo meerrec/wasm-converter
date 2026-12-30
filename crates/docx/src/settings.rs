@@ -67,6 +67,9 @@ pub(crate) fn parse(bytes: &[u8], ctx: &mut ParseCtx, part: &str) -> Result<Sett
                 settings.even_and_odd_headers =
                     toggle_value(&attrs, ctx, part, "w:evenAndOddHeaders")?;
             }
+            b"updateFields" => {
+                settings.update_fields = toggle_value(&attrs, ctx, part, "w:updateFields")?;
+            }
             // Параметры сносок заданы детьми, у пустого элемента их нет.
             b"footnotePr" if !empty => {
                 settings.footnote_pr = parse_note_props(&mut reader, ctx, part)?.into();
@@ -410,6 +413,44 @@ mod tests {
         assert_eq!(settings.compat.compatibility_mode, Some(15));
         assert_eq!(settings.compat.unknown.len(), 1);
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn update_fields_toggle_values_and_serde_default() {
+        let (default_s, _) =
+            parse_str(r#"<w:settings xmlns:w="http://x"/>"#).expect("пустые settings");
+        assert!(!default_s.update_fields, "по умолчанию PAGEREF берёт кэш");
+        for inner in [
+            "<w:updateFields/>",
+            r#"<w:updateFields w:val="true"/>"#,
+            r#"<w:updateFields w:val="1"/>"#,
+            r#"<w:updateFields w:val="on"/>"#,
+        ] {
+            let (s, _) = parse_str(&format!(
+                r#"<w:settings xmlns:w="http://x">{inner}</w:settings>"#
+            ))
+            .expect("settings разбираются");
+            assert!(s.update_fields, "ожидался true для {inner}");
+        }
+        for inner in [
+            r#"<w:updateFields w:val="false"/>"#,
+            r#"<w:updateFields w:val="0"/>"#,
+            r#"<w:updateFields w:val="off"/>"#,
+        ] {
+            let (s, _) = parse_str(&format!(
+                r#"<w:settings xmlns:w="http://x">{inner}</w:settings>"#
+            ))
+            .expect("settings разбираются");
+            assert!(!s.update_fields, "ожидался false для {inner}");
+        }
+        let json = serde_json::to_string(&default_s).expect("serialize settings");
+        assert!(
+            !json.contains("update_fields"),
+            "false не сериализуется: {json}"
+        );
+        let restored: Settings =
+            serde_json::from_str(&json).expect("default при отсутствии поля update_fields");
+        assert!(!restored.update_fields);
     }
 
     #[test]

@@ -28,8 +28,8 @@ use crate::layout::line_break::LineRule;
 use crate::model::{
     CharacterStyle, Color, Document, HalfPoint, Highlight, Ind, Justification, LineSpacing,
     LineSpacingRule, NumPr, Paragraph, ParagraphBorders, ParagraphSpacing, RawPPr, RawRPr, Run,
-    Shading, ShadingPattern, StyleId, StyleTable, TabStop, TabStopKind, Toggle, Twips, Underline,
-    VertAlign,
+    Shading, ShadingPattern, StyleId, StyleTable, TabStop, TabStopKind, ThemeFonts, Toggle, Twips,
+    Underline, VertAlign,
 };
 
 /// Предел глубины цепочки `basedOn` — как в `model::validate` (ADR-0016 §2).
@@ -164,6 +164,8 @@ pub struct ResolvedPPr {
     pub tabs: Vec<TabStop>,
     /// Базовое направление абзаца — справа налево (`w:bidi`).
     pub bidi: bool,
+    /// `w:contextualSpacing`: не ставить интервал между абзацами одного стиля.
+    pub contextual_spacing: bool,
 }
 
 impl Default for ResolvedPPr {
@@ -184,6 +186,7 @@ impl Default for ResolvedPPr {
             p_bdr: None,
             tabs: Vec::new(),
             bidi: false,
+            contextual_spacing: false,
         }
     }
 }
@@ -227,7 +230,45 @@ impl ResolvedPPr {
             }
         }
         apply_toggle(&mut self.bidi, ppr.bidi);
+        if let Some(on) = raw_contextual_spacing(ppr) {
+            self.contextual_spacing = on;
+        }
     }
+}
+
+/// Тоггл `w:contextualSpacing` из `RawPPr::unknown` (`None` — элемента не было).
+///
+/// `RawPPr` остаётся без новых полей (формат сериализации и wire-типы не меняются),
+/// а XML элемента уже сохранён в `unknown` и на разборе, и в стилях.
+pub(crate) fn raw_contextual_spacing(ppr: &RawPPr) -> Option<bool> {
+    fn has_ci(haystack: &str, needle: &[u8]) -> bool {
+        haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle))
+    }
+    let mut value = None;
+    for (name, xml) in &ppr.unknown {
+        if name == "contextualSpacing" {
+            let off = has_ci(xml, b"val=\"0\"")
+                || has_ci(xml, b"val=\"false\"")
+                || has_ci(xml, b"val=\"off\"");
+            value = Some(!off);
+        }
+    }
+    value
+}
+
+/// Эффективный `pStyle` абзаца с учётом умолчательного стиля `w:default="1"`.
+pub(crate) fn effective_style_id<'a>(
+    styles: &'a StyleTable,
+    paragraph: &'a Paragraph,
+) -> Option<&'a StyleId> {
+    paragraph
+        .style_ref
+        .as_ref()
+        .or(paragraph.ppr.style.as_ref())
+        .or(styles.defaults.paragraph.as_ref())
 }
 
 /// Свойства знака после каскада.
@@ -292,16 +333,35 @@ impl Default for ResolvedRPr {
     }
 }
 
+#[inline(never)]
+fn layer_font<'a>(
+    theme: &'a ThemeFonts,
+    themed: Option<&'a str>,
+    explicit: Option<&'a str>,
+) -> Option<&'a str> {
+    themed.and_then(|key| theme.resolve(key)).or(explicit)
+}
+
 impl ResolvedRPr {
     /// Накладывает слой `w:rPr`: заданное перекрывает предыдущее, незаданное не трогает.
-    fn apply(&mut self, rpr: &RawRPr) {
+    fn apply(&mut self, rpr: &RawRPr, theme: &ThemeFonts) {
         if let Some(fonts) = &rpr.r_fonts {
-            // Внутри слоя побеждает `w:ascii`: это гарнитура латиницы, а `w:hAnsi` — запасная.
-            // `w:cs` и `w:eastAsia` — последний рубеж, и только когда гарнитуры
-            // нет ни в этом слое, ни в унаследованной: прямое `w:cs` не должно
-            // менять шрифт кириллицы, набранной латинской гарнитурой стиля.
-            let latin = fonts.ascii.as_ref().or(fonts.h_ansi.as_ref());
-            let other = fonts.cs.as_ref().or(fonts.east_asia.as_ref());
+            // `w:*Theme` по ECMA-376 §17.3.2.4 старше соответствующего явного
+            // атрибута; среди латинских атрибутов слоя `ascii` старше `hAnsi`.
+            let latin = layer_font(theme, fonts.ascii_theme.as_deref(), fonts.ascii.as_deref()).or(
+                layer_font(
+                    theme,
+                    fonts.h_ansi_theme.as_deref(),
+                    fonts.h_ansi.as_deref(),
+                ),
+            );
+            let cs = layer_font(theme, fonts.cs_theme.as_deref(), fonts.cs.as_deref());
+            let east_asia = layer_font(
+                theme,
+                fonts.east_asia_theme.as_deref(),
+                fonts.east_asia.as_deref(),
+            );
+            let other = cs.or(east_asia);
             let family = latin.or_else(|| {
                 if self.font_family.is_none() {
                     other
@@ -310,12 +370,12 @@ impl ResolvedRPr {
                 }
             });
             if let Some(family) = family {
-                self.font_family = Some(family.clone());
+                self.font_family = Some(family.to_owned());
             }
             // Гарнитура сложной раскладки хранится отдельно: она выбирается
             // сегментацией по скрипту, а не заменяет латинскую.
-            if let Some(cs) = &fonts.cs {
-                self.cs_font_family = Some(cs.clone());
+            if let Some(cs) = cs {
+                self.cs_font_family = Some(cs.to_owned());
             }
         }
         if let Some(size) = rpr.sz {
@@ -401,7 +461,7 @@ impl StyleCache {
             let mut ppr = ResolvedPPr::default();
             ppr.apply(&styles.doc_defaults.p_pr);
             let mut rpr = ResolvedRPr::default();
-            rpr.apply(&styles.doc_defaults.r_pr);
+            rpr.apply(&styles.doc_defaults.r_pr, &styles.theme_fonts);
             (ppr, rpr)
         })
     }
@@ -445,7 +505,7 @@ pub(crate) fn resolve_paragraph_styled(
     ppr.apply(&paragraph.ppr);
 
     let mut mark_rpr = rpr.clone();
-    mark_rpr.apply(&paragraph.mark_rpr);
+    mark_rpr.apply(&paragraph.mark_rpr, &styles.theme_fonts);
     ResolvedParagraph { ppr, rpr, mark_rpr }
 }
 
@@ -478,11 +538,11 @@ pub(crate) fn resolve_run_styled(
     if let Some(id) = style {
         for style_id in character_chain(styles, id, cache) {
             if let Some(style) = styles.character.get(style_id) {
-                rpr.apply(&style.rpr);
+                rpr.apply(&style.rpr, &styles.theme_fonts);
             }
         }
     }
-    rpr.apply(&run.rpr);
+    rpr.apply(&run.rpr, &styles.theme_fonts);
     rpr
 }
 
@@ -505,7 +565,7 @@ fn paragraph_base(
     }) {
         if let Some(style) = styles.paragraph.get(&style_id) {
             ppr.apply(&style.ppr);
-            rpr.apply(&style.rpr);
+            rpr.apply(&style.rpr, &styles.theme_fonts);
         }
     }
 

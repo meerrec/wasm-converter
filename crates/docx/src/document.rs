@@ -264,7 +264,7 @@ fn default_section_properties() -> SectionProperties {
 /// предыдущих стоит в `w:pPr` абзаца, которым секция кончается. Секция без
 /// явного `w:sectPr` не заводится: её свойств в файле просто нет.
 fn collect_sections(items: &[BlockItem], ctx: &mut ParseCtx) -> Vec<Section> {
-    let mut sections = Vec::new();
+    let mut sections: Vec<Section> = Vec::new();
     for item in items {
         let properties = match item {
             BlockItem::Paragraph(paragraph) => paragraph.section_break.as_deref(),
@@ -272,10 +272,38 @@ fn collect_sections(items: &[BlockItem], ctx: &mut ParseCtx) -> Vec<Section> {
             _ => None,
         };
         if let Some(properties) = properties {
-            sections.push(section_from(properties.clone(), ctx));
+            let mut section = section_from(properties.clone(), ctx);
+            if let Some(previous) = sections.last() {
+                inherit_frame_refs(&mut section, previous);
+            }
+            sections.push(section);
         }
     }
     sections
+}
+
+/// Наследовать колонтитулы предыдущей секции (ECMA-376 §17.6.3).
+///
+/// Секция переопределяет только тот вид колонтитула (`default`/`first`/`even`,
+/// верхний/нижний), на который есть явная ссылка в её `w:sectPr`; остальные
+/// виды наследуются по отдельности. `SectionProperties` остаётся сырым XML,
+/// а раскладка и загрузчик частей читают сведённые поля `Section`.
+fn inherit_frame_refs(section: &mut Section, previous: &Section) {
+    macro_rules! inherit {
+        ($($field:ident),* $(,)?) => {
+            $(if section.$field.is_none() {
+                section.$field = previous.$field.clone();
+            })*
+        };
+    }
+    inherit!(
+        header_default,
+        header_first,
+        header_even,
+        footer_default,
+        footer_first,
+        footer_even,
+    );
 }
 
 /// Секция из разобранных свойств: удобные поля повторяют сырые (план §3.1).
@@ -1755,7 +1783,7 @@ struct FieldParts {
 
 /// Run внутри собираемого поля вместе с его разметкой поля.
 struct FieldRun {
-    /// Сам run: его содержимое — часть результата поля.
+    /// Сам run: его содержимое — часть результата поля (разметка поля лежит в `stray`).
     run: Run,
     /// XML `w:fldChar`/`w:instrText` этого run'а — на случай, если поле не закроется.
     stray: Vec<(NodeId, String)>,
@@ -1780,10 +1808,14 @@ enum FieldItem {
 struct FieldBuilder {
     /// Идентификатор узла будущего поля.
     id: NodeId,
-    /// Инструкция поля из `w:instrText`.
+    /// Инструкция поля из `w:instrText` (только до `separate`).
     instruction: String,
-    /// Встретился `w:fldChar w:fldCharType="end"`.
+    /// Встретился `w:fldChar w:fldCharType="end"` внешнего уровня.
     closed: bool,
+    /// Глубина вложенных `w:fldChar begin` внутри поля.
+    depth: usize,
+    /// Встретился внешний `w:fldChar w:fldCharType="separate"`.
+    separated: bool,
     /// `w:fldChar/@w:dirty`: результат поля устарел.
     dirty: bool,
     /// Содержимое поля по порядку.
@@ -1797,6 +1829,8 @@ impl FieldBuilder {
             id,
             instruction: parts.instruction,
             closed: false,
+            depth: 0,
+            separated: false,
             dirty: parts.dirty,
             items: vec![FieldItem::Run(Box::new(FieldRun {
                 run,
@@ -1807,11 +1841,27 @@ impl FieldBuilder {
 
     /// Дописать run поля.
     fn push_run(&mut self, run: Run, parts: FieldParts) {
+        self.dirty |= parts.dirty;
         match parts.mark {
-            // Вложенное поле модель не выражает: его разметка остаётся в `stray`.
-            Some(FieldMark::End) => self.closed = true,
-            Some(FieldMark::Begin | FieldMark::Separated) => {}
-            None => self.instruction.push_str(&parts.instruction),
+            // `end` вложенного поля закрывает вложенное, а не внешнее.
+            Some(FieldMark::End) => {
+                if self.depth == 0 {
+                    self.closed = true;
+                } else {
+                    self.depth -= 1;
+                }
+            }
+            Some(FieldMark::Begin) => self.depth += 1,
+            Some(FieldMark::Separated) => {
+                if self.depth == 0 {
+                    self.separated = true;
+                }
+            }
+            None => {
+                if !self.separated {
+                    self.instruction.push_str(&parts.instruction);
+                }
+            }
         }
         self.items.push(FieldItem::Run(Box::new(FieldRun {
             run,
@@ -1819,7 +1869,11 @@ impl FieldBuilder {
         })));
     }
 
-    /// Собранное поле: содержимое результата, без разметки поля.
+    /// Собранное поле: текстовое содержимое без разметки (`w:instrText` в `RunContent` не лежит).
+    ///
+    /// Вложенное поле внутри инструкции (например, `PAGE` в условии `IF`) отдаёт
+    /// свой результат run'ом — его знаки входят в плоский текст результата,
+    /// как и у mammoth (`fields/nested_fields` → `1yes`).
     fn finish(self) -> Field {
         let mut result = Vec::new();
         for item in self.items {
@@ -3559,6 +3613,10 @@ fn parse_rfonts(attrs: &[Attr<'_>]) -> RFonts {
         east_asia: find(attrs, "eastAsia").map(str::to_owned),
         cs: find(attrs, "cs").map(str::to_owned),
         hint: find(attrs, "hint").map(parse_font_hint),
+        ascii_theme: find(attrs, "asciiTheme").map(str::to_owned),
+        h_ansi_theme: find(attrs, "hAnsiTheme").map(str::to_owned),
+        east_asia_theme: find(attrs, "eastAsiaTheme").map(str::to_owned),
+        cs_theme: find(attrs, "cstheme").map(str::to_owned),
     }
 }
 

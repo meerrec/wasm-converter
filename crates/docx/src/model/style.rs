@@ -24,6 +24,66 @@ pub struct StyleTable {
     pub numbering: BTreeMap<StyleId, NumberingStyle>,
     /// Стили по умолчанию для каждого вида (`w:default="1"`).
     pub defaults: DefaultStyleIds,
+    /// Гарнитуры схемы шрифтов темы (`word/theme/theme1.xml`, `a:fontScheme`).
+    ///
+    /// Заполняется при сборке пакета в `parse.rs`, а не при разборе `styles.xml`,
+    /// чтобы каскад `w:rFonts` мог разрешать `w:*Theme` на раскладке (ADR-0013 §1).
+    #[serde(default, skip_serializing_if = "ThemeFonts::is_empty")]
+    pub theme_fonts: ThemeFonts,
+}
+
+/// Основные гарнитуры темы документа (`a:majorFont` и `a:minorFont`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct ThemeFonts {
+    /// Латинская гарнитура `majorFont` (`a:latin/@typeface`).
+    pub major_latin: Option<String>,
+    /// Латинская гарнитура `minorFont` (`a:latin/@typeface`).
+    pub minor_latin: Option<String>,
+    /// Восточноазиатская гарнитура `majorFont` (`a:ea/@typeface`).
+    pub major_east_asia: Option<String>,
+    /// Восточноазиатская гарнитура `minorFont` (`a:ea/@typeface`).
+    pub minor_east_asia: Option<String>,
+    /// Гарнитура сложной раскладки `majorFont` (`a:cs/@typeface`).
+    pub major_cs: Option<String>,
+    /// Гарнитура сложной раскладки `minorFont` (`a:cs/@typeface`).
+    pub minor_cs: Option<String>,
+}
+
+impl ThemeFonts {
+    /// Гарнитуры темы не заданы — разрешать `w:*Theme` нечем.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.major_latin.is_none()
+            && self.minor_latin.is_none()
+            && self.major_east_asia.is_none()
+            && self.minor_east_asia.is_none()
+            && self.major_cs.is_none()
+            && self.minor_cs.is_none()
+    }
+
+    /// Имя гарнитуры по значению `w:*Theme` (`majorHAnsi`, `minorBidi`, …).
+    ///
+    /// Пустой `typeface` на разборе заменён на `None`, поэтому здесь пустых строк нет.
+    #[must_use]
+    #[inline(never)]
+    pub fn resolve(&self, theme: &str) -> Option<&str> {
+        let family = match theme {
+            "majorHAnsi" | "majorAscii" => self.major_latin.as_deref(),
+            "minorHAnsi" | "minorAscii" => self.minor_latin.as_deref(),
+            "majorEastAsia" => self
+                .major_east_asia
+                .as_deref()
+                .or(self.major_latin.as_deref()),
+            "minorEastAsia" => self
+                .minor_east_asia
+                .as_deref()
+                .or(self.minor_latin.as_deref()),
+            "majorBidi" => self.major_cs.as_deref().or(self.major_latin.as_deref()),
+            "minorBidi" => self.minor_cs.as_deref().or(self.minor_latin.as_deref()),
+            _ => None,
+        };
+        family.filter(|name| !name.is_empty())
+    }
 }
 
 /// Свойства по умолчанию из `w:docDefaults` — низ каскада стилей.

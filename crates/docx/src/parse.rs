@@ -25,7 +25,7 @@ use crate::model::{
 };
 use crate::settings::xml_error;
 use crate::xml::local_name;
-use crate::{comments, document, footnotes, metadata, numbering, rels, settings, styles};
+use crate::{comments, document, footnotes, metadata, numbering, rels, settings, styles, theme};
 
 /// Определить вариант OOXML по корню главной части (ADR-0034).
 ///
@@ -141,6 +141,11 @@ const NUMBERING: Part = Part {
 const SETTINGS: Part = Part {
     suffix: "/settings",
     standard: "word/settings.xml",
+};
+/// Тема документа (гарнитуры `majorFont`/`minorFont`).
+const THEME: Part = Part {
+    suffix: "/theme",
+    standard: "word/theme/theme1.xml",
 };
 /// Сноски.
 const FOOTNOTES: Part = Part {
@@ -307,11 +312,15 @@ fn parse_tables(
     let styles_part = optional_part(archive, rels, document_part, STYLES, ctx)?;
     let numbering_part = optional_part(archive, rels, document_part, NUMBERING, ctx)?;
     let settings_part = optional_part(archive, rels, document_part, SETTINGS, ctx)?;
+    let theme_part = optional_part(archive, rels, document_part, THEME, ctx)?;
 
-    let styles = match &styles_part {
+    let mut styles = match &styles_part {
         Some((part, bytes)) => styles::parse(bytes, ctx, part)?,
         None => StyleTable::default(),
     };
+    if let Some((part, bytes)) = &theme_part {
+        styles.theme_fonts = theme::parse(bytes, ctx, part)?;
+    }
     let numbering = match &numbering_part {
         Some((part, bytes)) => numbering::parse(bytes, ctx, part)?,
         None => NumberingTable::default(),

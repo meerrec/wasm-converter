@@ -45,6 +45,7 @@ use doc_converter_core::NodeId;
 use doc_converter_render::font::{FontId, FontRegistry};
 
 use crate::layout::line_break::LineBreaker;
+use crate::list_label::LabelMap;
 use crate::model::raw::{Border, BorderStyle, HalfPoint, Justification};
 use crate::model::{
     BlockItem, CellBorders, ConditionalFormat, Shading, StyleTable, TableBorders, TableLook,
@@ -56,6 +57,7 @@ use super::cascade::StyleCache;
 use super::engine::{
     LayoutItem, LayoutOptions, LayoutState, Rect, TableCellLayout, VAlign, PX_PER_POINT,
 };
+use super::fields::{resolve_cell_ref_numbers, BookmarkLabels};
 use super::paragraph::{layout_paragraph_styled, LineAlign, LineFragment};
 
 /// Преобразовать twips в пиксели: 1 twip = 1/1440 дюйма, 1 пиксель = 1/96 дюйма.
@@ -461,6 +463,8 @@ pub fn measure_row_heights(
         fonts,
         MAX_TABLE_DEPTH,
         &StyleTable::default(),
+        None,
+        None,
     )
     .iter()
     .map(|row| row.height)
@@ -492,7 +496,7 @@ pub fn layout_table(
     styles: &StyleTable,
 ) -> TableLayoutResult {
     let frame = compute_table_frame(table, x, available_width);
-    let measured = measure_rows(table, &frame, fonts, MAX_TABLE_DEPTH, styles);
+    let measured = measure_rows(table, &frame, fonts, MAX_TABLE_DEPTH, styles, None, None);
     let ctx = StyleContext::new(styles, table, MAX_TABLE_DEPTH);
     layout_whole(table, &frame, &measured, y, fonts, &ctx)
 }
@@ -527,8 +531,35 @@ pub fn layout_table_fragments(
     fonts: &mut FontRegistry,
     styles: &StyleTable,
 ) -> Vec<TableFragment> {
-    let ctx = StyleContext::new(styles, table, MAX_TABLE_DEPTH);
-    let measured = measure_rows(table, frame, fonts, MAX_TABLE_DEPTH, styles);
+    layout_table_fragments_with_labels(table, frame, first, next, fonts, styles, None, None)
+}
+
+/// Разложить таблицу по страницам с предвычисленными метками списков в ячейках.
+// Метки списков и метки закладок передаются парой рядом с геометрией полос.
+#[must_use]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) fn layout_table_fragments_with_labels(
+    table: &Table,
+    frame: &TableFrame,
+    first: PageBand,
+    next: PageBand,
+    fonts: &mut FontRegistry,
+    styles: &StyleTable,
+    labels: Option<&LabelMap>,
+    bookmark_labels: Option<&BookmarkLabels>,
+) -> Vec<TableFragment> {
+    let mut ctx = StyleContext::new(styles, table, MAX_TABLE_DEPTH);
+    ctx.labels = labels;
+    ctx.bookmark_labels = bookmark_labels;
+    let measured = measure_rows(
+        table,
+        frame,
+        fonts,
+        MAX_TABLE_DEPTH,
+        styles,
+        labels,
+        bookmark_labels,
+    );
     let header_rows = header_row_count(table);
     let mut fragments = Vec::new();
 
@@ -740,6 +771,8 @@ fn layout_whole(
 }
 
 /// Разложить вложенную таблицу и вернуть её элемент раскладки вместе с высотой.
+// Карта меток списков передаётся рядом с таблицей стилей и геометрией вложения.
+#[allow(clippy::too_many_arguments)]
 fn layout_nested(
     table: &Table,
     x: f32,
@@ -748,11 +781,15 @@ fn layout_nested(
     fonts: &mut FontRegistry,
     depth: usize,
     styles: &StyleTable,
+    labels: Option<&LabelMap>,
+    bookmark_labels: Option<&BookmarkLabels>,
 ) -> (LayoutItem, f32) {
     let frame = compute_table_frame(table, x, width);
-    let measured = measure_rows(table, &frame, fonts, depth, styles);
+    let measured = measure_rows(table, &frame, fonts, depth, styles, labels, bookmark_labels);
     // У вложенной таблицы свой `w:tblStyle` — разрешается тем же набором стилей.
-    let ctx = StyleContext::new(styles, table, depth);
+    let mut ctx = StyleContext::new(styles, table, depth);
+    ctx.labels = labels;
+    ctx.bookmark_labels = bookmark_labels;
     let result = layout_whole(table, &frame, &measured, y, fonts, &ctx);
     let fragment = TableFragment {
         y,
@@ -1299,6 +1336,8 @@ fn measure_rows<'a>(
     fonts: &mut FontRegistry,
     depth: usize,
     styles: &StyleTable,
+    labels: Option<&'a LabelMap>,
+    bookmark_labels: Option<&'a BookmarkLabels>,
 ) -> Vec<MeasuredRow<'a>> {
     let declared = compute_row_heights(&table.rows);
     // Кэш каскада — на вызов, как и требует [`StyleCache`]; своей таблицы стилей
@@ -1379,6 +1418,8 @@ fn measure_rows<'a>(
                 styles,
                 &mut cache,
                 frame.compat_c15_insets,
+                labels,
+                bookmark_labels,
             );
             let (w_top_c, w_bot_c) = row_border_twips[index][cell_index];
             let d_top_c = px_to_twips_round(measured_cell.padding_top);
@@ -1471,8 +1512,58 @@ fn measure_rows<'a>(
     measured
 }
 
+/// Последний абзац ячейки для расчёта межабзацного интервала следующей пары.
+struct PrevCellPara {
+    is_list: bool,
+    after: f32,
+    style: Option<crate::model::StyleId>,
+    contextual_spacing: bool,
+}
+
+/// Межабзацный `before` в ячейке с учётом `w:contextualSpacing`.
+///
+/// `cur` — `(before, after, is_list)` текущего абзаца; `is_list` означает пункт
+/// списка с `w:numPr` (`LabelMap` содержит `paragraph.id`). `contextualSpacing`
+/// подавляет интервал только между не-list соседями одного стиля — общий выбор
+/// по A/B на реальном D06 вместе с телом документа (ADR-0070 §3). При подавлении
+/// снимает `space_after` предыдущей последней строки: он уже вошёл в высоту
+/// предыдущего блока, и без снятия зазор остался бы.
+fn cell_pair_spacing(
+    blocks: &mut [MeasuredBlock],
+    styles: &StyleTable,
+    paragraph: &crate::model::Paragraph,
+    cache: &mut StyleCache,
+    prev: &mut Option<PrevCellPara>,
+    cur: (f32, f32, bool),
+) -> f32 {
+    let (cur_before, cur_after, is_list) = cur;
+    let style = super::cascade::effective_style_id(styles, paragraph).cloned();
+    let cs = super::cascade::resolve_paragraph_styled(styles, paragraph, cache)
+        .ppr
+        .contextual_spacing;
+    let suppress_cs = prev
+        .as_ref()
+        .is_some_and(|p| p.style == style && p.contextual_spacing && cs && !p.is_list && !is_list);
+    let space_before = if suppress_cs {
+        if let Some(MeasuredBlock::Line(last_line)) = blocks.last_mut() {
+            last_line.space_after = 0.0;
+        }
+        0.0
+    } else {
+        prev.as_ref()
+            .map_or(cur_before, |p| (cur_before - p.after).max(0.0))
+    };
+    *prev = Some(PrevCellPara {
+        is_list,
+        after: if suppress_cs { 0.0 } else { cur_after },
+        style,
+        contextual_spacing: cs,
+    });
+    space_before
+}
+
 /// Измерить содержимое ячейки: блоки строк текста и вложенных таблиц.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn measure_cell<'a>(
     cell: &'a Cell,
     table: &Table,
@@ -1482,6 +1573,8 @@ fn measure_cell<'a>(
     styles: &StyleTable,
     cache: &mut StyleCache,
     inset_defaults: Option<TableCellInsetDefaults>,
+    labels: Option<&'a LabelMap>,
+    bookmark_labels: Option<&'a BookmarkLabels>,
 ) -> MeasuredCell<'a> {
     let padding = cell_padding(cell, table);
     let (left_inset, right_inset) = match inset_defaults {
@@ -1509,7 +1602,7 @@ fn measure_cell<'a>(
     // где свободного места от `after` не остаётся, `w:vAlign` сдвига нет — так
     // нарисована первая строка `tables/cell_margins_valign.docx`. Word считает
     // так же: интервал — часть высоты строки, а не то, что остаётся за ней.
-    let mut previous_para_after: Option<f32> = None;
+    let mut previous_para: Option<PrevCellPara> = None;
     for item in &cell.items {
         match item {
             BlockItem::Paragraph(paragraph) => {
@@ -1522,15 +1615,19 @@ fn measure_cell<'a>(
                 // Разбиватель держит `fonts` заимствованными: его заимствование
                 // живёт ровно на время раскладки одного абзаца, чтобы не
                 // пересечься с измерением вложенной таблицы ниже.
+                let resolved_refs =
+                    bookmark_labels.and_then(|map| resolve_cell_ref_numbers(paragraph, map));
+                let paragraph_for_layout = resolved_refs.as_ref().unwrap_or(paragraph);
                 let layout = {
                     let mut breaker = LineBreaker::new(fonts, FontId::default());
                     layout_paragraph_styled(
                         styles,
-                        paragraph,
+                        paragraph_for_layout,
                         &LayoutState::for_cell(inner_width),
                         &LayoutOptions::default(),
                         cache,
                         &mut breaker,
+                        labels.and_then(|map| map.get(&paragraph.id)),
                         None,
                         None,
                         None,
@@ -1541,15 +1638,18 @@ fn measure_cell<'a>(
                 // высота блока и позиция текста считаются по ним одной арифметикой
                 // (см. [`MeasuredBlock::height`] и `layout_cell_blocks`).
                 let space_after = layout.space_after;
-                // Соседние абзацы в ячейке схлопывают вертикальный интервал до
-                // большего из `after` и `before`, а не складывают их (пробник LO:
-                // after=120 и before=120 дают шаг 11.55 + 6 = 17.55 pt).
-                let space_before = previous_para_after
-                    .take()
-                    .map_or(layout.space_before, |after| {
-                        (layout.space_before - after).max(0.0)
-                    });
-                previous_para_after = Some(space_after);
+                let space_before = cell_pair_spacing(
+                    &mut blocks,
+                    styles,
+                    paragraph,
+                    cache,
+                    &mut previous_para,
+                    (
+                        layout.space_before,
+                        space_after,
+                        labels.is_some_and(|m| m.get(&paragraph.id).is_some()),
+                    ),
+                );
                 let last_line = layout.lines.len().saturating_sub(1);
                 // Пустой абзац — одна строка нулевой ширины, как и в абзацах тела.
                 let borders = layout.borders.clone();
@@ -1591,8 +1691,16 @@ fn measure_cell<'a>(
                 }
             }
             BlockItem::Table(nested) if depth > 0 => {
-                previous_para_after = None;
-                let height = nested_table_height(nested, inner_width, fonts, depth - 1, styles);
+                previous_para = None;
+                let height = nested_table_height(
+                    nested,
+                    inner_width,
+                    fonts,
+                    depth - 1,
+                    styles,
+                    labels,
+                    bookmark_labels,
+                );
                 blocks.push(MeasuredBlock::Nested {
                     table: nested,
                     width: inner_width,
@@ -1618,9 +1726,11 @@ fn nested_table_height(
     fonts: &mut FontRegistry,
     depth: usize,
     styles: &StyleTable,
+    labels: Option<&LabelMap>,
+    bookmark_labels: Option<&BookmarkLabels>,
 ) -> f32 {
     let frame = compute_table_frame(table, 0.0, width);
-    measure_rows(table, &frame, fonts, depth, styles)
+    measure_rows(table, &frame, fonts, depth, styles, labels, bookmark_labels)
         .iter()
         .map(|row| row.height)
         .sum()
@@ -1747,6 +1857,10 @@ struct StyleContext<'a> {
     resolved: Option<TableStyleResolution<'a>>,
     /// Глубина вложенности таблицы: 0 — таблица тела, дальше — вложенные.
     depth: usize,
+    /// Предвычисленные метки списков по `NodeId` абзацев.
+    labels: Option<&'a LabelMap>,
+    /// Метки нумерации закладок для `REF` номера в ячейках.
+    bookmark_labels: Option<&'a BookmarkLabels>,
 }
 
 impl<'a> StyleContext<'a> {
@@ -1756,6 +1870,8 @@ impl<'a> StyleContext<'a> {
             styles,
             resolved: resolve_table_style(styles, table),
             depth,
+            labels: None,
+            bookmark_labels: None,
         }
     }
 
@@ -2271,6 +2387,8 @@ fn layout_cell_blocks(
                     fonts,
                     ctx.depth.saturating_sub(1),
                     ctx.styles,
+                    ctx.labels,
+                    ctx.bookmark_labels,
                 );
                 items.push(item);
                 cursor += height;
@@ -3635,6 +3753,8 @@ mod tests {
             &mut fonts,
             MAX_TABLE_DEPTH,
             &styles(Vec::new()),
+            None,
+            None,
         );
         let row_h = measured[0].height;
 

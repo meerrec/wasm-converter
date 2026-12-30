@@ -28,12 +28,14 @@ mod comments;
 mod context;
 mod document;
 mod footnotes;
+mod list_label;
 mod metadata;
 mod numbering;
 mod parse;
 mod rels;
 mod settings;
 mod styles;
+mod theme;
 mod xml;
 
 pub use error::{Error, Result};
@@ -74,7 +76,7 @@ pub use model::settings::{
 };
 pub use model::style::{
     CharacterStyle, ConditionalFormat, DefaultStyleIds, DocDefaults, NumberingStyle,
-    ParagraphStyle, StyleTable, TableStyle, TableStyleCondition,
+    ParagraphStyle, StyleTable, TableStyle, TableStyleCondition, ThemeFonts,
 };
 pub use model::table::{
     Cell, CellBorders, CellMargins, CellWidth, GridCol, HeightRule, Row, RowHeight, Table,

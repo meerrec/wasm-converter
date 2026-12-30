@@ -520,9 +520,10 @@ fn draw_page(
     let on_page = |painted: &PaintedCell<'_>| page_rect(painted.rect, &sheet_page.slice);
     // Заливки и рамки не выходят за правый край полосы столбцов страницы (и за
     // строки среза при печати по `_xlnm.Print_Area`): следующая полоса печатает
-    // свою часть объединения, а в правом поле страницы не рисуются линии соседних
+    // объединения, а в правом поле страницы не рисуются линии соседних
     // полос. Координаты ограничиваем локально, не меняя `painted.rect` и не
-    // вводя лишних PDF clip-областей (клипы ставят только диаграммы и overflow).
+    // вводя лишних PDF clip-областей (клип текста ставится ниже, только когда
+    // видимая строка реально пересекает край полосы).
     let limit_clip = cell_paint_limit_rect(sheet, sheet_page);
     let paint_rect = |painted: &PaintedCell<'_>| {
         let r = on_page(painted);
@@ -596,7 +597,9 @@ fn draw_page(
         let clip = match (clip, limit_clip) {
             (Some(a), Some(b)) => intersect_px(a, b),
             (Some(a), None) => Some(a),
-            (None, _) => None,
+            // Непереполненный текст тоже ограничен полосой колонок слева-направо:
+            // длинный баннер в mergeCell иначе доходит до правого поля листа.
+            (None, band) => band,
         };
         text::draw_cell_text(
             ops,

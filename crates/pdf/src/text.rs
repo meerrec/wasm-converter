@@ -19,7 +19,7 @@ use doc_converter_xlsx::layout::PX_PER_POINT;
 use doc_converter_xlsx::model::VerticalAlign;
 
 use crate::layout::{PageGeometry, RectPx};
-use crate::pdf::ops::{FontId, Op, Point, Pt, TextItem};
+use crate::pdf::ops::{FontId, Op, PaintMode, Point, Pt, TextItem};
 use crate::styles::{to_pdf_color, CellStyle};
 
 /// Поля текста внутри ячейки, пиксели раскладки.
@@ -92,9 +92,11 @@ pub fn clip_number(
 /// из стиля при 100 %: перенос не зависит от масштаба, как и в Excel, — а
 /// масштаб печати применяется к готовым координатам и к кеглю при записи
 /// операций. Пустой текст, нулевая ячейка и текст без единой строки после
-/// переноса не рисуют ничего. `clip` ограничивает видимую часть строк (по
-/// вертикали и по горизонтали по символам), эмитируя только видимые символы без
-/// PDF clip path.
+/// переноса не рисуют ничего. Строки целиком вне `clip` не эмитятся (поток
+/// остаётся целым для `pdftotext`/`ToUnicode`); если видимая строка всё же
+/// пересекает горизонтальную границу `clip` (длинный баннер `mergeCell` или
+/// `text_overflow` шире полосы), вокруг вывода ставится один PDF clip path
+/// `q`/`W n`/`Q` на ячейку, а внутри полосы клип-операторы не добавляются.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_cell_text(
     ops: &mut Vec<Op>,
@@ -148,15 +150,9 @@ pub fn draw_cell_text(
         }
     };
 
-    let text_color = if style.text_color_auto && lines.len() > 1 {
-        doc_converter_xlsx::paint::auto_contrast_text_color(style.fill)
-    } else {
-        style.text_color
-    };
-    ops.push(Op::SetFillColor {
-        col: to_pdf_color(text_color),
-    });
-
+    // Собираем только строки, пересекающие прямоугольник `clip` (как на main).
+    let mut visible: Vec<(&str, f32, f32)> = Vec::with_capacity(lines.len());
+    let mut crosses_x = false;
     for (index, range) in lines.iter().enumerate() {
         let line = &text[range.clone()];
         let width_px = measure_text_face(fonts, font_id, key, size_px, line);
@@ -167,26 +163,45 @@ pub fn draw_cell_text(
         };
         #[allow(clippy::cast_precision_loss)]
         let baseline_px = first_baseline_px + em_height_px * index as f32;
-        let draw_x_px = line_x_px;
         if let Some(clip) = clip {
-            // Пропускаем только строки целиком вне области клипа: выбирая
-            // видимые строки, но сохраняя полную строку в PDF-потоке, мы не
-            // ломаем извлечение текста и ToUnicode (как в потоке LibreOffice,
-            // где текст строки цел, а края режет клип).
+            // По вертикали строки целиком вне `clip` не эмитятся; по горизонтали
+            // полосы текст обрезает PDF clip path (`W n`), а целая строка
+            // остаётся в потоке (ToUnicode/`pdftotext` и печать merge-частей на
+            // соседних полосах не ломаются).
             let line_top = baseline_px - metrics.ascent;
             let line_bottom = baseline_px - metrics.descent;
             if line_top >= clip.y + clip.h || line_bottom <= clip.y {
                 continue;
             }
             let line_right = line_x_px + width_px;
-            if line_right <= clip.x || line_x_px >= clip.x + clip.w {
-                continue;
+            if line_x_px < clip.x - 0.05 || line_right > clip.x + clip.w + 0.05 {
+                crosses_x = true;
             }
         }
         if line.trim().is_empty() {
             continue;
         }
-        let cursor_x_pt = page.px_to_pt(draw_x_px) + page.origin_x_pt();
+        visible.push((line, line_x_px, baseline_px));
+    }
+
+    let active_clip = clip.filter(|_| crosses_x);
+    if let Some(c) = active_clip {
+        ops.push(Op::SaveGraphicsState);
+        ops.push(Op::DrawPolygon {
+            polygon: crate::chart::rect_polygon(page, c, PaintMode::Clip),
+        });
+    }
+    let text_color = if style.text_color_auto && lines.len() > 1 {
+        doc_converter_xlsx::paint::auto_contrast_text_color(style.fill)
+    } else {
+        style.text_color
+    };
+    ops.push(Op::SetFillColor {
+        col: to_pdf_color(text_color),
+    });
+
+    for (line, line_x_px, baseline_px) in visible {
+        let cursor_x_pt = page.px_to_pt(line_x_px) + page.origin_x_pt();
         let baseline_y_pt = page.y_px_to_pt(baseline_px) + page.origin_y_pt();
 
         // Каждый фрагмент — своё `BT`/`ET`: `Td` внутри текстовой секции
@@ -208,6 +223,9 @@ pub fn draw_cell_text(
             font: pdf_font.clone(),
         });
         ops.push(Op::EndTextSection);
+    }
+    if active_clip.is_some() {
+        ops.push(Op::RestoreGraphicsState);
     }
 }
 
@@ -549,5 +567,70 @@ mod tests {
             page.y_px_to_pt(first_baseline_px) + page.origin_y_pt()
         );
         assert!(((y3_top - y1_top) - 2.0 * page.px_to_pt(em_height)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn band_clip_wraps_only_partially_overflowing_banner_text() {
+        let mut fonts = test_fonts();
+        let page = PageGeometry::new(&PageConfig::default());
+        let narrow_no_wrap = CellStyle {
+            wrap: false,
+            ..style()
+        };
+        let clip = RectPx::new(0.0, 0.0, 80.0, 400.0);
+        let text_rect = RectPx::new(10.0, 20.0, 400.0, 40.0);
+
+        let mut ops_fit = Vec::new();
+        draw_cell_text(
+            &mut ops_fit,
+            &mut fonts,
+            &FontId("F1".to_owned()),
+            &page,
+            "ok",
+            &narrow_no_wrap,
+            text_rect,
+            Some(clip),
+        );
+        assert!(
+            !ops_fit.iter().any(|op| matches!(op, Op::SaveGraphicsState)),
+            "строка внутри полосы не должна получать PDF clip-операторы"
+        );
+
+        let long = "Длинный баннер объединённой ячейки шире полосы набора";
+        let mut ops_bleed = Vec::new();
+        draw_cell_text(
+            &mut ops_bleed,
+            &mut fonts,
+            &FontId("F1".to_owned()),
+            &page,
+            long,
+            &narrow_no_wrap,
+            text_rect,
+            Some(clip),
+        );
+        assert!(ops_bleed
+            .iter()
+            .any(|op| matches!(op, Op::SaveGraphicsState)));
+        assert!(ops_bleed
+            .iter()
+            .any(|op| matches!(op, Op::DrawPolygon { .. })));
+        assert!(ops_bleed
+            .iter()
+            .any(|op| matches!(op, Op::RestoreGraphicsState)));
+        let emitted: Vec<&str> = ops_bleed
+            .iter()
+            .filter_map(|op| match op {
+                Op::WriteText { items, .. } => match items.first() {
+                    Some(crate::pdf::ops::TextItem::Text(s)) => Some(s.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            emitted,
+            vec![long],
+            "полный текст строки остаётся в PDF-потоке для извлечения"
+        );
     }
 }

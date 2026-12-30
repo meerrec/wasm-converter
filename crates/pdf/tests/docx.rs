@@ -736,6 +736,10 @@ fn set_first_run_family(doc: &mut Document, family: &str) {
         cs: Some(family.to_owned()),
         east_asia: None,
         hint: None,
+        ascii_theme: None,
+        h_ansi_theme: None,
+        east_asia_theme: None,
+        cs_theme: None,
     });
 }
 
@@ -941,6 +945,10 @@ fn two_extra_families_embed_distinct_programs() {
             cs: Some(family.to_owned()),
             east_asia: None,
             hint: None,
+            ascii_theme: None,
+            h_ansi_theme: None,
+            east_asia_theme: None,
+            cs_theme: None,
         });
     }
     let regular = doc_converter_render::font::default_font_bytes();
@@ -1397,5 +1405,62 @@ fn without_w_kern_no_tj_offsets_are_emitted() {
     assert!(
         runs.iter().any(|(_, run)| run.contains(text.trim_end())),
         "текст строки сохранился: {runs:?}"
+    );
+}
+
+#[test]
+fn bold_second_fragment_embeds_bold_program_when_line_is_regular() {
+    // Строка начинается обычным прогоном (`Line.bold == false`), а полужирность
+    // есть только у второго `LineFragment`. Без учёта фрагментов в наборе лиц
+    // подмножества PDF не встраивал Bold, и фрагмент рисовался regular'ом.
+    let mut doc = document("basic/multiple_runs.docx");
+    let BlockItem::Paragraph(paragraph) = &mut doc.body.items[0] else {
+        panic!("первый блок — абзац");
+    };
+    let base_run = paragraph
+        .runs
+        .iter()
+        .find_map(|inline| match inline {
+            Inline::Run(run) => Some(run.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let fonts = Some(doc_converter_docx::RFonts {
+        ascii: Some("Test Family".to_owned()),
+        ..doc_converter_docx::RFonts::default()
+    });
+    let mut r1 = base_run;
+    r1.id = doc_converter_core::NodeId::new(900_001);
+    r1.rpr = Box::default();
+    r1.rpr.r_fonts = fonts;
+    r1.content = vec![doc_converter_docx::RunContent::Text("First ".to_owned())];
+    let mut r2 = r1.clone();
+    r2.id = doc_converter_core::NodeId::new(900_002);
+    r2.rpr.b = Some(Toggle::On);
+    r2.content = vec![doc_converter_docx::RunContent::Text("Second".to_owned())];
+    paragraph.runs = vec![Inline::Run(r1), Inline::Run(r2)];
+
+    let regular = rename_family(
+        doc_converter_render::font::default_font_bytes(),
+        "Test Family",
+        "TestFamily-Regular",
+    );
+    let bold = rename_family(
+        doc_converter_render::font::bold_font_bytes(),
+        "Test Family",
+        "TestFamily-Bold",
+    );
+    let bytes = export_with(
+        &doc,
+        &[
+            ("Test Family".to_owned(), FontFaceKey::REGULAR, regular),
+            ("Test Family".to_owned(), FontFaceKey::of(true, false), bold),
+        ],
+    );
+    let pdf = Pdf::load_mem(&bytes).expect("PDF разбирается lopdf");
+    let names = base_fonts(&pdf);
+    assert!(
+        names.iter().any(|name| name.ends_with("+TestFamily-Bold")),
+        "полужирный фрагмент не обязан начинать строку, чтобы Bold встроился: {names:?}"
     );
 }

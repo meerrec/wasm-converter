@@ -1223,6 +1223,10 @@ fn parse_r_fonts(attrs: &[Attr<'_>]) -> RFonts {
         east_asia: find(attrs, "eastAsia").map(str::to_owned),
         cs: find(attrs, "cs").map(str::to_owned),
         hint: find(attrs, "hint").map(font_hint),
+        ascii_theme: find(attrs, "asciiTheme").map(str::to_owned),
+        h_ansi_theme: find(attrs, "hAnsiTheme").map(str::to_owned),
+        east_asia_theme: find(attrs, "eastAsiaTheme").map(str::to_owned),
+        cs_theme: find(attrs, "cstheme").map(str::to_owned),
     }
 }
 

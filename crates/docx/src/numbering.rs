@@ -966,8 +966,6 @@ fn parse_tabs(
 
 /// Разобрать `w:rFonts`.
 ///
-/// Шрифты темы (`w:asciiTheme`, …) модель не хранит: в ней есть только явные
-/// имена, и выдумывать имена из темы на разборе нельзя — тема живёт в другой части.
 fn parse_rfonts(attrs: &[Attr<'_>]) -> RFonts {
     RFonts {
         ascii: find(attrs, "ascii").map(str::to_owned),
@@ -975,6 +973,10 @@ fn parse_rfonts(attrs: &[Attr<'_>]) -> RFonts {
         east_asia: find(attrs, "eastAsia").map(str::to_owned),
         cs: find(attrs, "cs").map(str::to_owned),
         hint: find(attrs, "hint").map(font_hint),
+        ascii_theme: find(attrs, "asciiTheme").map(str::to_owned),
+        h_ansi_theme: find(attrs, "hAnsiTheme").map(str::to_owned),
+        east_asia_theme: find(attrs, "eastAsiaTheme").map(str::to_owned),
+        cs_theme: find(attrs, "cstheme").map(str::to_owned),
     }
 }
 

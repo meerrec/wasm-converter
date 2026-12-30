@@ -1,4 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -138,11 +139,89 @@ function fixtures(): Plugin {
   };
 }
 
+/**
+ * Отдаёт `/sw.js` в dev и `vite preview` теми же байтами, что и на Pages
+ * (`scripts/pages/sw.js`), но только для локальных серверов: файл не кладётся
+ * в `public/`, а значит не попадает в `dist/` и не ломает раскладку публикации
+ * (workflow Pages сам кладёт воркер в корень `.pages/sw.js`, а не в `/viewer/`).
+ * `configurePreviewServer` нужен отдельно: `vite preview` раздаёт собранный
+ * `dist/`, где `sw.js` нет, и без него резерв в preview не работал бы.
+ *
+ * Читаем файл на каждый запрос: он маленький, а правки `sw.js` сразу видны
+ * браузеру без перезапуска Vite и без закэшированной копии.
+ */
+function localIsolationSw(): Plugin {
+  const swFile = path.resolve(import.meta.dirname, '../../scripts/pages/sw.js');
+  let routes: Record<string, true> = { '/sw.js': true };
+
+  // Регистрируемся как pre-hook (без возврата функции из configureServer /
+  // configurePreviewServer): SPA fallback Vite живёт среди внутренних
+  // middleware после pre-hook и иначе отдал бы на `/sw.js` index.html с
+  // `Content-Type: text/html`, на чём регистрация воркера падает.
+  const middleware = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    next: (err?: unknown) => void,
+  ): void => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
+      return;
+    }
+    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (!Object.hasOwn(routes, pathname)) {
+      next();
+      return;
+    }
+    readFile(swFile)
+      .then((content) => {
+        // Ответ, завершённый в pre-hook, идёт мимо внутреннего middleware
+        // заголовков Vite, поэтому COOP/COEP/CORP ставим здесь сами: сам
+        // скрипт воркера тоже запрашивается под COEP изолированной страницы.
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        // Заголовок лишь ограничивает максимально допустимую область воркера
+        // сверху; дефолтную область самого скрипта он не меняет (`isolation.ts`
+        // вызывает `register()` без `scope`).
+        res.setHeader('Service-Worker-Allowed', '/');
+        res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+        res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+        res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+        if (req.method === 'HEAD') {
+          res.end();
+        } else {
+          res.end(content);
+        }
+      })
+      // Явный 500 через `next(err)`, а не `next()`: падение в SPA fallback
+      // отдало бы `index.html` с `text/html` и тихо сломало бы регистрацию.
+      .catch(next);
+  };
+
+  return {
+    name: 'doc-converter-local-isolation-sw',
+    configResolved(config) {
+      // Путь регистрации считаем той же формулой, что `siteRootUrl` в
+      // `src/lib/viewer_urls.ts`: `../` от `BASE_URL`, то есть уровень выше базы.
+      // При базе `/repo/viewer/` (Pages) это `/repo/sw.js`, а не `/repo/viewer/sw.js`.
+      // `/sw.js` оставляем явно: это путь при локальной базе `/` (и `/wasm-converter/`).
+      const swPath = new URL('../sw.js', new URL(config.base, 'http://localhost')).pathname;
+      routes = { '/sw.js': true, [swPath]: true };
+    },
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+  };
+}
+
 export default defineConfig({
   // Pages отдаёт проект по `/wasm-converter/`, значение базы приходит из
   // workflow; локально и в тестах база остаётся корнем.
   base: process.env.VITE_BASE ?? '/',
-  plugins: [react(), fixtures()],
+  plugins: [react(), fixtures(), localIsolationSw()],
   optimizeDeps: {
     // Редактор подтягивает jszip и xmldom из ленивых чанков страниц и воркера:
     // без явного списка Vite обнаруживает их при первом открытии документа,

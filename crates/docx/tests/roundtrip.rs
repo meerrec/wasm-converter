@@ -28,7 +28,8 @@ use doc_converter_docx::{
     RelFromH, RelFromV, Relationships, Row, RowHeight, Run, RunContent, RunEdits, Section,
     SectionProperties, SectionType, Settings, Shading, ShadingPattern, StyleId, StyleTable,
     TabLeader, TabStop, TabStopKind, Table, TableBorders, TableLayout, TableLook, TableStyle,
-    TableStyleCondition, TableWidth, Toggle, Twips, Underline, VMerge, VertAlign, WrapKind,
+    TableStyleCondition, TableWidth, ThemeFonts, Toggle, Twips, Underline, VMerge, VertAlign,
+    WrapKind,
 };
 // Парсер наружу открывается одним входом `open`: вариант с `ZipLimits` — внутренний.
 use doc_converter_docx::open;
@@ -149,6 +150,10 @@ fn full_rpr() -> RawRPr {
             east_asia: Some("MS Mincho".to_owned()),
             cs: Some("Times New Roman".to_owned()),
             hint: Some(FontHint::EastAsia),
+            ascii_theme: None,
+            h_ansi_theme: None,
+            east_asia_theme: None,
+            cs_theme: None,
         }),
         b: Some(Toggle::On),
         i: Some(Toggle::Off),
@@ -711,6 +716,7 @@ fn full_styles() -> StyleTable {
             table: Some(StyleId::from("TableNormal")),
             numbering: Some(StyleId::from("NoList")),
         },
+        theme_fonts: ThemeFonts::default(),
     }
 }
 
@@ -811,6 +817,7 @@ fn full_settings() -> Settings {
             )],
         },
         character_spacing_control: CharacterSpacingControl::CompressPunctuationAndJapaneseKana,
+        update_fields: true,
     }
 }
 

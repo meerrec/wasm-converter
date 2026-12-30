@@ -249,6 +249,18 @@ pub struct RFonts {
     pub cs: Option<String>,
     /// Подсказка, каким из шрифтов набирать символ (`w:hint`).
     pub hint: Option<FontHint>,
+    /// Тема для латиницы (`w:asciiTheme`); по спецификации старше `w:ascii`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ascii_theme: Option<String>,
+    /// Тема для `hAnsi` (`w:hAnsiTheme`); старше `w:hAnsi`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h_ansi_theme: Option<String>,
+    /// Тема для восточноазиатских знаков (`w:eastAsiaTheme`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub east_asia_theme: Option<String>,
+    /// Тема для сложных скриптов (`w:cstheme`); старше `w:cs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cs_theme: Option<String>,
 }
 
 /// Подсказка выбора шрифта по коду символа (`w:hint`, `ST_Hint`).

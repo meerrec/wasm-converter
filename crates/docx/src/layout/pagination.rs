@@ -314,6 +314,16 @@ impl Paginator {
         self.break_page(next, finished_section, true)
     }
 
+    /// Переопределить секцию уже пустой текущей страницы без создания новой.
+    ///
+    /// Отличается от `set_section` для `Continuous` тем, что сбрасывает курсор
+    /// на верх новой страницы (страница пуста, продолжать внутри неё нечего).
+    pub fn reuse_empty_page_for_section(&mut self, section: &Section, index: usize) {
+        self.set_section(section, index);
+        self.current_page.items.clear();
+        self.current_y = self.current_page.margins.top;
+    }
+
     /// Секция, в геометрии которой идёт раскладка.
     #[must_use]
     pub fn current_section(&self) -> &Section {
@@ -339,6 +349,10 @@ impl Paginator {
         let mut page = page_for(self.current_page.number, section);
         page.items = items;
         self.current_page = page;
+        // Новые поля страницы сбросили резерв под колонтитулы — вернуть их,
+        // чтобы нижнее поле под унаследованный подвал оставалось поднятым.
+        self.apply_header_extent();
+        self.apply_footer_extent();
         self.reset_columns();
     }
 
