@@ -227,7 +227,7 @@ impl<'a> LineBreaker<'a> {
         max_width: f32,
         range: Range<usize>,
         limit: Option<usize>,
-        tab_gaps: Option<&[Range<usize>]>,
+        _tab_gaps: Option<&[Range<usize>]>,
     ) -> Vec<SpannedLine> {
         let mut lines = Vec::new();
         let from = range.start;
@@ -243,7 +243,6 @@ impl<'a> LineBreaker<'a> {
         let mut line_start: Option<usize> = None;
         let mut line_end = 0usize;
         let mut line_width = 0.0;
-        let mut compressible_width = 0.0;
 
         let mut byte = from;
         if from == 0 {
@@ -273,7 +272,6 @@ impl<'a> LineBreaker<'a> {
                     }
                 }
                 line_width = 0.0;
-                compressible_width = 0.0;
                 continue;
             }
             if ch.is_whitespace() {
@@ -317,15 +315,14 @@ impl<'a> LineBreaker<'a> {
                     // Пробелы и табуляции между словами занимают место в строке:
                     // их ширина — часть суммарной.
                     let gap = self.measure_spanned(text, spans, line_end..word_start);
-                    let gap_compressible = tab_gaps.map_or(0.0, |gaps| {
-                        self.compressible_space_width(text, spans, line_end..word_start, gaps)
-                    });
+                    // Строка при `w:jc="both"` обязана помещаться в `max_width` по
+                    // естественной ширине: раньше допуск 25% от ширины пробелов
+                    // собирал строку шире полосы, и PDF-выключка вынужденно
+                    // сжимала пробелы до отрицательной ширины (слова сливались).
                     let candidate_width = line_width + gap + width;
-                    let compression = (compressible_width + gap_compressible) * 0.25;
-                    if candidate_width <= max_width + compression {
+                    if candidate_width <= max_width {
                         line_width = candidate_width;
                         line_end = word_end;
-                        compressible_width += gap_compressible;
                     } else {
                         let hyphen = self.discretionary_hyphen_width(text, spans, start..line_end);
                         lines.push(Self::spanned_line(
@@ -336,7 +333,6 @@ impl<'a> LineBreaker<'a> {
                         if limit.is_some_and(|limit| lines.len() >= limit) {
                             return lines;
                         }
-                        compressible_width = 0.0;
                         if fits {
                             line_start = Some(word_start);
                             line_end = word_end;
@@ -361,42 +357,6 @@ impl<'a> LineBreaker<'a> {
             lines.push(Self::spanned_line(spans, start..line_end, line_width));
         }
         lines
-    }
-
-    /// Ширина обычных пробелов промежутка, исключая диапазоны табуляций.
-    fn compressible_space_width(
-        &mut self,
-        text: &str,
-        spans: &[MetricSpan],
-        range: Range<usize>,
-        tab_gaps: &[Range<usize>],
-    ) -> f32 {
-        let mut width = 0.0;
-        let mut cursor = range.start;
-        for tab in tab_gaps {
-            let start = tab.start.max(range.start).min(range.end);
-            let end = tab.end.max(range.start).min(range.end);
-            if start >= end {
-                continue;
-            }
-            width += self.measure_spaces_only(text, spans, cursor..start);
-            cursor = end;
-        }
-        width + self.measure_spaces_only(text, spans, cursor..range.end)
-    }
-
-    /// Ширина диапазона, если он состоит только из обычных пробелов.
-    fn measure_spaces_only(
-        &mut self,
-        text: &str,
-        spans: &[MetricSpan],
-        range: Range<usize>,
-    ) -> f32 {
-        if range.start < range.end && text[range.clone()].chars().all(|ch| ch == ' ') {
-            self.measure_spanned(text, spans, range)
-        } else {
-            0.0
-        }
     }
 
     /// Ширина видимого дефиса, если диапазон заканчивается `w:softHyphen`.
