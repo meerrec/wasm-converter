@@ -1,5 +1,12 @@
 # @meerrec/vue
 
+## 2.4.4
+
+### Patch Changes
+
+- Updated dependencies
+  - @meerrec/core@2.4.4
+
 ## 2.4.3
 
 ### Patch Changes

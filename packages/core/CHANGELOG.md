@@ -1,5 +1,12 @@
 # @doc-converter/core
 
+## 2.4.4
+
+### Patch Changes
+
+- Новый пример `examples/word-viewer` — просмотрщик DOCX в духе Word Online на `createDocxViewer`: открытие файла и drag-and-drop, оглавление и поиск по TextLayer с подсветкой поверх canvas, зум и автоподгон ширины страниц, счётчик страниц; автозагрузка шрифтов из `@meerrec/fonts` плюс дополнительный манифест из 24 гарнитур (PT Sans Narrow, STIX Two Math, Noto Sans Symbols, Noto Sans Bengali и алиасы). Пример публикуется на GitHub Pages по адресу `/word-viewer/` рядом с основным демо (PR #100).
+  - @meerrec/wasm@2.4.4
+
 ## 2.4.3
 
 ### Patch Changes

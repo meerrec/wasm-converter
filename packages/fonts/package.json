@@ -1,6 +1,6 @@
 {
   "name": "@meerrec/fonts",
-  "version": "2.4.3",
+  "version": "2.4.4",
   "description": "Font assets for @meerrec viewers: Carlito, Noto Arabic/CJK, Liberation, OpenSymbol and openly licensed substitutes with their licenses.",
   "license": "Apache-2.0",
   "repository": {

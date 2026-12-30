@@ -24,8 +24,8 @@
 раскладка DOCX и XLSX, оба транспорта кадра first-class, просмотрщики,
 экспорт PDF/Markdown/HTML/текста, CLI с батч-конвертацией, оракул против
 LibreOffice, бенчмарки против JS-библиотек; спайк LibreOffice-WASM закрыт
-решением no-go. Текущий релиз — `2.4.3`, тег `v2.4.3`: пятнадцать пакетов
-`@meerrec/*@2.4.3` в npmjs.org — основной реестр, установка без токена
+решением no-go. Текущий релиз — `2.4.4`, тег `v2.4.4`: пятнадцать пакетов
+`@meerrec/*@2.4.4` в npmjs.org — основной реестр, установка без токена
 ([ADR-0027](docs/adr/0027-npmjs-primary-registry.md); GitHub Packages —
 зеркало, crates.io — non-goal,
 [ADR-0026](docs/adr/0026-rust-crates-distribution.md)). В релиз вошли
@@ -36,7 +36,14 @@ DOM-overlay для доступности
 ([ADR-0042](docs/adr/0042-rtl-font-coverage.md)) и обёртки
 `@meerrec/react`/`@meerrec/vue`/`@meerrec/svelte`.
 
-В `2.4.3` печатный экспорт XLSX и DOCX в PDF дополнительно выровнен с
+В `2.4.4` добавлен пример `examples/word-viewer` — просмотрщик DOCX
+в духе Word Online на `createDocxViewer`: оглавление и поиск по текстовому
+слою с подсветкой поверх canvas, зум и автоподгон ширины страниц, автозагрузка
+шрифтов из `@meerrec/fonts` плюс дополнительный манифест из 24 гарнитур;
+пример публикуется на GitHub Pages в `/word-viewer/` рядом с основным демо
+(PR #100).
+
+В `2.4.4` печатный экспорт XLSX и DOCX в PDF дополнительно выровнен с
 LibreOffice: в XLSX уточнены переносы длинных строк с неразрывными и
 множественными пробелами, отступ `indent`, внешние рамки объединённых ячеек,
 авто-высота строк и обрезка текста ячеек по полосе страницы; в DOCX — каскад
@@ -134,7 +141,7 @@ GitHub Pages не отдаёт заголовки cross-origin isolation (COOP/C
 
 ### Установка
 
-Пятнадцать пакетов `@meerrec/*` версии `2.4.3`: `core`, `fonts`, `wasm`,
+Пятнадцать пакетов `@meerrec/*` версии `2.4.4`: `core`, `fonts`, `wasm`,
 `wasm-docx`, `wasm-pdf`, `wasm-pptx`, `wasm-pptx-pdf`, `wasm-xlsb`, `wasm-ods`,
 `wasm-odt`, `wasm-odp`, `cli`, `react`, `vue`, `svelte`.
 Основной реестр — `registry.npmjs.org`, установка без токена
@@ -152,7 +159,7 @@ npm install -g @meerrec/cli
 ```
 
 Архивы исходного кода доступны на странице релиза
-[`v2.4.3`](https://github.com/meerrec/wasm-converter/releases/tag/v2.4.3).
+[`v2.4.4`](https://github.com/meerrec/wasm-converter/releases/tag/v2.4.4).
 Отдельные `.tgz`-файлы релизный workflow не прикладывает; npm-пакеты
 устанавливаются из реестров командами выше.
 

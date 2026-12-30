@@ -1,5 +1,7 @@
 # @doc-converter/wasm-pdf
 
+## 2.4.4
+
 ## 2.4.3
 
 ### Patch Changes
