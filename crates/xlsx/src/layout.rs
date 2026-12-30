@@ -37,6 +37,13 @@ pub const MAX_DIGIT_WIDTH: f32 = MAX_DIGIT_TWIPS / TWIPS_PER_PX;
 /// прежним — оно совпадает с эталоном в пределах пятой доли пикселя.
 pub const DEFAULT_COL_WIDTH_PX: f32 = 64.0;
 
+/// Шаг отступа `indent` в пикселях раскладки 96 dpi: 7,5 pt (10 px) на единицу.
+///
+/// Замерено по PDF `LibreOffice` для ячеек `indent="1"`: левый край текста стоит
+/// на 8,53 pt от бордюра против базовых 1,02 pt у ячеек без отступа. Шаг один
+/// раз сдвигает начало левой строки и один раз вычитается из ширины переноса.
+pub const INDENT_UNIT_PX: f32 = 10.0;
+
 /// Сколько целых шагов укладывается в отрезок.
 ///
 /// Отрицательного смещения тут быть не может — координата уже проверена, — а
@@ -321,7 +328,7 @@ impl SheetLayout {
         fonts: &mut doc_converter_render::font::FontRegistry,
     ) {
         use doc_converter_render::font::FontFaceKey;
-        use doc_converter_render::text_measure::break_lines_face;
+        use doc_converter_render::text_measure::break_lines_xlsx_face;
 
         // Вертикальная добавка авто-высоты в пункты (пересчитывается в px ниже).
         const ROW_VERTICAL_PAD_PT: f32 = 1.0;
@@ -365,8 +372,14 @@ impl SheetLayout {
                 let line_step_px = (metrics.ascent.round() - metrics.descent.round()).max(1.0);
                 let pad_px = ROW_VERTICAL_PAD_PT * PX_PER_POINT;
                 let lines = if format.alignment.wrap_text {
-                    let inner_w = (width_px - 2.0 * (4.0 / 3.0)).max(1.0);
-                    break_lines_face(fonts, font_id, key, size_px, &text, inner_w)
+                    // Окно `OptimalHeight` в EditEngine LibreOffice чуть уже окна
+                    // отрисовки: дополнительные 3 px раскладки воспроизводят его
+                    // запас и переносы авто-высоты без смены переносов при рисовании.
+                    const AUTOH_EXTRA_INSET_PX: f32 = 3.0;
+                    let indent_px = f32::from(format.alignment.indent) * INDENT_UNIT_PX;
+                    let inner_w =
+                        (width_px - 2.0 * (4.0 / 3.0) - indent_px - AUTOH_EXTRA_INSET_PX).max(1.0);
+                    break_lines_xlsx_face(fonts, font_id, key, size_px, &text, inner_w)
                         .len()
                         .max(1)
                 } else {

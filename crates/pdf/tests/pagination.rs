@@ -291,6 +291,10 @@ fn page_counts_are_pinned() {
 /// целых 1/100 mm, слоты пустых абзацев и ведущие пробелы абзацев в переносе,
 /// контрастный авто-цвет текста на тёмной заливке, авто-высоты без `customHeight`
 /// и отсечение исходных сторон рамок полосой без фиктивных рёбер среза.
+/// `edge-merged-styled` пересчитан: толщина `medium` приведена к штриху LO
+/// (1.75 pt вместо 1.5 pt), а внешняя правая рамка объединения `A1:C1` берётся
+/// с крайней ячейки диапазона, а не со стороны `right` якоря. Остальные семь
+/// эталонов не изменились.
 const DRAWING: &[(&str, u64)] = &[
     ("scale-ten-pages.xlsx", 0xbccd9e3f85cd1a6a),
     ("edge-many-rows.xlsx", 0x10a5ff02cbeec638),
@@ -299,7 +303,7 @@ const DRAWING: &[(&str, u64)] = &[
     // Overflow клиппуется текущей полосой страницы (регрессия #76).
     ("values-strings.xlsx", 0x7a169d03daee6d32),
     ("layout-column-widths.xlsx", 0x813f3e8606ac4130),
-    ("edge-merged-styled.xlsx", 0x83a0f21f3dfa24fc),
+    ("edge-merged-styled.xlsx", 0xe40cda0b9d05b9b1),
     ("content-empty-sheet.xlsx", 0x0a06e1e5c37aaf6d),
 ];
 

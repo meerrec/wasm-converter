@@ -566,7 +566,10 @@ pub(crate) fn paginate_in_area<'a>(
             } else {
                 column_bands_over(&bands_x, &col_span)
             };
-            let style = styles::resolve(book, cell);
+            let mut style = styles::resolve(book, cell);
+            if let Some(range) = sheet.merges.anchored_at(at) {
+                style.border = merged_outline_border(book, sheet, range);
+            }
             if !has_visible_content(book, sheet_index, at, cell, &style)
                 || rows.is_empty()
                 || cols.is_empty()
@@ -971,6 +974,103 @@ fn column_bands_over(bands: &[Range<u32>], span: &Range<u32>) -> Range<usize> {
 fn row_bands_over(bands: &[RowBand], span: &Range<u32>) -> Range<usize> {
     bands.partition_point(|band| band.rows.end <= span.start)
         ..bands.partition_point(|band| band.rows.start < span.end)
+}
+
+/// Внешний контур рамки объединённого диапазона по его крайним ячейкам.
+///
+/// В OOXML правая внешняя линия записана на последней ячейке столбца диапазона
+/// (`C2.right`), а нижняя — на нижней строке (`B2.bottom`), тогда как одноимённые
+/// стороны у якоря сброшены. Рисование `border` якоря на растянутом прямоугольнике
+/// теряло такие линии. Здесь каждая сторона выбирается с максимальным весом вдоль
+/// своего края. Отсечение по полосе печати остаётся в `draw_border_clipped` по
+/// исходному `rect`, поэтому фиктивные вертикальные рёбра на срезе не появляются.
+fn merged_outline_border(
+    book: &Workbook,
+    sheet: &Sheet,
+    range: CellRange,
+) -> doc_converter_xlsx::Border {
+    let mut outline = sheet
+        .cells
+        .cell(range.first)
+        .map(|cell| styles::resolve(book, cell).border)
+        .unwrap_or_default();
+    let fallback = outline;
+    outline.left = strongest_edge_side(
+        book,
+        sheet,
+        (range.first.row..=range.last.row).map(|row| (row, range.first.col)),
+        |b| b.left,
+        fallback.left,
+    );
+    outline.right = strongest_edge_side(
+        book,
+        sheet,
+        (range.first.row..=range.last.row).map(|row| (row, range.last.col)),
+        |b| b.right,
+        fallback.right,
+    );
+    outline.top = strongest_edge_side(
+        book,
+        sheet,
+        (range.first.col..=range.last.col).map(|col| (range.first.row, col)),
+        |b| b.top,
+        fallback.top,
+    );
+    outline.bottom = strongest_edge_side(
+        book,
+        sheet,
+        (range.first.col..=range.last.col).map(|col| (range.last.row, col)),
+        |b| b.bottom,
+        fallback.bottom,
+    );
+    outline
+}
+
+/// Самая сильная сторона вдоль внешнего края; если на крае одни `None` — сторона
+/// из `fallback` (якоря).
+fn strongest_edge_side(
+    book: &Workbook,
+    sheet: &Sheet,
+    coords: impl Iterator<Item = (u32, u32)>,
+    select: fn(doc_converter_xlsx::Border) -> doc_converter_xlsx::BorderSide,
+    fallback: doc_converter_xlsx::BorderSide,
+) -> doc_converter_xlsx::BorderSide {
+    let weight = |side: doc_converter_xlsx::BorderSide| -> u8 {
+        // Порядок весов повторяет `xlsx::paint::border_line` (Excel 5.0/7.0):
+        // Double > Thick > Medium > Thin > Dashed > Dotted > Hair.
+        use doc_converter_xlsx::BorderStyle as Model;
+        match side.style {
+            Model::None => 0,
+            Model::Hair => 1,
+            Model::Dotted => 2,
+            Model::Dashed | Model::DashDot | Model::DashDotDot | Model::SlantDashDot => 3,
+            Model::Thin => 4,
+            Model::MediumDashed | Model::MediumDashDot | Model::MediumDashDotDot => 5,
+            Model::Medium => 6,
+            Model::Thick => 7,
+            Model::Double => 8,
+        }
+    };
+    let mut best = doc_converter_xlsx::BorderSide::default();
+    for (row, col) in coords {
+        let Some(cell) = sheet.cells.cell(CellRef::new(row, col)) else {
+            continue;
+        };
+        let border = book
+            .styles()
+            .border(book.styles().resolve(cell.style).border)
+            .copied()
+            .unwrap_or_default();
+        let side = select(border);
+        if weight(side) > weight(best) {
+            best = side;
+        }
+    }
+    if weight(best) == 0 {
+        fallback
+    } else {
+        best
+    }
 }
 
 /// Диапазоны столбцов и строк, которые накрывает ячейка: своя клетка или всё
@@ -2649,6 +2749,118 @@ mod tests {
                 "столбец {} вне Print_Area",
                 painted.at.col
             );
+        }
+    }
+
+    #[test]
+    fn merged_outline_uses_edge_cells_and_clips_without_fake_band_edges() {
+        use doc_converter_xlsx::BorderStyle;
+        let styles = doc_converter_xlsx::styles::parse(
+            br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+                <fills count="1"><fill><patternFill patternType="none"/></fill></fills>
+                <borders count="4">
+                  <border/>
+                  <border><right style="thin"><color rgb="FF000000"/></right></border>
+                  <border><right style="medium"><color rgb="FF000000"/></right></border>
+                  <border><bottom style="thin"><color rgb="FF000000"/></bottom></border>
+                </borders>
+                <cellXfs count="4">
+                  <xf fontId="0" fillId="0" borderId="0"/>
+                  <xf fontId="0" fillId="0" borderId="1" applyBorder="1"/>
+                  <xf fontId="0" fillId="0" borderId="2" applyBorder="1"/>
+                  <xf fontId="0" fillId="0" borderId="3" applyBorder="1"/>
+                </cellXfs>
+              </styleSheet>"#,
+            "xl/styles.xml",
+        )
+        .unwrap();
+        let mut builder = WorksheetBuilder::new("xl/worksheets/sheet1.xml");
+        // A1:C1: у якоря A1 (style 2 — внутренняя right=medium, на срез не должна
+        // попасть как внешняя правая) и правый край C1 (style 1 — right=thin).
+        builder
+            .push(0, Cell::new(0, 2, CellValue::InlineString("merge".into())))
+            .unwrap();
+        builder.push(0, Cell::new(1, 0, CellValue::Empty)).unwrap();
+        builder.push(0, Cell::new(2, 1, CellValue::Empty)).unwrap();
+        // Вертикальное A2:A4: нижняя линия хранится на нижней ячейке A4 (row 3).
+        builder
+            .push(1, Cell::new(0, 0, CellValue::InlineString("v".into())))
+            .unwrap();
+        builder.push(2, Cell::new(0, 0, CellValue::Empty)).unwrap();
+        builder.push(3, Cell::new(0, 3, CellValue::Empty)).unwrap();
+        let mut merges = doc_converter_xlsx::Merges::default();
+        merges.push(CellRange::parse("A1:C1").unwrap());
+        merges.push(CellRange::parse("A2:A4").unwrap());
+        let content = SheetContent {
+            cells: builder.finish(),
+            merges,
+            ..SheetContent::default()
+        };
+        let meta = WorksheetMeta {
+            name: "Лист1".into(),
+            part: "xl/worksheets/sheet1.xml".into(),
+            state: SheetState::Visible,
+        };
+        let sheet = doc_converter_xlsx::Sheet::new(meta, content);
+        let book = Workbook::new(
+            vec![sheet],
+            SharedStrings::default(),
+            styles,
+            Theme::default(),
+            false,
+        );
+        let sheet = &book.sheets()[0];
+        let layout = SheetLayout::new(sheet).for_print();
+        let cfg = PageConfig::default();
+        let page = geometry(&cfg, sheet, &layout);
+        let pagination = paginate(&book, sheet, &layout, &page, &cfg);
+
+        let h_anchor = pagination.pages[0]
+            .cells
+            .iter()
+            .find(|p| p.at == CellRef::new(0, 0))
+            .expect("якорь A1 отрисован");
+        assert_eq!(
+            h_anchor.style.border.right.style,
+            BorderStyle::Thin,
+            "правая внешняя линия берётся с правого края C1, а не у якоря"
+        );
+        assert_eq!(h_anchor.style.border.left.style, BorderStyle::None);
+
+        let v_anchor = pagination.pages[0]
+            .cells
+            .iter()
+            .find(|p| p.at == CellRef::new(1, 0))
+            .expect("якорь A2 отрисован");
+        assert_eq!(
+            v_anchor.style.border.bottom.style,
+            BorderStyle::Thin,
+            "нижняя внешняя линия берётся с нижней ячейки A4"
+        );
+
+        // Отсечение полосой внутри ширины объединения не ставит фиктивной
+        // вертикальной линии на правом крае полосы.
+        let full = h_anchor.rect;
+        let half_w = full.w / 2.0;
+        let band_clip = RectPx::new(full.x, full.y, half_w, full.h);
+        let mut ops = Vec::new();
+        crate::border::draw_border_clipped(
+            &mut ops,
+            PageGeometry::new(&cfg).rect_to_pt(RectPx::new(full.x, full.y, full.w, full.h)),
+            Some(PageGeometry::new(&cfg).rect_to_pt(band_clip)),
+            page.height_pt(),
+            &h_anchor.style.border,
+            book.theme(),
+        );
+        for op in &ops {
+            if let crate::pdf::ops::Op::DrawLine { line } = op {
+                let xs: Vec<f32> = line.points.iter().map(|p| p.p.x.0).collect();
+                assert!(
+                    xs.windows(2).all(|w| (w[0] - w[1]).abs() > 1e-3),
+                    "на правом срезе полосы не должно быть вертикальной линии"
+                );
+            }
         }
     }
 }

@@ -14,8 +14,10 @@ use std::ops::Range;
 
 use doc_converter_render::display_list::TextAlign;
 use doc_converter_render::font::{FontFaceKey, FontRegistry};
-use doc_converter_render::text_measure::{break_lines_face, measure_text_face, paragraph_ranges};
-use doc_converter_xlsx::layout::PX_PER_POINT;
+use doc_converter_render::text_measure::{
+    break_lines_xlsx_face, measure_text_face, paragraph_ranges,
+};
+use doc_converter_xlsx::layout::{INDENT_UNIT_PX, PX_PER_POINT};
 use doc_converter_xlsx::model::VerticalAlign;
 
 use crate::layout::{PageGeometry, RectPx};
@@ -109,7 +111,8 @@ pub fn draw_cell_text(
     clip: Option<RectPx>,
 ) {
     let padding_px = TEXT_PADDING_PX;
-    let inner_w_px = rect.w - padding_px * 2.0;
+    let indent_px = f32::from(style.indent) * INDENT_UNIT_PX;
+    let inner_w_px = rect.w - padding_px * 2.0 - indent_px;
     if text.is_empty() || rect.w <= 0.0 || rect.h <= 0.0 || inner_w_px <= 0.0 {
         return;
     }
@@ -121,7 +124,7 @@ pub fn draw_cell_text(
     let font_id = fonts.resolve_family(style.family.as_deref());
     let key = FontFaceKey::of(style.bold, style.italic);
     let lines: Vec<Range<usize>> = if style.wrap {
-        break_lines_face(fonts, font_id, key, size_px, text, inner_w_px)
+        break_lines_xlsx_face(fonts, font_id, key, size_px, text, inner_w_px)
     } else {
         paragraph_ranges(text)
     };
@@ -159,7 +162,7 @@ pub fn draw_cell_text(
         let line_x_px = match style.align {
             TextAlign::Center => rect.x + (rect.w - width_px) / 2.0,
             TextAlign::Right => rect.x + rect.w - padding_px - width_px,
-            TextAlign::Left | TextAlign::Justify => rect.x + padding_px,
+            TextAlign::Left | TextAlign::Justify => rect.x + padding_px + indent_px,
         };
         #[allow(clippy::cast_precision_loss)]
         let baseline_px = first_baseline_px + em_height_px * index as f32;
@@ -265,6 +268,7 @@ mod tests {
             bold: false,
             italic: false,
             underline: false,
+            indent: 0,
             border: doc_converter_xlsx::Border::default(),
             number_format: 0,
         }
@@ -631,6 +635,51 @@ mod tests {
             emitted,
             vec![long],
             "полный текст строки остаётся в PDF-потоке для извлечения"
+        );
+    }
+
+    #[test]
+    fn indent_shifts_left_x_and_narrows_wrap_width() {
+        let mut fonts = test_fonts();
+        let page = PageGeometry::new(&PageConfig::default());
+        let rect = RectPx::new(10.0, 10.0, 160.0, 200.0);
+        let indented = CellStyle {
+            indent: 1,
+            ..style()
+        };
+        let text = "один два три четыре пять шесть семь восемь";
+        let cursors_of = |fonts: &mut FontRegistry, st: &CellStyle| -> Vec<(f32, f32)> {
+            let mut ops = Vec::new();
+            draw_cell_text(
+                &mut ops,
+                fonts,
+                &FontId("F1".to_owned()),
+                &page,
+                text,
+                st,
+                rect,
+                None,
+            );
+            ops.iter()
+                .filter_map(|op| match op {
+                    Op::SetTextCursor { pos } => Some((pos.x.0, pos.y.0)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let plain_c = cursors_of(&mut fonts, &style());
+        let ind_c = cursors_of(&mut fonts, &indented);
+        assert!(!plain_c.is_empty() && !ind_c.is_empty());
+        let expected_shift_pt = page.px_to_pt(INDENT_UNIT_PX);
+        assert!(
+            (ind_c[0].0 - plain_c[0].0 - expected_shift_pt).abs() < 1e-3,
+            "левый край строки сдвигается на шаг indent: plain={} ind={}",
+            plain_c[0].0,
+            ind_c[0].0
+        );
+        assert!(
+            ind_c.len() >= plain_c.len(),
+            "уменьшенное окно переноса не уменьшает число строк"
         );
     }
 }

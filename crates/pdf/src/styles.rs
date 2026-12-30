@@ -31,9 +31,9 @@ impl BorderStyle {
 
 /// Перевести стиль линии OOXML в толщину PDF.
 ///
-/// Excel рисует тонкую линию в 1 px (0.75 pt), среднюю — 2 px (1.5 pt),
-/// толстую — 3 px (2.25 pt). Штриховые варианты пока идут сплошной линией той
-/// же толщины.
+/// Excel/LO ширины в PDF: `thin` — 0.75 pt (`0.75004`), `medium` — 1.75 pt
+/// (`1.75008` в потоке LO), `thick` — 3 px (2.25 pt). Штриховые варианты пока
+/// идут сплошной линией той же толщины.
 #[must_use]
 pub fn border_style(style: doc_converter_xlsx::BorderStyle) -> BorderStyle {
     use doc_converter_xlsx::BorderStyle as Model;
@@ -46,12 +46,12 @@ pub fn border_style(style: doc_converter_xlsx::BorderStyle) -> BorderStyle {
         | Model::DashDot
         | Model::DashDotDot
         | Model::SlantDashDot => 0.75,
-        // Двойная линия — две тонкие с зазором; пока рисуется одной средней.
-        Model::Medium
-        | Model::MediumDashed
-        | Model::MediumDashDot
-        | Model::MediumDashDotDot
-        | Model::Double => 1.5,
+        // Замер PDF LibreOffice: `medium` печатается штрихом `1.75008` pt
+        // (`w = 1.75008`), а не 1.5 pt — при 1.5 pt средние рамки на 1 px уже
+        // эталонных при растеризации 150 dpi.
+        Model::Medium => 1.75,
+        // Двойная линия — две тонкие с зазором; пока рисуется одной линией 1.5 pt.
+        Model::MediumDashed | Model::MediumDashDot | Model::MediumDashDotDot | Model::Double => 1.5,
         Model::Thick => 2.25,
     };
     BorderStyle { width_pt }
@@ -81,14 +81,17 @@ pub struct CellStyle {
     pub vertical: VerticalAlign,
     /// Переносить текст по словам.
     pub wrap: bool,
-    /// Полужирный: выбирает встраиваемое начертание, но не метрики —
-    /// перенос и «#####» считаются по regular, как в canvas-пути.
+    /// Полужирный: выбирает встраиваемое начертание и файл замера ширины,
+    /// чтобы перенос и «#####» считались тем же лицом, которым строка рисуется.
     pub bold: bool,
     /// Курсив: см. [`CellStyle::bold`].
     pub italic: bool,
     /// Подчёркивание. TODO: PDF не рисует его сам, линию поставит отдельный срез.
     pub underline: bool,
-    /// Рамка ячейки как она записана в формате.
+    /// Отступ слева в уровнях Excel `indent` (`0` — без отступа).
+    pub indent: u8,
+    /// Рамка ячейки как она записана в формате; для якоря объединения здесь
+    /// лежит собранный внешний контур по крайним ячейкам диапазона.
     pub border: Border,
     /// Индекс формата числа (в модель передался из [`Cell`]).
     pub number_format: u32,
@@ -118,6 +121,7 @@ pub fn resolve(book: &Workbook, cell: &Cell) -> CellStyle {
         bold: font.bold,
         italic: font.italic,
         underline: font.underline,
+        indent: format.alignment.indent,
         border: styles.border(format.border).copied().unwrap_or_default(),
         number_format: format.num_fmt,
     }
@@ -168,4 +172,16 @@ pub fn to_pdf_color(color: Color) -> PdfColor {
         f32::from(b) / 255.0,
         None,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn medium_border_width_matches_lo_pdf_stroke() {
+        // Замер штрихов в PDF LibreOffice: `medium` = 1.75008 pt, `thin` = 0.75004 pt.
+        let medium = super::border_style(doc_converter_xlsx::BorderStyle::Medium).width_pt;
+        let thin = super::border_style(doc_converter_xlsx::BorderStyle::Thin).width_pt;
+        assert!((medium - 1.75).abs() < 1e-6, "medium width = {medium}");
+        assert!((thin - 0.75).abs() < 1e-6, "thin width = {thin}");
+    }
 }
