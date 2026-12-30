@@ -1,5 +1,11 @@
 # @meerrec/react
 
+## 2.4.3
+
+### Patch Changes
+
+- @meerrec/core@2.4.3
+
 ## 2.4.2
 
 ### Patch Changes

@@ -1,5 +1,20 @@
 # @doc-converter/cli
 
+## 2.4.3
+
+### Patch Changes
+
+- Updated dependencies [c868476]
+  - @meerrec/wasm-pdf@2.4.3
+  - @meerrec/wasm-docx@2.4.3
+  - @meerrec/wasm@2.4.3
+  - @meerrec/core@2.4.3
+  - @meerrec/fonts@2.4.3
+  - @meerrec/wasm-odt@2.4.3
+  - @meerrec/wasm-odp@2.4.3
+  - @meerrec/wasm-pptx@2.4.3
+  - @meerrec/wasm-pptx-pdf@2.4.3
+
 ## 2.4.2
 
 ### Patch Changes

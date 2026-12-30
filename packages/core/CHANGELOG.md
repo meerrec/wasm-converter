@@ -1,5 +1,12 @@
 # @doc-converter/core
 
+## 2.4.3
+
+### Patch Changes
+
+- Updated dependencies [c868476]
+  - @meerrec/wasm@2.4.3
+
 ## 2.4.2
 
 ### Patch Changes
