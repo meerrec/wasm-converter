@@ -64,16 +64,24 @@ jobs:
         env:
           VITE_BASE: /${{ github.event.repository.name }}/viewer/
 
-      # Компоновка публикуемого каталога: демо — в /viewer/, корневой sw.js —
-      # в корне (только корневая область видит навигации /viewer/ и ставит им
-      # заголовки изоляции). Обход COOP/COEP на Pages — этот самый sw.js
-      # (scripts/pages/): он сам ставит заголовки изоляции навигациям.
+      # Второе демо — просмотрщик DOCX на createDocxViewer; публикуется
+      # рядом, в /word-viewer/.
+      - run: pnpm -F @meerrec/example-word-viewer build
+        env:
+          VITE_BASE: /${{ github.event.repository.name }}/word-viewer/
+
+      # Компоновка публикуемого каталога: демо — в /viewer/ и /word-viewer/,
+      # корневой sw.js — в корне (только корневая область видит навигации
+      # /viewer/ и /word-viewer/ и ставит им заголовки изоляции). Обход
+      # COOP/COEP на Pages — этот самый sw.js (scripts/pages/): он сам ставит
+      # заголовки изоляции навигациям.
       # С заголовками поднимается SharedArrayBuffer и транспорт `sab`.
       # Без них вьюер не ломается: автовыбор уходит в first-class путь `bytes`
       # (ADR-0021), проверено дым-прогоном S2.3 (docs/sprint-12/demo.md).
       - run: |
-          mkdir -p .pages/viewer
+          mkdir -p .pages/viewer .pages/word-viewer
           cp -R examples/viewer/dist/. .pages/viewer/
+          cp -R examples/word-viewer/dist/. .pages/word-viewer/
           cp scripts/pages/sw.js .pages/sw.js
 
       - uses: actions/configure-pages@v5
