@@ -279,11 +279,10 @@ impl<'a> LineBreaker<'a> {
                 continue;
             }
 
-            // Слово режется на переносимые части по дефису (`-`), серии `/` и
-            // точке в нечисловой позиции (домены/пути URL). Точка между цифрами
-            // (`3.2`, IP) разрывом не является. Так `sus-ecp-back` ломается на
-            // `sus-ecp-`/`back`, а не посреди слова, а `https://` не отрывается
-            // от адреса посимвольным переносом.
+            // Слово режется на переносимые части по дефису (`-`) и сериям `/`.
+            // Точка между буквами (домены вида `git.devzone.local`) и цифрами
+            // (`3.2`, IP) разрывом не является: разрыв URL идёт после `/` и `-`
+            // вместе с адресным префиксом, а не оставляет голый домен на строке.
             let word_start = byte;
             let word_end = atom_end(text, word_start).min(to);
             let width = self.measure_spanned(text, spans, word_start..word_end);
@@ -410,28 +409,53 @@ impl<'a> LineBreaker<'a> {
         max_width: f32,
         lines: &mut Vec<SpannedLine>,
     ) -> (usize, usize, f32) {
-        let mut chunk_start: Option<usize> = None;
-        let mut chunk_end = 0usize;
-        let mut chunk_width = 0.0;
-
-        for (byte, ch) in text[word.clone()].char_indices() {
-            let start = word.start + byte;
-            let end = start + ch.len_utf8();
-            let advance = self.measure_spanned(text, spans, start..end);
-            if chunk_start.is_some() && chunk_width + advance > max_width {
-                let start = chunk_start.expect("chunk has a start");
-                lines.push(Self::spanned_line(spans, start..chunk_end, chunk_width));
-                chunk_start = None;
-                chunk_width = 0.0;
+        // Границы символов `0..=n` в байтах `word`: `k`-й символ — интервал
+        // `boundaries[k]..boundaries[k + 1]`, куски непрерывны и не теряют знаков.
+        let boundaries: Vec<usize> = text[word.clone()]
+            .char_indices()
+            .map(|(b, _)| word.start + b)
+            .chain(std::iter::once(word.end))
+            .collect();
+        let mut chunk_idx = 0usize;
+        let mut chunk_width = 0.0f32;
+        for pos_idx in 1..boundaries.len() {
+            let char_start = boundaries[pos_idx - 1];
+            let char_end = boundaries[pos_idx];
+            let advance = self.measure_spanned(text, spans, char_start..char_end);
+            // В куске остаётся хотя бы 1 символ (даже если сам он шире полосы).
+            if pos_idx > chunk_idx + 1 && chunk_width + advance > max_width {
+                let mut cut_idx = pos_idx - 1;
+                // Не оставлять на новой строке одиночный `-` и не отрывать от
+                // дефиса одну букву (`...r` / `e-...`): отступаем на знак назад,
+                // чтобы перед `-` в следующем куске было минимум 2 символа.
+                let tail = &text[boundaries[cut_idx]..word.end];
+                let punct_start =
+                    tail.starts_with('-') || tail.starts_with('/') || tail.starts_with('.');
+                if (punct_start || tail.chars().nth(1).is_some_and(|c| c == '-'))
+                    && cut_idx > chunk_idx + 1
+                {
+                    cut_idx -= 1;
+                }
+                let chunk_start = boundaries[chunk_idx];
+                let chunk_end = boundaries[cut_idx];
+                lines.push(Self::spanned_line(
+                    spans,
+                    chunk_start..chunk_end,
+                    self.measure_spanned(text, spans, chunk_start..chunk_end),
+                ));
+                chunk_idx = cut_idx;
+                // В новом открытом куске уже лежит отступленный символ; текущий
+                // символ ниже прибавляется к его ширине.
+                chunk_width = self.measure_spanned(text, spans, boundaries[chunk_idx]..char_start);
             }
-            // Один символ шире строки всё равно образует кусок.
-            if chunk_start.is_none() {
-                chunk_start = Some(start);
-            }
-            chunk_end = end;
             chunk_width += advance;
         }
-        (chunk_start.unwrap_or(word.start), chunk_end, chunk_width)
+        let last_start = boundaries[chunk_idx];
+        (
+            last_start,
+            word.end,
+            self.measure_spanned(text, spans, last_start..word.end),
+        )
     }
 
     /// Высота строки «одинарный» интерлиньяж в пикселях раскладки по модели
@@ -505,8 +529,9 @@ const TWIPS_PER_PX: f32 = 15.0;
 
 /// Конец следующей переносимой части неразрывной последовательности от `start`.
 ///
-/// Границы — после `-` (кроме первого дефиса серии `--`), после серии `/` целиком
-/// (чтобы `https://` не резался между двумя слешами) и после `.` между буквами.
+/// Границы — после `-` (кроме первого дефиса серии `--`) и после серии `/` целиком
+/// (чтобы `https://` не резался между двумя слешами). Точка после буквы или цифры
+/// переноса не даёт (домен `git.devzone.local/` остаётся целым, как в LO).
 /// Мягкий перенос `U+00AD` образует отдельную нулевую по ширине единицу — так
 /// строка может закончиться на нём с видимым дефисом.
 fn atom_end(text: &str, start: usize) -> usize {
@@ -518,7 +543,6 @@ fn atom_end(text: &str, start: usize) -> usize {
         return start + first.len_utf8();
     }
     let mut chars = text[start..].char_indices().peekable();
-    let mut prev: Option<char> = None;
     while let Some((offset, ch)) = chars.next() {
         let pos = start + offset;
         if ch.is_whitespace() || ch == '\u{00AD}' {
@@ -526,7 +550,6 @@ fn atom_end(text: &str, start: usize) -> usize {
         }
         if ch == '-' {
             if chars.peek().is_some_and(|(_, next)| *next == '-') {
-                prev = Some(ch);
                 continue;
             }
             return pos + ch.len_utf8();
@@ -539,15 +562,6 @@ fn atom_end(text: &str, start: usize) -> usize {
             }
             return end;
         }
-        if ch == '.' {
-            let next = chars.peek().map(|(_, c)| *c);
-            let digits = prev.is_some_and(|p| p.is_ascii_digit())
-                && next.is_some_and(|n| n.is_ascii_digit());
-            if !digits && next.is_some_and(|n| !n.is_whitespace() && n != '.' && n != '\u{00AD}') {
-                return pos + 1;
-            }
-        }
-        prev = Some(ch);
     }
     text.len()
 }
