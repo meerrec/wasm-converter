@@ -24,8 +24,8 @@
 раскладка DOCX и XLSX, оба транспорта кадра first-class, просмотрщики,
 экспорт PDF/Markdown/HTML/текста, CLI с батч-конвертацией, оракул против
 LibreOffice, бенчмарки против JS-библиотек; спайк LibreOffice-WASM закрыт
-решением no-go. Текущий релиз — `2.4.1`, тег `v2.4.1`: пятнадцать пакетов
-`@meerrec/*@2.4.1` в npmjs.org — основной реестр, установка без токена
+решением no-go. Текущий релиз — `2.4.2`, тег `v2.4.2`: пятнадцать пакетов
+`@meerrec/*@2.4.2` в npmjs.org — основной реестр, установка без токена
 ([ADR-0027](docs/adr/0027-npmjs-primary-registry.md); GitHub Packages —
 зеркало, crates.io — non-goal,
 [ADR-0026](docs/adr/0026-rust-crates-distribution.md)). В релиз вошли
@@ -35,6 +35,16 @@ DOM-overlay для доступности
 ([ADR-0040](docs/adr/0040-bidi-strategy.md)), RTL-fallback шрифтов
 ([ADR-0042](docs/adr/0042-rtl-font-coverage.md)) и обёртки
 `@meerrec/react`/`@meerrec/vue`/`@meerrec/svelte`.
+
+В `2.4.2` печатная раскладка и PDF-экспорт приведены ближе к LibreOffice:
+в рендерер PDF передаются все начертания шрифтов (regular, bold, italic,
+bold-italic), в том числе в CLI; в DOCX уточнены нумерация и отступы списков,
+поля (`REF`, оглавление), таблицы, колонтитулы и маркеры сносок; в XLSX при
+постраничной печати обрезается текст ячеек за пределами горизонтальной полосы
+страницы ([ADR-0070](docs/adr/0070-docx-list-numbering-and-indent-cascade.md),
+[ADR-0071](docs/adr/0071-docx-xlsx-print-parity-and-pdf-fonts.md)).
+Локальные dev/preview-серверы получили fallback на `/sw.js` для
+service worker сайта.
 
 В `2.4.1` воркерный `OffscreenCanvas` создаёт 2D-контекст с
 `willReadFrequently: true` вместо `desynchronized: true`: чтение кадров через
@@ -115,7 +125,7 @@ GitHub Pages не отдаёт заголовки cross-origin isolation (COOP/C
 
 ### Установка
 
-Пятнадцать пакетов `@meerrec/*` версии `2.4.1`: `core`, `fonts`, `wasm`,
+Пятнадцать пакетов `@meerrec/*` версии `2.4.2`: `core`, `fonts`, `wasm`,
 `wasm-docx`, `wasm-pdf`, `wasm-pptx`, `wasm-pptx-pdf`, `wasm-xlsb`, `wasm-ods`,
 `wasm-odt`, `wasm-odp`, `cli`, `react`, `vue`, `svelte`.
 Основной реестр — `registry.npmjs.org`, установка без токена
@@ -133,7 +143,7 @@ npm install -g @meerrec/cli
 ```
 
 Архивы исходного кода доступны на странице релиза
-[`v2.4.1`](https://github.com/meerrec/wasm-converter/releases/tag/v2.4.1).
+[`v2.4.2`](https://github.com/meerrec/wasm-converter/releases/tag/v2.4.2).
 Отдельные `.tgz`-файлы релизный workflow не прикладывает; npm-пакеты
 устанавливаются из реестров командами выше.
 

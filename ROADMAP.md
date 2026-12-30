@@ -42,7 +42,7 @@
   Firefox 105+ — реальный порог по `OffscreenCanvas`; fallback на main-thread
   не реализован (см. §3.3 п. 6).
 
-**Публичные пакеты** (пятнадцать, lockstep `2.4.1`):
+**Публичные пакеты** (пятнадцать, lockstep `2.4.2`):
 - `@meerrec/core` — вьюеры XLSX, DOCX и PPTX, протокол, транспорты кадра
 - `@meerrec/wasm`, `@meerrec/wasm-docx`, `@meerrec/wasm-pdf`, `@meerrec/wasm-pptx`,
   `@meerrec/wasm-pptx-pdf`, `@meerrec/wasm-xlsb`, `@meerrec/wasm-ods`,
@@ -291,7 +291,7 @@ DisplayList, PDF/PNG transfer) работают без SAB с приемлемо
 
 ## 6. Roadmap по спринтам
 
-> **Текущее состояние (обновлено 29.12.2026, релиз 2.4.1).** Закрыты
+> **Текущее состояние (обновлено 30.12.2026, релиз 2.4.2).** Закрыты
 > Фаза 1 (workspace, CI, core-крейты), Фаза 2 (OffscreenCanvas,
 > SAB ring; RPC-слой той фазы позже удалён как неиспользуемый — канал один,
 > прямой), Спринты 3–13 и мажор **2.0.0** (дедупликация в

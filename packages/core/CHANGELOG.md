@@ -1,5 +1,18 @@
 # @doc-converter/core
 
+## 2.4.2
+
+### Patch Changes
+
+- 46dd43e: Экспорт PDF передаёт в рендерер все начертания шрифтов (regular, bold, italic, bold-italic),
+  в том числе в CLI.
+
+  Печатная раскладка DOCX и XLSX приведена ближе к LibreOffice: нумерация и отступы списков,
+  поля (`REF`, оглавление), таблицы и колонтитулы, маркеры сносок и обрезание текста ячеек XLSX.
+
+- Updated dependencies [46dd43e]
+  - @meerrec/wasm@2.4.2
+
 ## 2.4.1
 
 ### Patch Changes
