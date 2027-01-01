@@ -11,13 +11,13 @@
 | 0003 | Граница `crates/render` | [`0003-render-boundary.md`](0003-render-boundary.md) |
 | 0004 | SAB — ускорение, а не обязательное условие | [`0004-sab-acceleration.md`](0004-sab-acceleration.md) |
 | 0005 | Источник ширин текста — `skrifa` + таблицы шрифта | [`0005-text-metrics.md`](0005-text-metrics.md) |
-| 0006 | Алгоритмы раскладки и переноса строк для DOCX | [`0006-docx-layout-and-text-wrapping.md`](0006-docx-layout-and-text-wrapping.md) |
+| 0006 | Алгоритмы раскладки и перенос строк для DOCX | [`0006-docx-layout-and-text-wrapping.md`](0006-docx-layout-and-text-wrapping.md) |
 | 0007 | Граница раскладки PDF — без отдельного крейта `layout-core` | [`0007-pdf-layout-boundary.md`](0007-pdf-layout-boundary.md) |
 | 0008 | PDF-библиотека и кодирование текста — `printpdf` | [`0008-pdf-library-and-encoding.md`](0008-pdf-library-and-encoding.md) |
 | 0009 | Подрезка шрифтов — четыре подрезанных Carlito | [`0009-font-subsetting.md`](0009-font-subsetting.md) |
 | 0010 | Форк printpdf 0.8.2 — сжатие и стриминг | [`0010-printpdf-fork.md`](0010-printpdf-fork.md) |
 | 0011 | Геометрия диаграмм, общая для canvas и PDF | [`0011-chart-geometry.md`](0011-chart-geometry.md) |
-| 0012 | Tagged PDF — структура без сертификации | [`0012-tagged-pdf.md`](0012-tagged-pdf.md) |
+| 0012 | Tagged PDF — без сертификации PDF/UA | [`0012-tagged-pdf.md`](0012-tagged-pdf.md) |
 | 0013 | Каскад стилей DOCX | [`0013-docx-style-cascade.md`](0013-docx-style-cascade.md) |
 | 0014 | `mc:AlternateContent` | [`0014-alternate-content.md`](0014-alternate-content.md) |
 | 0015 | Лимиты ZIP для OOXML | [`0015-ooxml-zip-limits.md`](0015-ooxml-zip-limits.md) |
@@ -31,13 +31,13 @@
 | 0023 | LibreOffice-WASM как «точный» бэкенд — no-go | [`0023-libreoffice-wasm-exact-backend.md`](0023-libreoffice-wasm-exact-backend.md) |
 | 0024 | x2t (ONLYOFFICE) как рисующий бэкенд — no-go | [`0024-x2t-rendering-backend.md`](0024-x2t-rendering-backend.md) |
 | 0025 | Граница раскладки XLSX — без отдельного крейта `xlsx-layout` | [`0025-xlsx-layout-boundary.md`](0025-xlsx-layout-boundary.md) |
-| 0026 | Дистрибутив Rust-крейтов: GitHub Packages + ассеты релиза, crates.io — non-goal | [`0026-rust-crates-distribution.md`](0026-rust-crates-distribution.md) |
+| 0026 | Дистрибуция Rust-крейтов: GitHub Packages + ассеты релиза, crates.io — non-goal | [`0026-rust-crates-distribution.md`](0026-rust-crates-distribution.md) |
 | 0027 | Реестры npm: npmjs.org — основной, GitHub Packages — зеркало | [`0027-npmjs-primary-registry.md`](0027-npmjs-primary-registry.md) |
 | 0028 | Типизированный wire-протокол — Rust как источник истины | [`0028-typed-wire-protocol.md`](0028-typed-wire-protocol.md) |
 | 0029 | Рендер на main-потоке без OffscreenCanvas | [`0029-main-thread-render-backend.md`](0029-main-thread-render-backend.md) |
 | 0030 | Trait-слой форматов | [`0030-format-plugin-traits.md`](0030-format-plugin-traits.md) |
 | 0031 | Потоковый ZIP и `ReadableStream`-вход | [`0031-streaming-zip.md`](0031-streaming-zip.md) |
-| 0032 | Отмена операций — кооперативный флаг и `AbortSignal` | [`0032-cancellation.md`](0032-cancellation.md) |
+| 0032 | Отмена операций | [`0032-cancellation.md`](0032-cancellation.md) |
 | 0033 | PPTX-плагин — просмотр, PDF, PNG и текст по общему trait-слою | [`0033-pptx-plugin.md`](0033-pptx-plugin.md) |
 | 0034 | Strict OOXML — поддержка для DOCX и XLSX | [`0034-strict-ooxml.md`](0034-strict-ooxml.md) |
 | 0037 | OpenTelemetry-инструментация — opt-in и только API | [`0037-opentelemetry.md`](0037-opentelemetry.md) |
@@ -46,7 +46,7 @@
 | 0040 | Bidi — UAX #9 через `unicode-bidi`, без `rustybuzz` в Спринте 2 | [`0040-bidi-strategy.md`](0040-bidi-strategy.md) |
 | 0041 | TextLayer и DOM-overlay — доступность без изменения `DisplayList` | [`0041-text-layer-dom-overlay.md`](0041-text-layer-dom-overlay.md) |
 | 0042 | Покрытие RTL-шрифтов — системный fallback и ленивый сабсет | [`0042-rtl-font-coverage.md`](0042-rtl-font-coverage.md) |
-| 0043 | Правка текста в рантайме — слой правок поверх модели, без writer'а | [`0043-runtime-text-edits.md`](0043-runtime-text-edits.md) |
+| 0043 | Правка текста в рантайме — слой правок модели, без writer'а | [`0043-runtime-text-edits.md`](0043-runtime-text-edits.md) |
 | 0044 | Единый путь исполнения кадра: TransportAdapter и RenderAdapter | [`0044-unified-execution-path.md`](0044-unified-execution-path.md) |
 | 0045 | Единая диагностика браузера и CLI: `Diagnostic`, `ViewerError`, JSON-вывод | [`0045-diagnostics.md`](0045-diagnostics.md) |
 | 0046 | Расширяемый FormatPlugin: паспорт, семейные модели и TS-дескриптор | [`0046-format-plugin-contract.md`](0046-format-plugin-contract.md) |
@@ -60,7 +60,7 @@
 | 0054 | Локальный OOXML-редактор — patch исходного ZIP в отдельном Worker | [`0054-ooxml-editor.md`](0054-ooxml-editor.md) |
 | 0055 | Выделение ячеек XLSX — полный лист и Excel-взаимодействие | [`0055-xlsx-cell-selection.md`](0055-xlsx-cell-selection.md) |
 | 0056 | Захват эталона strict-viewer — COM-автоматизация локального Word/Excel; конверт manifest с `office-desktop` | [`0056-capture-automation-com.md`](0056-capture-automation-com.md) |
-| 0057 | Несоответствие desktop-захвата и конверта manifest — экранные режимы, среда и синтетический `capture-only` | [`0057-desktop-capture-envelope-mismatch.md`](0057-desktop-capture-envelope-mismatch.md) |
+| 0057 | Несоответствие desktop-захвата и конверта manifest — экранные режимы и синтетический `capture-only` | [`0057-desktop-capture-envelope-mismatch.md`](0057-desktop-capture-envelope-mismatch.md) |
 | 0058 | Шрифт эталона strict-viewer — Carlito в среде захвата и проверка `pdffonts` | [`0058-reference-font-environment.md`](0058-reference-font-environment.md) |
 | 0059 | Чтение `visual-diff` текста — глифовое расхождение ожидаемо, вёрстка нет | [`0059-glyph-diff-expectation.md`](0059-glyph-diff-expectation.md) |
 | 0060 | Шрифты в рантайме — регистрация семейства из JS вместо вшивания в бинарник | [`0060-runtime-font-loading.md`](0060-runtime-font-loading.md) |
@@ -76,6 +76,7 @@
 | 0070 | Нумерация списков DOCX (`w:numPr`) в пред-проходе раскладки и приоритет `w:ind` маркера — пересмотр части ADR-0013 | [`0070-docx-list-numbering-and-indent-cascade.md`](0070-docx-list-numbering-and-indent-cascade.md) |
 | 0071 | Печатный паритет DOCX и XLSX, кэш полей и начертания шрифтов PDF поверх ADR-0069 | [`0071-docx-xlsx-print-parity-and-pdf-fonts.md`](0071-docx-xlsx-print-parity-and-pdf-fonts.md) |
 | 0072 | `w:ind` метки списка при стилевом `numPr`, полоса переноса с префиксом и выключка без сжатия пробелов — пересмотр части ADR-0070 §2 | [`0072-docx-list-label-style-ind-and-justify-guard.md`](0072-docx-list-label-style-ind-and-justify-guard.md) |
+| 0073 | Универсальный font scope, каталог, license/provenance/embedded policies и бюджеты | [`0073-universal-font-scope-and-policy.md`](0073-universal-font-scope-and-policy.md) |
 
 ADR-0057 — предложение: фиксирует долг из ADR-0056, расширение схемы отложено
 до отдельного решения. ADR-0058 — принято: фикстуры объявляют Carlito,
