@@ -8,6 +8,7 @@
 pub mod chart;
 pub mod display_list;
 pub mod font;
+mod font_contract;
 pub mod geometry;
 pub mod kern;
 pub mod painter;
