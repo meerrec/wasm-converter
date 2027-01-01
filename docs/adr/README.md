@@ -77,6 +77,7 @@
 | 0071 | Печатный паритет DOCX и XLSX, кэш полей и начертания шрифтов PDF поверх ADR-0069 | [`0071-docx-xlsx-print-parity-and-pdf-fonts.md`](0071-docx-xlsx-print-parity-and-pdf-fonts.md) |
 | 0072 | `w:ind` метки списка при стилевом `numPr`, полоса переноса с префиксом и выключка без сжатия пробелов — пересмотр части ADR-0070 §2 | [`0072-docx-list-label-style-ind-and-justify-guard.md`](0072-docx-list-label-style-ind-and-justify-guard.md) |
 | 0073 | Универсальный font scope, каталог, license/provenance/embedded policies и бюджеты | [`0073-universal-font-scope-and-policy.md`](0073-universal-font-scope-and-policy.md) |
+| 0074 | FontRequest, FontPlan, canonical manifestHash и LayoutEvidence sidecar | [`0074-font-request-plan-layout-evidence.md`](0074-font-request-plan-layout-evidence.md) |
 
 ADR-0057 — предложение: фиксирует долг из ADR-0056, расширение схемы отложено
 до отдельного решения. ADR-0058 — принято: фикстуры объявляют Carlito,
