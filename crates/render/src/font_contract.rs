@@ -5,10 +5,14 @@
 use std::fmt::Write as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum SourceFormat { Docx, Xlsx, Pptx, Odt, Ods, Odp, Xlsb }
+pub(crate) enum SourceFormat {
+    Docx, Xlsx, Pptx, Odt, Ods, Odp, Xlsb,
+}
 
 impl SourceFormat {
-    pub(crate) const ALL: [Self; 7] = [Self::Docx, Self::Xlsx, Self::Pptx, Self::Odt, Self::Ods, Self::Odp, Self::Xlsb];
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Docx, Self::Xlsx, Self::Pptx, Self::Odt, Self::Ods, Self::Odp, Self::Xlsb,
+    ];
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Docx => "docx", Self::Xlsx => "xlsx", Self::Pptx => "pptx",
@@ -258,7 +262,7 @@ mod tests {
     fn plan_canonicalization_sorts_faces_and_matches_ts_shape() {
         let json = canonical_font_plan(&plan()).expect("canonical plan");
         assert!(json.starts_with("{\"contractVersion\":1,\"entries\":[{\"encodingStatus\":\"unicode\""));
-        assert!(json.find("carlito-regular").expect("regular") < json.find("carlito-bold").expect("bold"));
+        assert!(json.find("carlito-bold").expect("bold") < json.find("carlito-regular").expect("regular"));
         assert!(json.contains("\"selector\":{\"name\":\"Calibri\",\"type\":\"named\"}"));
         assert!(json.ends_with("\"warnings\":[]}"));
     }
