@@ -1,0 +1,60 @@
+{
+  "budgetVersion": 1,
+  "status": "accepted-initial",
+  "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
+  "manifest": {
+    "coreEsmGzipMaxBytes": 5120,
+    "currentCoreEsmGzipBytes": 1354,
+    "policyMetadataRawMaxBytes": 262144,
+    "generatedCatalogRawMaxBytes": 524288
+  },
+  "assets": {
+    "sourceAssetDirectoryMaxBytes": 28532447,
+    "currentSourceAssetDirectoryBytes": 28532447,
+    "npmTarballMaxBytes": 16466588,
+    "currentNpmTarballBytes": 16466588,
+    "latinRegularFontMaxBytes": 450000,
+    "currentLargestLatinRegularBytes": 410712,
+    "cjkRegularFontMaxBytesBeforeA17": 14854684,
+    "currentLargestCjkRegularBytes": 14854684
+  },
+  "documentPayload": {
+    "latinFourFaceColdMaxBytes": 400000,
+    "currentCarlitoFourFaceBytes": 377616,
+    "scope": "Four faces actually requested by a document; previews are excluded",
+    "cjkAndScriptPacks": "Separate lazy packs; A17 must reduce or justify every byte"
+  },
+  "wasmGzipKb": {
+    "viewer": 510,
+    "docx": 450,
+    "pptx": 480,
+    "pptxPdf": 830,
+    "pdf": 1120,
+    "xlsb": 265,
+    "ods": 280,
+    "odt": 330,
+    "odp": 235,
+    "source": ".size-limit.mjs",
+    "rule": "No increase is authorized by A01"
+  },
+  "memoryMiB": {
+    "docx50MiBWithImages": 200,
+    "pdf500Pages": 40,
+    "fontSpecificWorkerMemory": "notMeasured",
+    "rule": "Existing overall limits remain hard gates; font sub-budgets require reproducible evidence"
+  },
+  "latencyMs": {
+    "openDocx50MiBNative": 1500,
+    "exportPdf500PagesSoft": 3000,
+    "paintDisplayList1200x800Target": 16,
+    "fontResolution": "notMeasured",
+    "fontFirstRender": "notMeasured"
+  },
+  "enforcement": [
+    "A04 adds machine checks for metadata, asset and tarball budgets.",
+    "A07 must measure cold/warm bytes per family before catalog expansion.",
+    "A17 owns CJK payload reduction or an explicit ADR with new evidence.",
+    "A19 owns font-specific memory and latency budgets.",
+    "No feature task may raise a limit; an over-budget result creates a blocker or optimization task."
+  ]
+}

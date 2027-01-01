@@ -1,0 +1,52 @@
+{
+  "policyVersion": 1,
+  "hashAlgorithm": "sha256",
+  "requiredPerFace": [
+    "assetId",
+    "family",
+    "substitute",
+    "weight",
+    "style",
+    "stretch",
+    "sourceUrl",
+    "sourceRevision",
+    "sourceVersion",
+    "sourceSha256",
+    "sourceBytes",
+    "sfntFormat",
+    "licenseId",
+    "licenseUrl",
+    "licenseSha256",
+    "noticeSha256",
+    "derivation"
+  ],
+  "sourceRules": [
+    "URLs use an immutable commit, tag with pinned asset hash, or immutable release asset.",
+    "Branch names main/master and moving latest URLs are forbidden.",
+    "Each downloaded body has independent byte length and SHA-256 checks.",
+    "A SHA mismatch is a security quarantine and is never fixed by copying the actual hash into policy.",
+    "Network update and offline verification are separate commands.",
+    "Downloaders enforce timeout, retry limit, size limit, atomic write and path traversal protection."
+  ],
+  "derivationRules": [
+    "Subset and variable-instance outputs link to sourceSha256.",
+    "Tool name, exact tool version and all parameters are recorded.",
+    "head.modified and other incidental timestamps are fixed by the deterministic pipeline.",
+    "WOFF2/subset generation never silently changes declared coverage.",
+    "Repeated generation with identical inputs produces identical bytes."
+  ],
+  "metricReferenceRules": [
+    "Reference family, exact version, face and permitted provenance are recorded.",
+    "Raw hmtx comparison without unitsPerEm normalization is rejected.",
+    "Proprietary reference bytes remain on an isolated runner; only permitted derived evidence is published.",
+    "Missing reference evidence keeps the pair unverified.",
+    "Stylistic classification cannot hide missing metric verification."
+  ],
+  "verificationStatuses": ["metric", "verified", "partial", "unverified", "quarantined"],
+  "statusRules": [
+    "verified requires explicit faces, Unicode ranges or glyph IDs, reference versions and format scenarios.",
+    "partial enumerates the covered scenarios and all limitations.",
+    "Current metricCompatible booleans migrate to partial or unverified until cross-format layout evidence exists.",
+    "A research narrative cannot promote a verification status."
+  ]
+}
