@@ -3,7 +3,7 @@
   "status": "reviewing",
   "planId": "fonts-universal-autonomous-v3",
   "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
-  "commitSha": "7c7c26e7aa00739a29924c90a123df3c44b1da21",
+  "commitSha": "52caece07af30be489a4ca819d06b57e98117519",
   "contractVersions": {
     "dag": 1,
     "inventory": 1,
@@ -21,7 +21,7 @@
     { "id": "fonts-typecheck", "status": "passed", "scope": "local" },
     { "id": "fonts-test", "status": "passed", "tests": 12, "scope": "local" },
     { "id": "core-font-tests", "status": "passed", "tests": 65, "scope": "local" },
-    { "id": "dag-test", "status": "passed", "tests": 10, "scope": "local" },
+    { "id": "dag-test", "status": "passed", "tests": 11, "scope": "local" },
     { "id": "dag-validate", "status": "passed", "tasks": 21, "scope": "local" },
     { "id": "rust-wasm-browser-ci", "status": "notRun", "reason": "full toolchain is unavailable in the audit sandbox" }
   ],

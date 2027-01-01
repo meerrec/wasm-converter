@@ -14,7 +14,7 @@
     { "command": "pnpm --filter @meerrec/fonts test", "status": "passed", "testFiles": 1, "tests": 12, "durationMs": 470 },
     { "command": "pnpm --filter @meerrec/fonts build", "status": "passed" },
     { "command": "pnpm --filter @meerrec/core exec vitest run test/font_loader.spec.ts test/fonts.spec.ts test/system_fonts.spec.ts", "status": "passed", "testFiles": 3, "tests": 65, "durationMs": 1030 },
-    { "command": "node --test tools/fonts-orchestrator/test/dag.test.mjs", "status": "passed", "testFiles": 1, "tests": 10, "durationMs": 69 },
+    { "command": "node --test tools/fonts-orchestrator/test/dag.test.mjs", "status": "passed", "testFiles": 1, "tests": 11, "durationMs": 66 },
     { "command": "node tools/fonts-orchestrator/cli.mjs validate", "status": "passed", "tasks": 21, "gates": 12, "dependencyWaves": 10, "knownOwnedGateGaps": 16 }
   ],
   "fontPackage": {
