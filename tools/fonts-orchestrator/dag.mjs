@@ -86,7 +86,7 @@ function segmentsMayOverlap(left, right) {
   if (!leftPrefix.startsWith(rightPrefix) && !rightPrefix.startsWith(leftPrefix)) return false;
   const leftSuffix = left.slice(left.lastIndexOf('*') + 1);
   const rightSuffix = right.slice(right.lastIndexOf('*') + 1);
-  return leftSuffix.startsWith(rightSuffix) || rightSuffix.startsWith(leftSuffix);
+  return leftSuffix.endsWith(rightSuffix) || rightSuffix.endsWith(leftSuffix);
 }
 
 /** Проверка пересечения repo-relative glob'ов, включая `**` через сегменты. */
@@ -253,12 +253,13 @@ export function validateState(dag, state) {
 export function readyTasks(dag, state) {
   validateState(dag, state);
   const status = (id) => state.tasks[id]?.status ?? 'queued';
+  const concurrent = dag.tasks.filter((candidate) => ACTIVE_STATES.has(status(candidate.id)));
+  const availableSlots = Math.max(0, dag.plan.maxConcurrency - concurrent.length);
   const selected = [];
   for (const task of dag.tasks) {
-    if (selected.length >= dag.plan.maxConcurrency) break;
+    if (selected.length >= availableSlots) break;
     if (!READY_STATES.has(status(task.id))) continue;
     if (!task.dependsOn.every((dependency) => status(dependency) === 'done')) continue;
-    const concurrent = dag.tasks.filter((candidate) => ACTIVE_STATES.has(status(candidate.id)));
     if (concurrent.some((active) => allowlistsMayOverlap(task.pathsAllowlist, active.pathsAllowlist))) continue;
     if (selected.some((other) => allowlistsMayOverlap(task.pathsAllowlist, other.pathsAllowlist))) continue;
     selected.push(task);

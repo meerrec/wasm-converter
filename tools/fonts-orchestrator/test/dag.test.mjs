@@ -67,6 +67,7 @@ test('repo globs handle files, directories and nested **', () => {
   assert.equal(patternsMayOverlap('packages/fonts/scripts/**', 'packages/*/pkg/**'), false);
   assert.equal(patternsMayOverlap('crates/render/src/**', 'crates/render/src/font.rs'), true);
   assert.equal(patternsMayOverlap('families/core-*.json', 'families/candidate-*.json'), false);
+  assert.equal(patternsMayOverlap('families/*json', 'families/*.json'), true);
   assert.equal(patternsMayOverlap('docs/**', 'docs/a.md'), true);
 });
 
@@ -117,6 +118,20 @@ test('ready scheduler prevents concurrent writes to the same path', () => {
   assert.deepEqual(
     readyTasks(conflictDag, nextState).map((task) => task.id),
     ['A01-policy-and-scope'],
+  );
+});
+
+test('ready scheduler subtracts active tasks from concurrency slots', () => {
+  const slotDag = copy(dag);
+  slotDag.plan.maxConcurrency = 3;
+  const nextState = copy(state);
+  nextState.tasks['A00-audit'].status = 'done';
+  nextState.tasks['A01-policy-and-scope'] = { status: 'done' };
+  nextState.tasks['A02-contracts'] = { status: 'done' };
+  nextState.tasks['A03-universal-fixtures'] = { status: 'running' };
+  assert.deepEqual(
+    readyTasks(slotDag, nextState).map((task) => task.id),
+    ['A04-asset-pipeline', 'A05-rust-font-core'],
   );
 });
 
