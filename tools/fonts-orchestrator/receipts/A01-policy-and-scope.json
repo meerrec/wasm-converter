@@ -1,0 +1,48 @@
+{
+  "taskId": "A01-policy-and-scope",
+  "status": "done",
+  "planId": "fonts-universal-autonomous-v3",
+  "baseSha": "1d9346caa636e6b0a08fe85d98123419d5f22c64",
+  "commitSha": "bf24e041d700c4f889fbc6e3b2c3e25ab92a5e78",
+  "contractVersions": {
+    "catalog": 1,
+    "licensePolicy": 1,
+    "provenancePolicy": 1,
+    "embeddedPolicy": 1,
+    "budgets": 1
+  },
+  "filesChanged": [
+    "docs/adr/0073-universal-font-scope-and-policy.md",
+    "docs/adr/README.md",
+    "packages/fonts/policy/",
+    "tools/fonts-orchestrator/policy/"
+  ],
+  "checks": [
+    { "id": "policy-validate", "status": "passed", "selectors": 24, "sourceFamilies": 23 },
+    { "id": "policy-test", "status": "passed", "tests": 3 },
+    { "id": "remote-policy-verification", "status": "passed", "tests": 3, "source": "published GitHub branch archive" },
+    { "id": "dag-test", "status": "passed", "tests": 11 },
+    { "id": "dag-validate", "status": "passed", "knownGateGapsAfterA01AndA03": 13 },
+    { "id": "fonts-test", "status": "passed", "tests": 12 },
+    { "id": "core-font-tests", "status": "passed", "tests": 65 }
+  ],
+  "review": {
+    "status": "waived",
+    "waivedBy": "user",
+    "waiver": "Current autonomous DAG run continues without review by explicit user instruction on 2027-01-02."
+  },
+  "metrics": {
+    "policyFiles": 5,
+    "policyBytes": 15518,
+    "catalogSelectors": 24,
+    "licensedSourceFamilies": 23,
+    "carlitoFourFaceBytes": 377616,
+    "latinFourFaceColdMaxBytes": 400000
+  },
+  "assumptions": [
+    "No current family receives universal verified status in A01.",
+    "New input formats require separate parser ADRs.",
+    "Existing WASM and memory limits are not increased."
+  ],
+  "blockers": []
+}

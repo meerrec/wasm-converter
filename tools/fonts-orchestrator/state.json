@@ -3,11 +3,27 @@
   "planId": "fonts-universal-autonomous-v3",
   "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
   "integrationBranch": "agent/fonts-universal-autonomous-v2",
+  "reviewWaiver": {
+    "authorizedBy": "user",
+    "date": "2027-01-02",
+    "scope": "current autonomous DAG run",
+    "note": "CI, tests and policy gates remain mandatory"
+  },
   "tasks": {
     "A00-audit": {
-      "status": "reviewing",
+      "status": "done",
       "attempt": 0,
       "receipt": "tools/fonts-orchestrator/receipts/A00-audit.json"
+    },
+    "A01-policy-and-scope": {
+      "status": "done",
+      "attempt": 0,
+      "receipt": "tools/fonts-orchestrator/receipts/A01-policy-and-scope.json"
+    },
+    "A03-universal-fixtures": {
+      "status": "done",
+      "attempt": 0,
+      "receipt": "tools/fonts-orchestrator/receipts/A03-universal-fixtures.json"
     }
   }
 }

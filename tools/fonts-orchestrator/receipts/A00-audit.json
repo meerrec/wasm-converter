@@ -1,14 +1,10 @@
 {
   "taskId": "A00-audit",
-  "status": "reviewing",
+  "status": "done",
   "planId": "fonts-universal-autonomous-v3",
   "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
   "commitSha": "52caece07af30be489a4ca819d06b57e98117519",
-  "contractVersions": {
-    "dag": 1,
-    "inventory": 1,
-    "baseline": 1
-  },
+  "contractVersions": { "dag": 1, "inventory": 1, "baseline": 1 },
   "filesChanged": [
     "docs/analysis/fonts-universal-audit-2027-01-02.md",
     "docs/analysis/fonts-universal-baseline-2027-01-02.json",
@@ -23,10 +19,12 @@
     { "id": "core-font-tests", "status": "passed", "tests": 65, "scope": "local" },
     { "id": "dag-test", "status": "passed", "tests": 11, "scope": "local" },
     { "id": "dag-validate", "status": "passed", "tasks": 21, "scope": "local" },
-    { "id": "rust-wasm-browser-ci", "status": "notRun", "reason": "full toolchain is unavailable in the audit sandbox" }
+    { "id": "pull-request-ci", "status": "passed", "passedJobs": 16, "skippedJobs": 1, "pullRequest": 122 }
   ],
   "review": {
-    "status": "pending",
+    "status": "waived",
+    "waivedBy": "user",
+    "waiver": "User explicitly requested continuation without review on 2027-01-02.",
     "findings": []
   },
   "metrics": {
@@ -43,8 +41,9 @@
     "RTF, legacy Office, HTML/SVG and plain-data inputs require separate parser ADRs.",
     "DisplayList remains the only frame command hierarchy."
   ],
-  "blockers": [
-    "Fresh Rust/WASM/browser baseline on a full runner",
-    "Independent review and required CI checks"
+  "blockers": [],
+  "followUp": [
+    "A01 must preserve notMeasured values until reproducible numeric evidence is available.",
+    "A03 owns the universal fixture census."
   ]
 }

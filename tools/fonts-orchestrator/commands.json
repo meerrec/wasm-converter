@@ -24,7 +24,12 @@
     "docx-memory": { "run": "bash scripts/check-docx-memory.sh target/release/examples/mem_probe_docx target/fixtures/docx-large/memory_50mib.docx 200", "source": ".github/workflows/ci.yml" },
     "cargo-deny": { "run": "cargo deny check", "source": ".github/workflows/ci.yml" },
     "cargo-audit": { "run": "cargo audit", "source": ".github/workflows/ci.yml" },
-    "fonts-pack-dry-run": { "run": "npm pack ./packages/fonts --dry-run", "source": "packages/fonts/package.json" }
+    "fonts-pack-dry-run": { "run": "npm pack ./packages/fonts --dry-run", "source": "packages/fonts/package.json" },
+    "policy-validate": { "run": "node tools/fonts-orchestrator/policy/validate-policy.mjs", "source": "tools/fonts-orchestrator/policy/validate-policy.mjs" },
+    "policy-test": { "run": "node --test tools/fonts-orchestrator/policy/policy.test.mjs", "source": "tools/fonts-orchestrator/policy/policy.test.mjs" },
+    "font-corpus-generate": { "run": "npx tsx scripts/generate_font_fixtures.ts", "source": "scripts/generate_font_fixtures.ts" },
+    "font-corpus-test": { "run": "node --test tools/font-census/test/font-census.test.mjs", "source": "tools/font-census/test/font-census.test.mjs" },
+    "font-corpus-verify": { "run": "node tools/font-census/cli.mjs verify", "source": "tools/font-census/verify.mjs" }
   },
   "gates": {
     "schema": { "commands": ["dag-validate", "dag-test"], "missing": [] },
@@ -50,11 +55,8 @@
       "missing": [{ "id": "universal-font-browser-matrix", "owner": "A07-universal-kernel-slice" }]
     },
     "formats": {
-      "commands": ["cargo-test", "js-check"],
-      "missing": [
-        { "id": "universal-format-census", "owner": "A03-universal-fixtures" },
-        { "id": "universal-format-golden", "owner": "A07-universal-kernel-slice" }
-      ]
+      "commands": ["cargo-test", "js-check", "font-corpus-generate", "font-corpus-test", "font-corpus-verify"],
+      "missing": [{ "id": "universal-format-golden", "owner": "A07-universal-kernel-slice" }]
     },
     "pdf": {
       "commands": ["cargo-test-pdf", "wasm-test-pdf"],
@@ -65,11 +67,8 @@
       "missing": [{ "id": "native-wasm-layout-evidence", "owner": "A07-universal-kernel-slice" }]
     },
     "security": {
-      "commands": ["dag-test", "cargo-deny", "cargo-audit"],
-      "missing": [
-        { "id": "embedded-font-policy", "owner": "A01-policy-and-scope" },
-        { "id": "provenance-policy", "owner": "A01-policy-and-scope" }
-      ]
+      "commands": ["dag-test", "policy-validate", "policy-test", "font-corpus-test", "cargo-deny", "cargo-audit"],
+      "missing": []
     },
     "size": {
       "commands": ["size-limit", "pdf-memory", "docx-memory"],
