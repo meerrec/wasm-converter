@@ -1,0 +1,48 @@
+{
+  "taskId": "A02-contracts",
+  "status": "verifying",
+  "planId": "fonts-universal-autonomous-v3",
+  "baseSha": "42f55c0c31874937ac1b53e2536a6d2bbd3fdcba",
+  "commitSha": "279972cc09c7c7609a2a19980ff5f9477967aaeb",
+  "contractVersions": { "fontAssets": 1, "fontRequest": 1, "fontPlan": 1, "layoutEvidence": 1 },
+  "filesChanged": [
+    "packages/fonts/src/contracts.ts",
+    "packages/fonts/assets/schema.json",
+    "packages/core/src/font_contract.ts",
+    "packages/core/test/font_contract.spec.ts",
+    "crates/render/src/font_contract.rs",
+    "crates/render/src/lib.rs",
+    "docs/adr/0074-font-request-plan-layout-evidence.md",
+    "docs/adr/README.md"
+  ],
+  "checks": [
+    { "id": "fonts-typecheck", "status": "passed" },
+    { "id": "font-contract-test", "status": "passed", "tests": 8 },
+    { "id": "render-contract-test", "status": "passed", "tests": 4, "scope": "local pinned Rust 1.98.0" },
+    { "id": "render-clippy", "status": "passed", "scope": "local pinned Rust 1.98.0" },
+    { "id": "cargo-fmt-check", "status": "passed", "scope": "local pinned Rust 1.98.0" },
+    { "id": "dag-test", "status": "passed", "tests": 11 },
+    { "id": "policy-validate", "status": "passed" },
+    { "id": "font-corpus-verify", "status": "passed" },
+    { "id": "pull-request-ci", "status": "pending", "pullRequest": 122 }
+  ],
+  "review": {
+    "status": "waived",
+    "waivedBy": "user",
+    "waiver": "Current autonomous DAG run continues without review by explicit user instruction on 2027-01-02."
+  },
+  "metrics": {
+    "sourceFormats": 7,
+    "typescriptContractTests": 8,
+    "rustContractTests": 4,
+    "newRuntimeDependencies": 0,
+    "publicPackageExportsChanged": false,
+    "generatedWireChanged": false
+  },
+  "assumptions": [
+    "A02 contracts are internal and are not exported from package entry points.",
+    "DisplayList and generated wire types are unchanged.",
+    "A05 owns public Rust/wire integration and any SHA/serde dependency decision."
+  ],
+  "blockers": ["Published implementation must pass the full pull request CI"]
+}

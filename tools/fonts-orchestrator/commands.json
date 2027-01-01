@@ -29,10 +29,12 @@
     "policy-test": { "run": "node --test tools/fonts-orchestrator/policy/policy.test.mjs", "source": "tools/fonts-orchestrator/policy/policy.test.mjs" },
     "font-corpus-generate": { "run": "npx tsx scripts/generate_font_fixtures.ts", "source": "scripts/generate_font_fixtures.ts" },
     "font-corpus-test": { "run": "node --test tools/font-census/test/font-census.test.mjs", "source": "tools/font-census/test/font-census.test.mjs" },
-    "font-corpus-verify": { "run": "node tools/font-census/cli.mjs verify", "source": "tools/font-census/verify.mjs" }
+    "font-corpus-verify": { "run": "node tools/font-census/cli.mjs verify", "source": "tools/font-census/verify.mjs" },
+    "font-contract-test": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_contract.spec.ts", "source": "packages/core/test/font_contract.spec.ts" },
+    "render-contract-test": { "run": "cargo test -p doc-converter-render font_contract", "source": "crates/render/src/font_contract.rs" }
   },
   "gates": {
-    "schema": { "commands": ["dag-validate", "dag-test"], "missing": [] },
+    "schema": { "commands": ["dag-validate", "dag-test", "fonts-typecheck", "font-contract-test", "render-contract-test"], "missing": [] },
     "assets": {
       "commands": ["fonts-typecheck", "fonts-test", "fonts-build"],
       "missing": [

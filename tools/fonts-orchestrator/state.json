@@ -10,20 +10,9 @@
     "note": "CI, tests and policy gates remain mandatory"
   },
   "tasks": {
-    "A00-audit": {
-      "status": "done",
-      "attempt": 0,
-      "receipt": "tools/fonts-orchestrator/receipts/A00-audit.json"
-    },
-    "A01-policy-and-scope": {
-      "status": "done",
-      "attempt": 0,
-      "receipt": "tools/fonts-orchestrator/receipts/A01-policy-and-scope.json"
-    },
-    "A03-universal-fixtures": {
-      "status": "done",
-      "attempt": 0,
-      "receipt": "tools/fonts-orchestrator/receipts/A03-universal-fixtures.json"
-    }
+    "A00-audit": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A00-audit.json" },
+    "A01-policy-and-scope": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A01-policy-and-scope.json" },
+    "A03-universal-fixtures": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A03-universal-fixtures.json" },
+    "A02-contracts": { "status": "verifying", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A02-contracts.json" }
   }
 }
