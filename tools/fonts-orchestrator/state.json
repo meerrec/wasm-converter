@@ -5,7 +5,7 @@
   "integrationBranch": "agent/fonts-universal-autonomous-v2",
   "tasks": {
     "A00-audit": {
-      "status": "verifying",
+      "status": "reviewing",
       "attempt": 0,
       "receipt": "tools/fonts-orchestrator/receipts/A00-audit.json"
     }
