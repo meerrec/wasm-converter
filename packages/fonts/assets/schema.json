@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://meerrec.github.io/wasm-converter/fonts/asset-fragment-v1.schema.json",
+  "title": "Meerrec font asset fragment contract v1",
+  "type": "object",
+  "required": ["schemaVersion", "kind", "assetId", "family", "substitute", "license", "faces", "verification"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "enum": ["bundled", "metric", "stylistic", "symbol"] },
+    "assetId": { "$ref": "#/$defs/id" },
+    "family": { "type": "string", "minLength": 1 },
+    "substitute": { "type": "string", "minLength": 1 },
+    "aliases": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "license": { "$ref": "#/$defs/license" },
+    "faces": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/face" } },
+    "verification": { "$ref": "#/$defs/verification" },
+    "policy": { "enum": ["allow", "quarantine"], "default": "quarantine" },
+    "limitations": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "immutableUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://",
+      "not": { "pattern": "/(main|master|latest)(/|$)" }
+    },
+    "license": {
+      "type": "object",
+      "required": ["id", "url", "sha256"],
+      "properties": {
+        "id": { "enum": ["SIL-OFL-1.1", "Apache-2.0", "Bitstream-Vera"] },
+        "url": { "$ref": "#/$defs/immutableUrl" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "noticeUrl": { "$ref": "#/$defs/immutableUrl" },
+        "noticeSha256": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "derivation": {
+      "type": "object",
+      "required": ["tool", "version", "parameters", "sourceSha256"],
+      "properties": {
+        "tool": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "parameters": { "type": "object" },
+        "sourceSha256": { "$ref": "#/$defs/sha256" },
+        "outputSha256": { "$ref": "#/$defs/sha256" }
+      },
+      "additionalProperties": false
+    },
+    "face": {
+      "type": "object",
+      "required": ["assetId", "weight", "style", "stretch", "format", "sourceUrl", "sourceRevision", "sourceVersion", "sourceSha256", "sourceBytes", "derivation"],
+      "properties": {
+        "assetId": { "$ref": "#/$defs/id" },
+        "weight": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "style": { "enum": ["normal", "italic", "oblique"] },
+        "stretch": { "type": "string", "minLength": 1 },
+        "format": { "enum": ["ttf", "otf", "woff2"] },
+        "path": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$" },
+        "sourceUrl": { "$ref": "#/$defs/immutableUrl" },
+        "sourceRevision": { "type": "string", "minLength": 1 },
+        "sourceVersion": { "type": "string", "minLength": 1 },
+        "sourceSha256": { "$ref": "#/$defs/sha256" },
+        "sourceBytes": { "type": "integer", "minimum": 1 },
+        "derivation": { "$ref": "#/$defs/derivation" },
+        "unicodeRanges": { "type": "array", "items": { "$ref": "#/$defs/codePointRange" } }
+      },
+      "additionalProperties": false
+    },
+    "codePointRange": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "integer", "minimum": 0, "maximum": 1114111 },
+        { "type": "integer", "minimum": 0, "maximum": 1114111 }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "verification": {
+      "type": "object",
+      "required": ["status", "referenceVersion", "faces", "scenarios"],
+      "properties": {
+        "status": { "enum": ["metric", "verified", "partial", "unverified", "quarantined"] },
+        "referenceVersion": { "type": "string", "minLength": 1 },
+        "referenceSha256": { "$ref": "#/$defs/sha256" },
+        "faces": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "ranges": { "type": "array", "items": { "$ref": "#/$defs/codePointRange" } },
+        "scenarios": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["docx", "xlsx", "pptx", "odt", "ods", "odp", "xlsb", "pdf-output", "family-default"] },
+          "uniqueItems": true
+        },
+        "evidence": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "additionalProperties": false
+    }
+  }
+}
