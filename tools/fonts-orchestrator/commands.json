@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "commands": {
+    "dag-validate": { "run": "node tools/fonts-orchestrator/cli.mjs validate", "source": "tools/fonts-orchestrator/cli.mjs" },
+    "dag-test": { "run": "node --test tools/fonts-orchestrator/test/dag.test.mjs", "source": "tools/fonts-orchestrator/test/dag.test.mjs" },
+    "fonts-typecheck": { "run": "pnpm --filter @meerrec/fonts typecheck", "source": "packages/fonts/package.json" },
+    "fonts-test": { "run": "pnpm --filter @meerrec/fonts test", "source": "packages/fonts/package.json" },
+    "fonts-build": { "run": "pnpm --filter @meerrec/fonts build", "source": "packages/fonts/package.json" },
+    "core-font-tests": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_loader.spec.ts test/fonts.spec.ts test/system_fonts.spec.ts", "source": "packages/core/test/" },
+    "cargo-fmt-check": { "run": "cargo fmt --all -- --check", "source": ".github/workflows/ci.yml" },
+    "cargo-clippy": { "run": "cargo clippy --workspace --all-targets -- -D warnings", "source": ".github/workflows/ci.yml" },
+    "cargo-test": { "run": "cargo test --workspace --all-features", "source": ".github/workflows/ci.yml" },
+    "cargo-test-pdf": { "run": "cargo test -p doc-converter-pdf --all-features", "source": "crates/pdf/tests/" },
+    "wasm-build": { "run": "pnpm build:wasm", "source": "package.json" },
+    "wasm-test-viewer": { "run": "wasm-pack test --headless --chrome --release crates/wasm", "source": ".github/workflows/ci.yml" },
+    "wasm-test-docx": { "run": "wasm-pack test --headless --chrome --release crates/docx-wasm", "source": ".github/workflows/ci.yml" },
+    "wasm-test-pdf": { "run": "wasm-pack test --headless --chrome --release crates/pdf-wasm", "source": ".github/workflows/ci.yml" },
+    "wasm-test-pptx": { "run": "wasm-pack test --headless --chrome --release crates/pptx-wasm", "source": ".github/workflows/ci.yml" },
+    "wasm-test-pptx-pdf": { "run": "wasm-pack test --headless --chrome --release crates/pptx-pdf-wasm", "source": ".github/workflows/ci.yml" },
+    "js-check": { "run": "pnpm turbo run typecheck test build", "source": ".github/workflows/ci.yml" },
+    "viewer-e2e": { "run": "pnpm --filter @meerrec/example-viewer test", "source": "AGENTS.md" },
+    "size-limit": { "run": "pnpm size-limit", "source": ".size-limit.mjs" },
+    "pdf-memory": { "run": "bash scripts/check-pdf-memory.sh target/release/examples/mem_probe target/fixtures/scale-500-pages.xlsx", "source": ".github/workflows/ci.yml" },
+    "docx-memory": { "run": "bash scripts/check-docx-memory.sh target/release/examples/mem_probe_docx target/fixtures/docx-large/memory_50mib.docx 200", "source": ".github/workflows/ci.yml" },
+    "cargo-deny": { "run": "cargo deny check", "source": ".github/workflows/ci.yml" },
+    "cargo-audit": { "run": "cargo audit", "source": ".github/workflows/ci.yml" },
+    "fonts-pack-dry-run": { "run": "npm pack ./packages/fonts --dry-run", "source": "packages/fonts/package.json" }
+  },
+  "gates": {
+    "schema": { "commands": ["dag-validate", "dag-test"], "missing": [] },
+    "assets": {
+      "commands": ["fonts-typecheck", "fonts-test", "fonts-build"],
+      "missing": [
+        { "id": "verify-assets", "owner": "A04-asset-pipeline" },
+        { "id": "verify-licenses", "owner": "A04-asset-pipeline" },
+        { "id": "offline-package", "owner": "A04-asset-pipeline" }
+      ]
+    },
+    "rust": { "commands": ["cargo-fmt-check", "cargo-clippy", "cargo-test"], "missing": [] },
+    "wasm": {
+      "commands": ["wasm-build", "wasm-test-viewer", "wasm-test-docx", "wasm-test-pdf", "wasm-test-pptx", "wasm-test-pptx-pdf"],
+      "missing": [{ "id": "manifest-hash-check", "owner": "A07-universal-kernel-slice" }]
+    },
+    "worker": {
+      "commands": ["core-font-tests", "js-check"],
+      "missing": [{ "id": "universal-font-runtime-test", "owner": "A06-worker-runtime" }]
+    },
+    "browser": {
+      "commands": ["viewer-e2e"],
+      "missing": [{ "id": "universal-font-browser-matrix", "owner": "A07-universal-kernel-slice" }]
+    },
+    "formats": {
+      "commands": ["cargo-test", "js-check"],
+      "missing": [
+        { "id": "universal-format-census", "owner": "A03-universal-fixtures" },
+        { "id": "universal-format-golden", "owner": "A07-universal-kernel-slice" }
+      ]
+    },
+    "pdf": {
+      "commands": ["cargo-test-pdf", "wasm-test-pdf"],
+      "missing": [{ "id": "pdf-output-font-golden", "owner": "A11-pdf-export-backend" }]
+    },
+    "layout": {
+      "commands": ["cargo-test", "js-check"],
+      "missing": [{ "id": "native-wasm-layout-evidence", "owner": "A07-universal-kernel-slice" }]
+    },
+    "security": {
+      "commands": ["dag-test", "cargo-deny", "cargo-audit"],
+      "missing": [
+        { "id": "embedded-font-policy", "owner": "A01-policy-and-scope" },
+        { "id": "provenance-policy", "owner": "A01-policy-and-scope" }
+      ]
+    },
+    "size": {
+      "commands": ["size-limit", "pdf-memory", "docx-memory"],
+      "missing": [
+        { "id": "font-payload-budget", "owner": "A19-performance-hardening" },
+        { "id": "font-memory-budget", "owner": "A19-performance-hardening" }
+      ]
+    },
+    "release": {
+      "commands": ["fonts-pack-dry-run"],
+      "missing": [
+        { "id": "universal-release-check", "owner": "A20-release-candidate" },
+        { "id": "orchestrator-idempotency", "owner": "A20-release-candidate" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,358 @@
+{
+  "schemaVersion": 1,
+  "plan": {
+    "id": "fonts-universal-autonomous-v3",
+    "integrationBranch": "agent/fonts-universal-autonomous-v2",
+    "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
+    "maxConcurrency": 4,
+    "maxRepairAttempts": 2,
+    "requiredReview": "independent",
+    "forbiddenPaths": [
+      ".github/workflows/**",
+      "packages/*/pkg/**",
+      "docs/api/**",
+      "packages/core/src/generated/**"
+    ]
+  },
+  "tasks": [
+    {
+      "id": "A00-audit",
+      "title": "Аудит форматов, font API, toolchain и baseline",
+      "agent": "repo-auditor",
+      "dependsOn": [],
+      "gates": ["schema"],
+      "outputs": ["all-formats-inventory", "baseline-report", "command-map", "reviewed-plan", "orchestrator"],
+      "pathsAllowlist": [
+        "docs/analysis/fonts-universal-*",
+        "docs/fonts-universal-autonomous-v3.md",
+        "tools/fonts-orchestrator/**",
+        "package.json"
+      ]
+    },
+    {
+      "id": "A01-policy-and-scope",
+      "title": "Универсальный каталог, scope, лицензии и числовые бюджеты",
+      "agent": "policy-agent",
+      "dependsOn": ["A00-audit"],
+      "gates": ["schema", "security"],
+      "outputs": ["universal-font-catalog-v1", "license-policy", "provenance-policy", "embedded-policy", "numeric-budgets", "scope-adr"],
+      "pathsAllowlist": [
+        "docs/adr/0073-*",
+        "docs/adr/README.md",
+        "packages/fonts/policy/**",
+        "tools/fonts-orchestrator/policy/**"
+      ]
+    },
+    {
+      "id": "A02-contracts",
+      "title": "Аддитивные FontRequest, FontPlan, manifestHash и LayoutEvidence",
+      "agent": "contract-agent",
+      "dependsOn": ["A01-policy-and-scope"],
+      "gates": ["schema"],
+      "outputs": ["font-request", "font-plan", "font-diagnostic", "layout-evidence", "manifest-hash", "compatibility-tests"],
+      "pathsAllowlist": [
+        "packages/fonts/src/contracts.ts",
+        "packages/fonts/assets/schema.json",
+        "packages/core/src/font_contract.ts",
+        "packages/core/test/font_contract.spec.ts",
+        "crates/render/src/font_contract.rs",
+        "crates/render/src/lib.rs",
+        "crates/core/src/wire.rs",
+        "docs/adr/0074-*",
+        "docs/adr/README.md"
+      ]
+    },
+    {
+      "id": "A03-universal-fixtures",
+      "title": "Синтетический corpus и census всех фактических входов и выходов",
+      "agent": "qa-agent",
+      "dependsOn": ["A00-audit"],
+      "gates": ["schema", "security", "formats"],
+      "outputs": ["all-formats-corpus", "universal-font-census", "golden-harness", "export-coverage"],
+      "pathsAllowlist": [
+        "test-fixtures/fonts/**",
+        "tools/font-census/**",
+        "scripts/generate_font_fixtures.ts",
+        "docs/testing/fonts-universal.md"
+      ]
+    },
+    {
+      "id": "A04-asset-pipeline",
+      "title": "Фрагменты ассетов, Node downloader, генераторы и offline verify",
+      "agent": "asset-agent",
+      "dependsOn": ["A02-contracts"],
+      "gates": ["schema", "assets", "security"],
+      "outputs": ["fragment-loader", "downloader", "generator", "offline-verifier", "license-verifier"],
+      "pathsAllowlist": [
+        "packages/fonts/assets/**",
+        "packages/fonts/scripts/**",
+        "packages/fonts/test/assets.spec.ts",
+        "packages/fonts/package.json",
+        "package.json"
+      ]
+    },
+    {
+      "id": "A05-rust-font-core",
+      "title": "Rust coverage, metrics, encoding maps и FontPlan",
+      "agent": "rust-font-agent",
+      "dependsOn": ["A02-contracts"],
+      "gates": ["rust", "schema"],
+      "outputs": ["unicode-and-glyph-coverage", "metrics", "rust-manifest", "font-plan-rust", "encoding-maps"],
+      "pathsAllowlist": [
+        "crates/render/src/font.rs",
+        "crates/render/src/font_*.rs",
+        "crates/render/src/lib.rs",
+        "crates/render/tests/font_*.rs",
+        "crates/wasm-common/src/font_*.rs"
+      ]
+    },
+    {
+      "id": "A06-worker-runtime",
+      "title": "Versioned font runtime, FontFaceSet, cache и явные capabilities",
+      "agent": "worker-agent",
+      "dependsOn": ["A02-contracts"],
+      "gates": ["worker", "wasm"],
+      "outputs": ["font-runtime-protocol", "font-loader", "capability-report", "per-worker-registry", "dispose"],
+      "pathsAllowlist": [
+        "packages/core/src/font_loader.ts",
+        "packages/core/src/worker/fonts.ts",
+        "packages/core/src/worker/font_runtime.ts",
+        "packages/core/test/font_loader.spec.ts",
+        "packages/core/test/fonts.spec.ts",
+        "packages/core/test/font_runtime.spec.ts",
+        "docs/adr/0075-*",
+        "docs/adr/README.md"
+      ]
+    },
+    {
+      "id": "A07-universal-kernel-slice",
+      "title": "Сквозной font slice для Pages, Sheets и Slides",
+      "agent": "layout-conversion-agent",
+      "dependsOn": ["A03-universal-fixtures", "A04-asset-pipeline", "A05-rust-font-core", "A06-worker-runtime"],
+      "gates": ["assets", "rust", "wasm", "worker", "browser", "layout", "security", "size"],
+      "outputs": ["three-family-e2e", "carlito-core-e2e", "native-conversion-e2e", "layout-evidence-parity", "offline-tarball-e2e"],
+      "pathsAllowlist": [
+        "crates/render/src/**",
+        "crates/wasm-common/src/**",
+        "packages/core/src/font_plan.ts",
+        "packages/core/src/worker/font_runtime.ts",
+        "packages/core/test/font_plan.spec.ts",
+        "packages/cli/src/fonts.ts",
+        "packages/cli/test/fonts.spec.ts",
+        "tools/font-census/**"
+      ]
+    },
+    {
+      "id": "A08-docx-adapter",
+      "title": "DOCX/DOCM FontAdapter: styles, themes, roles и embedded policy",
+      "agent": "format-adapter-agent",
+      "dependsOn": ["A07-universal-kernel-slice"],
+      "gates": ["formats", "rust", "wasm", "browser", "layout"],
+      "outputs": ["docx-font-requests", "themes", "script-roles", "embedded-font-diagnostics", "docx-golden"],
+      "pathsAllowlist": [
+        "crates/docx/src/fonts.rs",
+        "crates/docx/src/font_adapter.rs",
+        "crates/docx/tests/font_*.rs",
+        "crates/docx-wasm/src/font_api.rs",
+        "crates/docx-wasm/tests/font_*.rs",
+        "packages/core/src/worker/docx_worker.ts",
+        "test-fixtures/fonts/docx/**"
+      ]
+    },
+    {
+      "id": "A09-xlsx-adapter",
+      "title": "XLSX/XLSM/XLTX/XLTM FontAdapter и cell autofit",
+      "agent": "format-adapter-agent",
+      "dependsOn": ["A07-universal-kernel-slice"],
+      "gates": ["formats", "rust", "wasm", "browser", "layout"],
+      "outputs": ["xlsx-font-requests", "rich-text", "cell-autofit", "charts", "print-scaling", "xlsx-golden"],
+      "pathsAllowlist": [
+        "crates/xlsx/src/fonts.rs",
+        "crates/xlsx/src/font_adapter.rs",
+        "crates/xlsx/tests/font_*.rs",
+        "crates/wasm/src/font_api.rs",
+        "crates/wasm/tests/*font*.rs",
+        "packages/core/src/worker/xlsx_worker.ts",
+        "test-fixtures/fonts/xlsx/**"
+      ]
+    },
+    {
+      "id": "A10-pptx-adapter",
+      "title": "PPTX/PPTM FontAdapter: masters, themes, charts и autofit",
+      "agent": "format-adapter-agent",
+      "dependsOn": ["A07-universal-kernel-slice"],
+      "gates": ["formats", "rust", "wasm", "browser", "layout"],
+      "outputs": ["pptx-font-requests", "themes", "shape-autofit", "embedded-font-diagnostics", "pptx-golden"],
+      "pathsAllowlist": [
+        "crates/pptx/src/font_*.rs",
+        "crates/pptx-layout/src/font_*.rs",
+        "crates/pptx-layout/src/layout.rs",
+        "crates/pptx/tests/font_*.rs",
+        "crates/pptx-wasm/src/font_api.rs",
+        "crates/pptx-wasm/src/lib.rs",
+        "crates/pptx-wasm/tests/font_*.rs",
+        "packages/core/src/worker/pptx_worker.ts",
+        "test-fixtures/fonts/pptx/**"
+      ]
+    },
+    {
+      "id": "A11-pdf-export-backend",
+      "title": "PDF output backend: embedding, subsets, glyph mapping и parity",
+      "agent": "format-adapter-agent",
+      "dependsOn": ["A07-universal-kernel-slice"],
+      "gates": ["formats", "pdf", "rust", "wasm", "layout", "security"],
+      "outputs": ["pdf-font-plan-consumer", "embedded-subsets", "glyph-mapping", "text-extraction", "pdf-output-golden"],
+      "pathsAllowlist": [
+        "crates/pdf/src/fonts.rs",
+        "crates/pdf/src/pdf/fonts.rs",
+        "crates/pdf/src/font_adapter.rs",
+        "crates/pdf/tests/*font*.rs",
+        "crates/pdf-wasm/src/export_api.rs",
+        "crates/pdf-wasm/tests/*font*.rs",
+        "test-fixtures/fonts/pdf-output/**"
+      ]
+    },
+    {
+      "id": "A12-odf-adapters",
+      "title": "ODT/ODS/ODP FontAdapters через семейные модели",
+      "agent": "format-adapter-agent",
+      "dependsOn": ["A07-universal-kernel-slice"],
+      "gates": ["formats", "rust", "wasm", "browser", "layout"],
+      "outputs": ["odt-font-requests", "ods-font-requests", "odp-font-requests", "odf-golden", "family-model-parity"],
+      "pathsAllowlist": [
+        "crates/odf/src/font_*.rs",
+        "crates/odf/tests/font_*.rs",
+        "crates/odt-wasm/src/font_api.rs",
+        "crates/ods-wasm/src/font_api.rs",
+        "crates/odp-wasm/src/font_api.rs",
+        "packages/core/src/worker/odt_worker.ts",
+        "packages/core/src/worker/ods_worker.ts",
+        "packages/core/src/worker/odp_worker.ts",
+        "test-fixtures/fonts/odf/**"
+      ]
+    },
+    {
+      "id": "A13-xlsb-adapter",
+      "title": "XLSB FontAdapter: BIFF12 styles и семейная модель Sheets",
+      "agent": "format-adapter-agent",
+      "dependsOn": ["A07-universal-kernel-slice"],
+      "gates": ["formats", "rust", "wasm", "browser", "layout"],
+      "outputs": ["xlsb-font-requests", "biff12-styles", "xlsb-golden", "xlsx-family-parity"],
+      "pathsAllowlist": [
+        "crates/xlsb/src/styles.rs",
+        "crates/xlsb/src/font_adapter.rs",
+        "crates/xlsb/tests/font_*.rs",
+        "crates/xlsb-wasm/src/font_api.rs",
+        "crates/xlsb-wasm/src/lib.rs",
+        "packages/core/src/worker/xlsb_worker.ts",
+        "test-fixtures/fonts/xlsb/**"
+      ]
+    },
+    {
+      "id": "A14-core-latin-catalog",
+      "title": "Core Latin catalog и cross-format verification",
+      "agent": "font-research-agent",
+      "dependsOn": ["A08-docx-adapter", "A09-xlsx-adapter", "A10-pptx-adapter", "A11-pdf-export-backend", "A12-odf-adapters", "A13-xlsb-adapter"],
+      "gates": ["assets", "rust", "formats", "pdf", "layout"],
+      "outputs": ["core-latin-fragments", "cross-format-verification", "verification-records"],
+      "pathsAllowlist": [
+        "packages/fonts/assets/families/core-*.json",
+        "packages/fonts/assets/substitutions/core-*.json",
+        "packages/fonts/verification/core-*.json"
+      ]
+    },
+    {
+      "id": "A15-new-metric-candidates",
+      "title": "Новые metric candidates и quarantine reports",
+      "agent": "font-research-agent",
+      "dependsOn": ["A14-core-latin-catalog"],
+      "gates": ["assets", "formats", "pdf", "layout", "security"],
+      "outputs": ["candidate-comparisons", "approved-or-quarantined-fragments"],
+      "pathsAllowlist": [
+        "packages/fonts/assets/families/candidate-*.json",
+        "packages/fonts/assets/substitutions/candidate-*.json",
+        "packages/fonts/verification/candidate-*.json",
+        "packages/fonts/quarantine/candidate-*.json"
+      ]
+    },
+    {
+      "id": "A16-rtl-indic",
+      "title": "RTL и Indic fallback, bidi и shaping verification",
+      "agent": "layout-conversion-agent",
+      "dependsOn": ["A14-core-latin-catalog"],
+      "gates": ["assets", "rust", "wasm", "formats", "pdf", "layout"],
+      "outputs": ["script-fallbacks", "bidi-tests", "shaping-tests", "partial-verification-records"],
+      "pathsAllowlist": [
+        "packages/fonts/assets/families/rtl-*.json",
+        "packages/fonts/assets/families/indic-*.json",
+        "packages/fonts/assets/substitutions/rtl-*.json",
+        "packages/fonts/verification/rtl-*.json",
+        "packages/fonts/verification/indic-*.json",
+        "test-fixtures/fonts/rtl-indic/**"
+      ]
+    },
+    {
+      "id": "A17-cjk",
+      "title": "CJK packs, vertical writing и lazy loading",
+      "agent": "layout-conversion-agent",
+      "dependsOn": ["A14-core-latin-catalog"],
+      "gates": ["assets", "rust", "wasm", "formats", "pdf", "layout", "size"],
+      "outputs": ["cjk-pack", "vertical-writing", "lazy-loading", "cjk-verification-records"],
+      "pathsAllowlist": [
+        "packages/fonts/assets/families/cjk-*.json",
+        "packages/fonts/assets/substitutions/cjk-*.json",
+        "packages/fonts/verification/cjk-*.json",
+        "test-fixtures/fonts/cjk/**"
+      ]
+    },
+    {
+      "id": "A18-symbols-math-emoji",
+      "title": "Symbols, PUA, math и emoji capability matrix",
+      "agent": "qa-agent",
+      "dependsOn": ["A14-core-latin-catalog"],
+      "gates": ["assets", "wasm", "formats", "pdf", "layout", "security"],
+      "outputs": ["pua-tests", "symbol-tests", "math-tests", "emoji-capability-matrix"],
+      "pathsAllowlist": [
+        "packages/fonts/assets/families/special-*.json",
+        "packages/fonts/assets/substitutions/special-*.json",
+        "packages/fonts/verification/special-*.json",
+        "packages/fonts/quarantine/special-*.json",
+        "test-fixtures/fonts/special/**"
+      ]
+    },
+    {
+      "id": "A19-performance-hardening",
+      "title": "Memory, latency, fuzz, dispose и смешанная очередь форматов",
+      "agent": "performance-agent",
+      "dependsOn": ["A15-new-metric-candidates", "A16-rtl-indic", "A17-cjk", "A18-symbols-math-emoji"],
+      "gates": ["rust", "wasm", "worker", "browser", "formats", "pdf", "size"],
+      "outputs": ["all-formats-benchmarks", "memory-report", "optimized-loading", "fuzz-report", "mixed-formats-stress"],
+      "pathsAllowlist": [
+        "packages/core/src/font_loader.ts",
+        "packages/core/src/worker/font_runtime.ts",
+        "packages/core/bench/fonts/**",
+        "packages/core/test/font_runtime.spec.ts",
+        "crates/fuzz/fuzz_targets/font_*.rs",
+        "tools/font-census/bench/**",
+        "docs/analysis/fonts-universal-performance-*.md"
+      ]
+    },
+    {
+      "id": "A20-release-candidate",
+      "title": "Release candidate, notices, coverage, semver и идемпотентность",
+      "agent": "release-agent",
+      "dependsOn": ["A19-performance-hardening"],
+      "gates": ["schema", "assets", "rust", "wasm", "worker", "browser", "formats", "pdf", "layout", "security", "size", "release"],
+      "outputs": ["release-candidate", "universal-coverage-report", "third-party-notices", "changelog", "idempotency-report"],
+      "pathsAllowlist": [
+        "packages/fonts/THIRD_PARTY_NOTICES.md",
+        "packages/fonts/CHANGELOG.md",
+        "packages/fonts/README.md",
+        "docs/analysis/fonts-universal-coverage-*.md",
+        "docs/analysis/fonts-universal-release-*.md",
+        ".changeset/fonts-universal-*.md",
+        "tools/fonts-orchestrator/receipts/**"
+      ]
+    }
+  ]
+}

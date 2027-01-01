@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "planId": "fonts-universal-autonomous-v3",
+  "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
+  "integrationBranch": "agent/fonts-universal-autonomous-v2",
+  "tasks": {
+    "A00-audit": {
+      "status": "verifying",
+      "attempt": 0,
+      "receipt": "tools/fonts-orchestrator/receipts/A00-audit.json"
+    }
+  }
+}
