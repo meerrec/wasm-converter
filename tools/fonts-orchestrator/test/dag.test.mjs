@@ -20,6 +20,11 @@ const dag = JSON.parse(readFileSync(`${directory}dag.json`, 'utf8'));
 const commands = JSON.parse(readFileSync(`${directory}commands.json`, 'utf8'));
 const state = JSON.parse(readFileSync(`${directory}state.json`, 'utf8'));
 const copy = (value) => structuredClone(value);
+const unlockedState = () => ({
+  schemaVersion: 1,
+  planId: dag.plan.id,
+  tasks: { 'A00-audit': { status: 'done' } },
+});
 
 test('repository DAG, command map and state are valid', () => {
   const result = validateDag(dag, commands);
@@ -95,7 +100,7 @@ test('allowlist overlap check is symmetric', () => {
 });
 
 test('A01 and A03 become ready only after A00 is done', () => {
-  const nextState = copy(state);
+  const nextState = unlockedState();
   nextState.tasks['A00-audit'].status = 'done';
   assert.deepEqual(
     readyTasks(dag, nextState).map((task) => task.id),
@@ -113,7 +118,7 @@ test('ready scheduler prevents concurrent writes to the same path', () => {
   conflictDag.tasks.find((task) => task.id === 'A03-universal-fixtures').pathsAllowlist = [
     'docs/adr/0073-font-scope.md',
   ];
-  const nextState = copy(state);
+  const nextState = unlockedState();
   nextState.tasks['A00-audit'].status = 'done';
   assert.deepEqual(
     readyTasks(conflictDag, nextState).map((task) => task.id),
@@ -124,7 +129,7 @@ test('ready scheduler prevents concurrent writes to the same path', () => {
 test('ready scheduler subtracts active tasks from concurrency slots', () => {
   const slotDag = copy(dag);
   slotDag.plan.maxConcurrency = 3;
-  const nextState = copy(state);
+  const nextState = unlockedState();
   nextState.tasks['A00-audit'].status = 'done';
   nextState.tasks['A01-policy-and-scope'] = { status: 'done' };
   nextState.tasks['A02-contracts'] = { status: 'done' };
