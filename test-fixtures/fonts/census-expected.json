@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": 1,
+  "censusSha256": "9d1f87a2f3f1597b4634452c72922fdceee06a9754bbceeabea0ebc1eaafaa45",
+  "summary": {
+    "formats": 7,
+    "families": [
+      { "family": "Aptos", "documents": 6 },
+      { "family": "Aptos Display", "documents": 1 },
+      { "family": "Arial", "documents": 6 },
+      { "family": "Calibri", "documents": 7 },
+      { "family": "Cambria", "documents": 3 },
+      { "family": "Microsoft YaHei", "documents": 5 },
+      { "family": "Nirmala UI", "documents": 5 },
+      { "family": "Noto Naskh Arabic", "documents": 6 },
+      { "family": "Symbol", "documents": 1 },
+      { "family": "Times New Roman", "documents": 6 }
+    ],
+    "parserVerifiedFixtures": 0,
+    "unverifiedFixtures": 7
+  }
+}

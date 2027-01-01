@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": 1,
+  "compression": "stored",
+  "timestamp": "1980-01-01T00:00:00Z",
+  "texts": [
+    "Latin Arial 0123",
+    "Кириллица Times New Roman",
+    "العربية Noto Naskh Arabic",
+    "हिन्दी Nirmala UI",
+    "中文 Microsoft YaHei",
+    "Math ∑ ∫ √ ±",
+    "Symbols ¾ ♥ ☺",
+    "Emoji 😀🧪",
+    "Aptos missing glyph 𐀀"
+  ],
+  "fixtures": [
+    {
+      "id": "docx-mixed",
+      "format": "docx",
+      "file": "docx-mixed.docx",
+      "expectedFamilies": ["Aptos", "Aptos Display", "Arial", "Calibri", "Cambria", "Microsoft YaHei", "Nirmala UI", "Noto Naskh Arabic", "Symbol", "Times New Roman"],
+      "capabilities": ["styles", "theme", "rFonts roles", "bold", "italic", "fontTable altName"],
+      "parserVerification": "unverified"
+    },
+    {
+      "id": "xlsx-mixed",
+      "format": "xlsx",
+      "file": "xlsx-mixed.xlsx",
+      "expectedFamilies": ["Aptos", "Arial", "Calibri", "Cambria", "Noto Naskh Arabic", "Times New Roman"],
+      "capabilities": ["styles", "DXF", "wrap", "column width", "row height", "merged cells", "print scaling"],
+      "parserVerification": "unverified"
+    },
+    {
+      "id": "pptx-mixed",
+      "format": "pptx",
+      "file": "pptx-mixed.pptx",
+      "expectedFamilies": ["Aptos", "Arial", "Calibri", "Cambria", "Microsoft YaHei", "Nirmala UI", "Noto Naskh Arabic", "Times New Roman"],
+      "capabilities": ["master", "layout", "theme major/minor", "text boxes", "shape bounds"],
+      "parserVerification": "unverified"
+    },
+    {
+      "id": "odt-mixed",
+      "format": "odt",
+      "file": "odt-mixed.odt",
+      "expectedFamilies": ["Aptos", "Arial", "Calibri", "Microsoft YaHei", "Nirmala UI", "Noto Naskh Arabic", "Times New Roman"],
+      "capabilities": ["font-face declarations", "automatic styles", "default styles", "paragraph text"],
+      "parserVerification": "unverified"
+    },
+    {
+      "id": "ods-mixed",
+      "format": "ods",
+      "file": "ods-mixed.ods",
+      "expectedFamilies": ["Aptos", "Arial", "Calibri", "Microsoft YaHei", "Nirmala UI", "Noto Naskh Arabic", "Times New Roman"],
+      "capabilities": ["font-face declarations", "table cells", "automatic styles"],
+      "parserVerification": "unverified"
+    },
+    {
+      "id": "odp-mixed",
+      "format": "odp",
+      "file": "odp-mixed.odp",
+      "expectedFamilies": ["Aptos", "Arial", "Calibri", "Microsoft YaHei", "Nirmala UI", "Noto Naskh Arabic", "Times New Roman"],
+      "capabilities": ["font-face declarations", "draw page", "text boxes", "automatic styles"],
+      "parserVerification": "unverified"
+    },
+    {
+      "id": "xlsb-default-font",
+      "format": "xlsb",
+      "file": "xlsb-default-font.xlsb",
+      "expectedFamilies": ["Calibri"],
+      "capabilities": ["BIFF12 workbook", "shared strings", "default StyleTable"],
+      "expectedWarnings": ["BrtFont is not implemented; Calibri is a default-style projection, not extracted BrtFont evidence"],
+      "parserVerification": "unverified"
+    }
+  ]
+}
