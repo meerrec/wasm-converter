@@ -138,6 +138,7 @@ pub(crate) struct LayoutEvidenceRun {
     pub(crate) offset_x: f64,
     pub(crate) offset_y: f64,
     pub(crate) bounds: [f64; 4],
+    pub(crate) diagnostics: Vec<FontDiagnostic>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -260,14 +261,7 @@ pub(crate) fn canonical_font_plan(plan: &FontPlan) -> Result<String, FontContrac
         }
         out.push_str("{\"encodingStatus\":");
         json_string(&mut out, &entry.encoding_status);
-        out.push_str(",\"fallbackChain\":[");
-        for (face_index, family) in entry.fallback_chain.iter().enumerate() {
-            if face_index != 0 {
-                out.push(',');
-            }
-            json_string(&mut out, family);
-        }
-        out.push_str("],\"faces\":[");
+        out.push_str(",\"faces\":[");
         let mut faces: Vec<_> = entry.faces.iter().collect();
         faces.sort_unstable_by(|left, right| {
             left.asset_id
@@ -282,11 +276,17 @@ pub(crate) fn canonical_font_plan(plan: &FontPlan) -> Result<String, FontContrac
             }
             out.push_str(&canonical_face(face)?);
         }
+        out.push_str("],\"fallbackChain\":[");
+        for (family_index, family) in entry.fallback_chain.iter().enumerate() {
+            if family_index != 0 {
+                out.push(',');
+            }
+            json_string(&mut out, family);
+        }
+        out.push(']');
         if let Some(internal) = &entry.internal_family {
-            out.push_str("],\"internalFamily\":");
+            out.push_str(",\"internalFamily\":");
             json_string(&mut out, internal);
-        } else {
-            out.push(']');
         }
         out.push_str(",\"requestId\":");
         json_string(&mut out, &entry.request_id);
@@ -365,7 +365,17 @@ pub(crate) fn canonical_layout_evidence(
                 }
                 json_number(&mut out, *value)?;
             }
-            out.push_str("],\"diagnostics\":[],\"glyphIds\":[");
+            out.push_str("],\"diagnostics\":[");
+            let mut diagnostics: Vec<_> =
+                run.diagnostics.iter().map(canonical_diagnostic).collect();
+            diagnostics.sort_unstable();
+            for (index, diagnostic) in diagnostics.iter().enumerate() {
+                if index != 0 {
+                    out.push(',');
+                }
+                out.push_str(diagnostic);
+            }
+            out.push_str("],\"glyphIds\":[");
             for (index, glyph) in run.glyph_ids.iter().enumerate() {
                 if index != 0 {
                     out.push(',');
