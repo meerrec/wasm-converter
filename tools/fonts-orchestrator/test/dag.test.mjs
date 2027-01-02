@@ -2,41 +2,32 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import {
-  allowlistsMayOverlap, checkChangedFiles, matchesGlob, missingGates, patternsMayOverlap,
-  readyTasks, topologicalWaves, validateDag, validateState,
-} from '../dag.mjs';
+import { allowlistsMayOverlap, checkChangedFiles, matchesGlob, missingGates, patternsMayOverlap, readyTasks, topologicalWaves, validateDag, validateState } from '../dag.mjs';
 const directory = fileURLToPath(new URL('../', import.meta.url));
 const dag = JSON.parse(readFileSync(`${directory}dag.json`, 'utf8'));
 const commands = JSON.parse(readFileSync(`${directory}commands.json`, 'utf8'));
 const state = JSON.parse(readFileSync(`${directory}state.json`, 'utf8'));
 const copy = (value) => structuredClone(value);
 const unlockedState = () => ({ schemaVersion: 1, planId: dag.plan.id, tasks: { 'A00-audit': { status: 'done' } } });
-
 test('repository DAG, command map and state are valid', () => {
   const result = validateDag(dag, commands);
-  assert.equal(result.tasks, 21);
-  assert.equal(result.waves[0][0], 'A00-audit');
+  assert.equal(result.tasks, 21); assert.equal(result.waves[0][0], 'A00-audit');
   assert.deepEqual(result.waves[1], ['A01-policy-and-scope', 'A03-universal-fixtures']);
   assert.equal(validateState(dag, state), true);
 });
 test('dependency cycles are rejected with a useful path', () => {
-  const broken = copy(dag);
-  broken.tasks.find((task) => task.id === 'A00-audit').dependsOn = ['A02-contracts'];
+  const broken = copy(dag); broken.tasks.find((task) => task.id === 'A00-audit').dependsOn = ['A02-contracts'];
   assert.throws(() => validateDag(broken, commands), /dependency cycle/);
 });
 test('unknown dependencies, gates and missing-gate owners are rejected', () => {
   for (const mutate of [(value) => { value.tasks[0].dependsOn = ['A99-missing']; }, (value) => { value.tasks[0].gates = ['not-a-gate']; }]) {
-    const broken = copy(dag); mutate(broken);
-    assert.throws(() => validateDag(broken, commands), /unknown/);
+    const broken = copy(dag); mutate(broken); assert.throws(() => validateDag(broken, commands), /unknown/);
   }
-  const brokenCommands = copy(commands);
-  brokenCommands.gates.assets.missing[0].owner = 'A99-missing';
+  const brokenCommands = copy(commands); brokenCommands.gates.assets.missing[0].owner = 'A99-missing';
   assert.throws(() => validateDag(dag, brokenCommands), /unknown owner/);
 });
 test('topological waves preserve every dependency', () => {
-  const waves = topologicalWaves(dag);
-  const position = new Map(waves.flatMap((wave, index) => wave.map((id) => [id, index])));
+  const waves = topologicalWaves(dag); const position = new Map(waves.flatMap((wave, index) => wave.map((id) => [id, index])));
   assert.equal(position.size, dag.tasks.length);
   for (const task of dag.tasks) for (const dependency of task.dependsOn) assert.ok(position.get(dependency) < position.get(task.id));
 });
@@ -60,8 +51,7 @@ test('path policy rejects outside and forbidden changes', () => {
 });
 test('allowlist overlap check is symmetric', () => {
   const left = ['packages/core/src/font_loader.ts']; const right = ['packages/core/src/*.ts'];
-  assert.equal(allowlistsMayOverlap(left, right), true);
-  assert.equal(allowlistsMayOverlap(right, left), true);
+  assert.equal(allowlistsMayOverlap(left, right), true); assert.equal(allowlistsMayOverlap(right, left), true);
   assert.equal(allowlistsMayOverlap(left, ['packages/cli/src/fonts.ts']), false);
 });
 test('A01 and A03 become ready only after A00 is done', () => {
@@ -73,21 +63,17 @@ test('A01 and A03 become ready only after A00 is done', () => {
 test('ready scheduler prevents concurrent writes to the same path', () => {
   const conflictDag = copy(dag);
   conflictDag.tasks.find((task) => task.id === 'A03-universal-fixtures').pathsAllowlist = ['docs/adr/0073-font-scope.md'];
-  const nextState = unlockedState();
-  assert.deepEqual(readyTasks(conflictDag, nextState).map((task) => task.id), ['A01-policy-and-scope']);
+  assert.deepEqual(readyTasks(conflictDag, unlockedState()).map((task) => task.id), ['A01-policy-and-scope']);
 });
 test('ready scheduler subtracts active tasks from concurrency slots', () => {
-  const slotDag = copy(dag); slotDag.plan.maxConcurrency = 3;
-  const nextState = unlockedState();
-  nextState.tasks['A01-policy-and-scope'] = { status: 'done' };
-  nextState.tasks['A02-contracts'] = { status: 'done' };
-  nextState.tasks['A03-universal-fixtures'] = { status: 'running' };
+  const slotDag = copy(dag); slotDag.plan.maxConcurrency = 3; const nextState = unlockedState();
+  nextState.tasks['A01-policy-and-scope'] = { status: 'done' }; nextState.tasks['A02-contracts'] = { status: 'done' }; nextState.tasks['A03-universal-fixtures'] = { status: 'running' };
   assert.deepEqual(readyTasks(slotDag, nextState).map((task) => task.id), ['A04-asset-pipeline', 'A05-rust-font-core']);
 });
 test('every known gate gap has a real owning task', () => {
   const gaps = missingGates(dag, commands);
   assert.ok(gaps.some((gap) => gap.id === 'full-catalog-fragment-migration'));
-  assert.ok(gaps.some((gap) => gap.id === 'viewer-font-runtime-integration'));
+  assert.ok(gaps.some((gap) => gap.id === 'universal-font-browser-matrix' && gap.owner === 'A19-performance-hardening'));
   assert.ok(gaps.some((gap) => gap.id === 'pdf-output-font-golden'));
   for (const gap of gaps) assert.ok(dag.tasks.some((task) => task.id === gap.owner));
 });
