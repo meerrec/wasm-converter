@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": 1,
+  "families": [
+    {
+      "schemaVersion": 1,
+      "kind": "bundled",
+      "assetId": "carlito",
+      "family": "Carlito",
+      "substitute": "Carlito",
+      "aliases": ["Calibri"],
+      "policy": "allow",
+      "license": {
+        "id": "SIL-OFL-1.1",
+        "url": "https://raw.githubusercontent.com/googlefonts/carlito/3a810cab78ebd6e2e4eed42af9e8453c4f9b850a/OFL.txt",
+        "sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00",
+        "path": "OFL.txt"
+      },
+      "faces": [
+        {
+          "assetId": "carlito-regular",
+          "weight": 400,
+          "style": "normal",
+          "stretch": "normal",
+          "format": "ttf",
+          "path": "carlito-subset.ttf",
+          "sourceUrl": "https://raw.githubusercontent.com/googlefonts/carlito/3a810cab78ebd6e2e4eed42af9e8453c4f9b850a/fonts/ttf/Carlito-Regular.ttf",
+          "sourceRevision": "3a810cab78ebd6e2e4eed42af9e8453c4f9b850a",
+          "sourceVersion": "1.104",
+          "sourceSha256": "f6418f708baede9789daef5d458c0f53d2a888af9820e8062934e504fedc6595",
+          "sourceBytes": 628032,
+          "derivation": {
+            "tool": "fonttools",
+            "version": "4.66.1",
+            "parameters": {
+              "operation": "subset",
+              "unicodes": ["0020-007E", "00A0-00AC", "00AE-00FF", "0400-0475", "0477-0486", "0488-04FF", "2012-2022", "2026", "20AC", "2116", "2122"],
+              "hinting": false,
+              "nameIds": "*"
+            },
+            "sourceSha256": "f6418f708baede9789daef5d458c0f53d2a888af9820e8062934e504fedc6595",
+            "outputSha256": "fab04db7d49ce4ae1eb55fae98a09e8d0690c860e2c05454dbd1c0951e1bfac2",
+            "outputBytes": 88624
+          },
+          "unicodeRanges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]]
+        },
+        {
+          "assetId": "carlito-bold",
+          "weight": 700,
+          "style": "normal",
+          "stretch": "normal",
+          "format": "ttf",
+          "path": "carlito-bold-subset.ttf",
+          "sourceUrl": "https://raw.githubusercontent.com/googlefonts/carlito/3a810cab78ebd6e2e4eed42af9e8453c4f9b850a/fonts/ttf/Carlito-Bold.ttf",
+          "sourceRevision": "3a810cab78ebd6e2e4eed42af9e8453c4f9b850a",
+          "sourceVersion": "1.104",
+          "sourceSha256": "bb5d20f79b82599ec72983597437373a80f2d2085fa91fc144fd74e876a594db",
+          "sourceBytes": 682468,
+          "derivation": {
+            "tool": "fonttools",
+            "version": "4.66.1",
+            "parameters": { "operation": "subset", "unicodes": ["0020-007E", "00A0-00AC", "00AE-00FF", "0400-0475", "0477-0486", "0488-04FF", "2012-2022", "2026", "20AC", "2116", "2122"], "hinting": false, "nameIds": "*" },
+            "sourceSha256": "bb5d20f79b82599ec72983597437373a80f2d2085fa91fc144fd74e876a594db",
+            "outputSha256": "f339451ca469d156af7898ea484218157ed02d5b669f01db80a8202414eef6d5",
+            "outputBytes": 92816
+          },
+          "unicodeRanges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]]
+        },
+        {
+          "assetId": "carlito-italic",
+          "weight": 400,
+          "style": "italic",
+          "stretch": "normal",
+          "format": "ttf",
+          "path": "carlito-italic-subset.ttf",
+          "sourceUrl": "https://raw.githubusercontent.com/googlefonts/carlito/3a810cab78ebd6e2e4eed42af9e8453c4f9b850a/fonts/ttf/Carlito-Italic.ttf",
+          "sourceRevision": "3a810cab78ebd6e2e4eed42af9e8453c4f9b850a",
+          "sourceVersion": "1.104",
+          "sourceSha256": "0b019225e58d702bfedcbd35c21696769f8ee115cb6343f84c2f240312450d1c",
+          "sourceBytes": 615236,
+          "derivation": {
+            "tool": "fonttools",
+            "version": "4.66.1",
+            "parameters": { "operation": "subset", "unicodes": ["0020-007E", "00A0-00AC", "00AE-00FF", "0400-0475", "0477-0486", "0488-04FF", "2012-2022", "2026", "20AC", "2116", "2122"], "hinting": false, "nameIds": "*" },
+            "sourceSha256": "0b019225e58d702bfedcbd35c21696769f8ee115cb6343f84c2f240312450d1c",
+            "outputSha256": "ad8db570b73fc8f3486ad6125c541d88faeadd89107c2f62a4db71293c33f0ef",
+            "outputBytes": 87740
+          },
+          "unicodeRanges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]]
+        },
+        {
+          "assetId": "carlito-bold-italic",
+          "weight": 700,
+          "style": "italic",
+          "stretch": "normal",
+          "format": "ttf",
+          "path": "carlito-bolditalic-subset.ttf",
+          "sourceUrl": "https://raw.githubusercontent.com/googlefonts/carlito/3a810cab78ebd6e2e4eed42af9e8453c4f9b850a/fonts/ttf/Carlito-BoldItalic.ttf",
+          "sourceRevision": "3a810cab78ebd6e2e4eed42af9e8453c4f9b850a",
+          "sourceVersion": "1.104",
+          "sourceSha256": "b32928186c119599e03ca6a1ffc680fdcb7fac95772f4b95d989cf6cd3861517",
+          "sourceBytes": 808508,
+          "derivation": {
+            "tool": "fonttools",
+            "version": "4.66.1",
+            "parameters": { "operation": "subset", "unicodes": ["0020-007E", "00A0-00AC", "00AE-00FF", "0400-0475", "0477-0486", "0488-04FF", "2012-2022", "2026", "20AC", "2116", "2122"], "hinting": false, "nameIds": "*" },
+            "sourceSha256": "b32928186c119599e03ca6a1ffc680fdcb7fac95772f4b95d989cf6cd3861517",
+            "outputSha256": "c3da8b7ba6246c3cd976b106e7f96dd53be5a5639e615cf96d653b98687fdeb1",
+            "outputBytes": 108436
+          },
+          "unicodeRanges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]]
+        }
+      ],
+      "verification": {
+        "status": "partial",
+        "referenceVersion": "Carlito 1.104 self identity and Calibri limited advances",
+        "faces": ["carlito-regular", "carlito-bold", "carlito-italic", "carlito-bold-italic"],
+        "ranges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]],
+        "scenarios": ["family-default", "docx", "xlsx", "pdf-output"],
+        "evidence": ["packages/fonts/test/fonts.spec.ts", "crates/render/src/font.rs", "A00 baseline"]
+      },
+      "limitations": ["Subset coverage only", "Calibri compatibility remains partial until cross-format layout evidence"]
+    }
+  ],
+  "manifestHash": "15769776b07248ca5f15aa6b17e6a01c14a621b9735da068010c0be195034dfc"
+}

@@ -1,0 +1,11 @@
+[
+  {
+    "assetId": "carlito",
+    "license": {
+      "id": "SIL-OFL-1.1",
+      "url": "https://raw.githubusercontent.com/googlefonts/carlito/3a810cab78ebd6e2e4eed42af9e8453c4f9b850a/OFL.txt",
+      "sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00",
+      "path": "OFL.txt"
+    }
+  }
+]
