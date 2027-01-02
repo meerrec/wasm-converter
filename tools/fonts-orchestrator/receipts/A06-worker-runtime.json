@@ -1,0 +1,22 @@
+{
+  "taskId": "A06-worker-runtime",
+  "status": "verifying",
+  "planId": "fonts-universal-autonomous-v3",
+  "baseSha": "b5363647e0b7f4de0d9af7d3bdf2fc7a25a38909",
+  "commitSha": "c8f537b842f1aaf9fb8422b21a319883b4f7f81b",
+  "contractVersions": { "fontRuntime": 1, "cacheKey": 1 },
+  "filesChanged": ["packages/core/src/worker/font_runtime.ts", "packages/core/test/font_runtime.spec.ts"],
+  "checks": [
+    { "id": "font-runtime-test", "status": "passed", "tests": 9 },
+    { "id": "core-font-tests", "status": "passed", "tests": 65 },
+    { "id": "pull-request-ci", "status": "pending", "pullRequest": 122 }
+  ],
+  "review": { "status": "waived", "waivedBy": "user", "waiver": "Current autonomous DAG run review waiver dated 2027-01-02." },
+  "metrics": { "runtimeTests": 9, "existingRegressionTests": 65, "newRuntimeDependencies": 0, "publicPackageExportsChanged": false },
+  "assumptions": [
+    "Bytes are shared by asset/descriptors/SHA key; FontFace ownership is per runtime.",
+    "Rejected promises are evicted and failed replacement preserves the previous working face.",
+    "Production viewers are connected in A07; this is an explicit remaining integration gap."
+  ],
+  "blockers": ["Published implementation must pass remote gates and full pull request CI"]
+}

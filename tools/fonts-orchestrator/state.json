@@ -3,19 +3,14 @@
   "planId": "fonts-universal-autonomous-v3",
   "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
   "integrationBranch": "agent/fonts-universal-autonomous-v2",
-  "reviewWaiver": {
-    "authorizedBy": "user",
-    "date": "2027-01-02",
-    "scope": "current autonomous DAG run",
-    "note": "CI, tests and policy gates remain mandatory"
-  },
+  "reviewWaiver": { "authorizedBy": "user", "date": "2027-01-02", "scope": "current autonomous DAG run", "note": "CI, tests and policy gates remain mandatory" },
   "tasks": {
     "A00-audit": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A00-audit.json" },
     "A01-policy-and-scope": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A01-policy-and-scope.json" },
     "A03-universal-fixtures": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A03-universal-fixtures.json" },
     "A02-contracts": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A02-contracts.json" },
-    "A04-asset-pipeline": { "status": "running", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A04-asset-pipeline.json" },
-    "A05-rust-font-core": { "status": "running", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A05-rust-font-core.json" },
-    "A06-worker-runtime": { "status": "running", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A06-worker-runtime.json" }
+    "A04-asset-pipeline": { "status": "verifying", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A04-asset-pipeline.json" },
+    "A05-rust-font-core": { "status": "verifying", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A05-rust-font-core.json" },
+    "A06-worker-runtime": { "status": "verifying", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A06-worker-runtime.json" }
   }
 }
