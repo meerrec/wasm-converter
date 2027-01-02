@@ -1,13 +1,9 @@
 import { xlsbEntries } from './biff12.mjs';
-
 export function escapeXml(value) {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;').replaceAll("'", '&apos;');
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 }
-
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const entry = (name, body) => ({ name, data: Buffer.from(body, 'utf8') });
-
 function docx(spec) {
   const runs = spec.texts.map((text, index) => {
     const fonts = ['Arial', 'Times New Roman', 'Noto Naskh Arabic', 'Nirmala UI', 'Microsoft YaHei', 'Aptos', 'Symbol'];
@@ -24,23 +20,20 @@ function docx(spec) {
     entry('word/fontTable.xml', `${XML}<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:font w:name="Aptos"><w:altName w:val="Aptos Display"/></w:font><w:font w:name="Arial"/><w:font w:name="Times New Roman"/></w:fonts>`),
   ];
 }
-
 function xlsx(spec) {
-  const cells = spec.texts.map((text, index) => `<c r="A${index + 1}" s="${index % 4}" t="inlineStr"><is><t>${escapeXml(text)}</t></is></c>`).join('');
-  const fonts = [
-    ['Calibri', 400, 0], ['Arial', 700, 0], ['Times New Roman', 400, 1], ['Aptos', 400, 0],
-  ].map(([name, weight, italic]) => `<font>${weight === 700 ? '<b/>' : ''}${italic ? '<i/>' : ''}<sz val="11"/><name val="${name}"/><family val="2"/></font>`).join('');
+  const rows = spec.texts.map((text, index) => `<row r="${index + 1}"${index === 0 ? ' ht="30" customHeight="1"' : ''}><c r="A${index + 1}" s="${index % 4}" t="inlineStr"><is><t>${escapeXml(text)}</t></is></c></row>`).join('');
+  const fonts = [['Calibri', 400, 0], ['Arial', 700, 0], ['Times New Roman', 400, 1], ['Aptos', 400, 0]]
+    .map(([name, weight, italic]) => `<font>${weight === 700 ? '<b/>' : ''}${italic ? '<i/>' : ''}<sz val="11"/><name val="${name}"/><family val="2"/></font>`).join('');
   return [
     entry('[Content_Types].xml', `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>`),
     entry('_rels/.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`),
     entry('xl/workbook.xml', `${XML}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="FontCorpus" sheetId="1" r:id="rId1"/></sheets></workbook>`),
     entry('xl/_rels/workbook.xml.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>`),
     entry('xl/styles.xml', `${XML}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="4">${fonts}</fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf fontId="0" applyFont="1"/><xf fontId="1" applyFont="1" applyAlignment="1"><alignment wrapText="1"/></xf><xf fontId="2" applyFont="1"/><xf fontId="3" applyFont="1"/></cellXfs><dxfs count="1"><dxf><font><name val="Noto Naskh Arabic"/></font></dxf></dxfs></styleSheet>`),
-    entry('xl/worksheets/sheet1.xml', `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="32" customWidth="1"/></cols><sheetData><row r="1" ht="30" customHeight="1">${cells}</row></sheetData><mergeCells count="1"><mergeCell ref="B1:C2"/></mergeCells><pageSetup fitToWidth="1" fitToHeight="0"/></worksheet>`),
+    entry('xl/worksheets/sheet1.xml', `${XML}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="32" customWidth="1"/></cols><sheetData>${rows}</sheetData><mergeCells count="1"><mergeCell ref="B1:C2"/></mergeCells><pageSetup fitToWidth="1" fitToHeight="0"/></worksheet>`),
     entry('xl/theme/theme1.xml', `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="FontCorpus"><a:themeElements><a:fontScheme name="FontCorpus"><a:majorFont><a:latin typeface="Cambria"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>`),
   ];
 }
-
 function pptx(spec) {
   const shapes = spec.texts.map((text, index) => {
     const families = ['Arial', 'Times New Roman', 'Noto Naskh Arabic', 'Nirmala UI', 'Microsoft YaHei', 'Aptos'];
@@ -62,11 +55,9 @@ function pptx(spec) {
     entry('ppt/theme/theme1.xml', `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="FontCorpus"><a:themeElements><a:fontScheme name="FontCorpus"><a:majorFont><a:latin typeface="Cambria"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface="Noto Naskh Arabic"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface="Noto Naskh Arabic"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>`),
   ];
 }
-
 const ODF_NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"';
 const ODF_FONTS = ['Calibri', 'Arial', 'Times New Roman', 'Noto Naskh Arabic', 'Nirmala UI', 'Microsoft YaHei', 'Aptos'];
 const fontDecls = ODF_FONTS.map((name) => `<style:font-face style:name="${name}" svg:font-family="${name}"/>`).join('');
-
 function odf(spec) {
   const mimes = { odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation' };
   const paragraphs = spec.texts.map((text, index) => `<text:p text:style-name="F${index % ODF_FONTS.length}">${escapeXml(text)}</text:p>`).join('');
@@ -82,7 +73,6 @@ function odf(spec) {
     entry('styles.xml', `${XML}<office:document-styles ${ODF_NS}><office:font-face-decls>${fontDecls}</office:font-face-decls><office:styles><style:default-style style:family="paragraph"><style:text-properties style:font-name="Calibri" fo:font-family="Calibri"/></style:default-style></office:styles></office:document-styles>`),
   ];
 }
-
 export function entriesFor(spec) {
   switch (spec.format) {
     case 'docx': return docx(spec);
