@@ -16,6 +16,7 @@
 
 pub mod error;
 pub mod export;
+pub mod font_adapter;
 pub mod fonts;
 pub mod layout;
 pub mod model;

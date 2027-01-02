@@ -8,6 +8,11 @@
 pub mod chart;
 pub mod display_list;
 pub mod font;
+mod font_contract;
+mod font_coverage;
+mod font_kernel;
+mod font_resolver;
+mod font_sha256;
 pub mod geometry;
 pub mod kern;
 pub mod painter;

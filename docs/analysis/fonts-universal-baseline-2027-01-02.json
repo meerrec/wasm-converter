@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "auditDate": "2027-01-02",
+  "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
+  "freshEnvironment": {
+    "node": "20.20.2",
+    "pnpm": "9.12.0",
+    "rustAvailable": false,
+    "wasmPackAvailable": false,
+    "checkout": "partial source checkout; binary test corpus not materialized"
+  },
+  "freshChecks": [
+    { "command": "pnpm --filter @meerrec/fonts typecheck", "status": "passed" },
+    { "command": "pnpm --filter @meerrec/fonts test", "status": "passed", "testFiles": 1, "tests": 12, "durationMs": 470 },
+    { "command": "pnpm --filter @meerrec/fonts build", "status": "passed" },
+    { "command": "pnpm --filter @meerrec/core exec vitest run test/font_loader.spec.ts test/fonts.spec.ts test/system_fonts.spec.ts", "status": "passed", "testFiles": 3, "tests": 65, "durationMs": 1030 },
+    { "command": "node --test tools/fonts-orchestrator/test/dag.test.mjs", "status": "passed", "testFiles": 1, "tests": 11, "durationMs": 66 },
+    { "command": "node tools/fonts-orchestrator/cli.mjs validate", "status": "passed", "tasks": 21, "gates": 12, "dependencyWaves": 10, "knownOwnedGateGaps": 16 }
+  ],
+  "fontPackage": {
+    "version": "2.4.4",
+    "manifestRecords": 32,
+    "families": 23,
+    "metricCompatibleRecords": 20,
+    "stylisticRecords": 12,
+    "recordsByFace": { "regular": 23, "bold": 3, "italic": 3, "boldItalic": 3 },
+    "sourceAssetDirectory": {
+      "files": 50,
+      "bytes": 28532447,
+      "ttfFiles": 31,
+      "ttfBytes": 28356568,
+      "licenseAndNoticeFiles": 19,
+      "licenseAndNoticeBytes": 175879
+    },
+    "dist": {
+      "esmBytes": 7177,
+      "esmGzipBytes": 1354,
+      "cjsBytes": 7320,
+      "cjsGzipBytes": 1384,
+      "typesBytes": 5883,
+      "currentManifestBudgetGzipBytes": 5120
+    },
+    "npmPack": {
+      "filename": "meerrec-fonts-2.4.4.tgz",
+      "files": 59,
+      "bytes": 16466588,
+      "sha256": "989c5ba5a957ec23530324fc559edab8cd735aba9c58a12ee1d056cda8d7a490"
+    },
+    "largestAssets": [
+      { "file": "notoserifsc-regular.ttf", "bytes": 14854684 },
+      { "file": "notosanssc-regular.ttf", "bytes": 10595896 },
+      { "file": "liberationsans-regular.ttf", "bytes": 410712 }
+    ],
+    "cjkTwoFileShareOfSourceAssetBytes": 0.892
+  },
+  "existingRepositoryMeasurements": {
+    "note": "Historical repository evidence, not a fresh measurement on baseSha in this environment.",
+    "source": "ROADMAP.md section 9",
+    "wasmGzipReported": {
+      "viewer": "500,69 КБ",
+      "docx": "433,71 КБ",
+      "pptx": "225,51 КБ",
+      "pptxPdf": "815,10 КБ",
+      "pdf": "1,12 МБ",
+      "xlsb": "252,47 КБ",
+      "ods": "269,83 КБ",
+      "odt": "316,38 КБ",
+      "odp": "225,07 КБ"
+    },
+    "memoryMiB": {
+      "openDocx50MiBWithImages": 155.50,
+      "pdf500Pages": 28.12,
+      "denseDocx50MiBKnownException": 874.6
+    },
+    "latency": {
+      "openDocx50MiBNativeMs": 356,
+      "wasmOpenDocx": "not measured in ROADMAP",
+      "pdf100And500Pages": "ROADMAP values are extrapolations, not direct measurements"
+    }
+  },
+  "notMeasured": [
+    "fresh WASM binary sizes on baseSha",
+    "cold and warm font bytes per document",
+    "font resolution latency and first-frame latency",
+    "per-worker font memory and duplicate byte copies",
+    "cross-format native/WASM universal layout evidence",
+    "universal fixture census"
+  ],
+  "baselineRules": [
+    "Do not turn historical ROADMAP numbers into fresh A00 evidence.",
+    "A01 must set numeric budgets from reproducible runs before A07.",
+    "Missing measurements remain blockers or explicit unverified entries, never zero values.",
+    "No existing size, time or memory budget is raised by A00."
+  ]
+}

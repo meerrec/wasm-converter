@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": 1,
+  "compression": "stored",
+  "timestamp": "1980-01-01T00:00:00Z",
+  "fixtures": [
+    { "id": "docx-mixed", "format": "docx", "file": "docx-mixed.docx", "bytes": 5688, "sha256": "a12696dcae72354c4e578cc0537ba648138db483e758bcf69f22aff657f71341" },
+    { "id": "xlsx-mixed", "format": "xlsx", "file": "xlsx-mixed.xlsx", "bytes": 5174, "sha256": "15956eff93aa1a31e9f078891adcc6328adc48d658a341fd06a13d636c3fbbba" },
+    { "id": "pptx-mixed", "format": "pptx", "file": "pptx-mixed.pptx", "bytes": 10791, "sha256": "5023f27de2cd46cc69214773af7889d8d56468b0536cfb7d1f25c3cbb2c278f5" },
+    { "id": "odt-mixed", "format": "odt", "file": "odt-mixed.odt", "bytes": 5558, "sha256": "23d9e1aecdd6b1b536d445657b30d288e5eb42ff0408511a4080c102ac18aa77" },
+    { "id": "ods-mixed", "format": "ods", "file": "ods-mixed.ods", "bytes": 6257, "sha256": "19cceacf7dd8977050cda808d15b39c1af556070adc99af8f46c058afefc66ff" },
+    { "id": "odp-mixed", "format": "odp", "file": "odp-mixed.odp", "bytes": 6662, "sha256": "ce26e6abfeec389bbf3ca6d22208b263f4c43bead5c6cd15969aae2d0e87c743" },
+    { "id": "xlsb-default-font", "format": "xlsb", "file": "xlsb-default-font.xlsb", "bytes": 1502, "sha256": "b40991be64c847bf1c77e5d18cf623272629af0b3bf8cc0d4d1e5f29a7a9d174" }
+  ]
+}

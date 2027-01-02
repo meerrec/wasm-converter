@@ -1,0 +1,45 @@
+{
+  "policyVersion": 1,
+  "defaultDecision": "quarantine",
+  "operations": ["render", "convert", "reembed"],
+  "identity": {
+    "embeddedFontId": "documentHash + fontProgramHash + partName",
+    "subsetPrefix": "Not a substitute family name",
+    "externalTransfer": "forbidden"
+  },
+  "render": {
+    "allowedWhen": [
+      "The parser exposes a valid font program and the machine policy permits the declared embedding mode.",
+      "The embedded program supplies the required glyph or an explicit fallback is reported."
+    ],
+    "denyWhen": [
+      "Restricted-license embedding is declared.",
+      "The font program is malformed or its identity cannot be established.",
+      "The parser has no embedded-font capability."
+    ],
+    "unsupportedCapability": "embedded-font-invalid or unsupported-capability; never silent verification"
+  },
+  "convert": {
+    "rule": "Conversion inherits render permission only for the permitted output operation and records any rasterization or fallback.",
+    "staticPdfInput": "out-of-scope",
+    "prohibited": "Treating on-screen display permission as permission to redistribute the font program."
+  },
+  "reembed": {
+    "defaultDecision": "quarantine",
+    "allowedWhen": [
+      "License policy and embedding metadata independently permit the operation.",
+      "No-subsetting and other relevant embedding flags permit the requested output.",
+      "The output records fontProgramHash and subset derivation."
+    ],
+    "unknownMetadata": "quarantine"
+  },
+  "priority": [
+    "Permitted embedded font program with required glyphs",
+    "Permitted document-owned font source",
+    "Exact local face in prefer-local mode",
+    "Verified or partial bundled substitute",
+    "Script-aware fallback with diagnostics",
+    "missing-glyph or unsupported-capability"
+  ],
+  "currentProductNote": "No universal embedded-font program path is claimed by A01. Each format adapter must prove capability separately."
+}

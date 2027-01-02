@@ -1,0 +1,55 @@
+{
+  "policyVersion": 1,
+  "status": "accepted",
+  "scope": "Current @meerrec/fonts assets and future candidates in A04-A20",
+  "allowlist": [
+    {
+      "id": "SIL-OFL-1.1",
+      "decision": "allow",
+      "requiredEvidence": ["license file", "copyright and license notices preserved"],
+      "examples": ["OFL.txt", "OFL-Arimo.txt", "OFL-NotoSansSC.txt"]
+    },
+    {
+      "id": "Apache-2.0",
+      "decision": "allow",
+      "requiredEvidence": ["LICENSE", "NOTICE when upstream supplies one"],
+      "examples": ["LICENSE-OpenSymbol.txt", "NOTICE-OpenSymbol.txt"]
+    },
+    {
+      "id": "Bitstream-Vera",
+      "decision": "allow-with-notices",
+      "requiredEvidence": ["full license text", "Bitstream Vera notice", "Arev notice when present in upstream"],
+      "examples": ["LICENSE-DejaVu.txt"]
+    }
+  ],
+  "denylist": [
+    {
+      "id": "AGPL-3.0-with-PS-PDF-exception",
+      "decision": "quarantine",
+      "reason": "Not in the repository font asset allowlist; URW Base35 requires a separate policy decision."
+    },
+    {
+      "id": "proprietary-reference-font",
+      "decision": "quarantine",
+      "reason": "Microsoft, Adobe, Apple and other proprietary binaries are not committed or sent to external services."
+    },
+    {
+      "id": "unknown",
+      "decision": "quarantine",
+      "reason": "A model must not infer redistribution or embedding permission."
+    }
+  ],
+  "rules": [
+    "License and NOTICE files are fetched from the same immutable revision as the font source.",
+    "License hash and source font hash are recorded independently for every face.",
+    "A CSS @font-face declaration is not redistribution permission.",
+    "Reference-font display permission is not convert or reembed permission.",
+    "Quarantine affects the candidate, not unrelated DAG tasks.",
+    "An existing shipped asset remains subject to A04 provenance verification; prior inclusion is not new legal evidence."
+  ],
+  "currentAssets": {
+    "SIL-OFL-1.1": ["Carlito", "Noto Naskh Arabic", "Arimo", "Tinos", "Gelasio", "Caladea", "Selawik", "EB Garamond", "Liberation Mono", "Liberation Sans", "Liberation Serif", "Noto Sans SC", "Noto Serif SC", "Cousine", "Cascadia Mono", "Comic Neue", "Anton", "Archivo Black"],
+    "Apache-2.0": ["OpenSymbol"],
+    "Bitstream-Vera": ["DejaVu Sans"]
+  }
+}

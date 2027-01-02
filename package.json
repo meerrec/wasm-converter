@@ -30,7 +30,9 @@
     "docs:api": "typedoc",
     "size-limit": "size-limit",
     "changeset": "changeset",
-    "release:version": "changeset version"
+    "release:version": "changeset version",
+    "fonts:dag": "node tools/fonts-orchestrator/cli.mjs",
+    "fonts:dag:test": "node --test tools/fonts-orchestrator/test/dag.test.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^2.27.9",

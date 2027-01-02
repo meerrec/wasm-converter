@@ -1,0 +1,42 @@
+{
+  "catalogVersion": 1,
+  "status": "accepted-initial",
+  "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
+  "sourceManifest": "packages/fonts/src/index.ts",
+  "verificationRule": "No entry is universally verified by A01. Current tests prove limited identity/advance evidence only.",
+  "families": [
+    { "selector": "Calibri", "substitute": "Carlito", "kind": "metric", "verification": "partial", "faces": ["regular", "bold", "italic", "bold-italic"], "scenarios": ["family-default", "docx", "xlsx", "pdf-output"], "limitations": ["40-character advance reference", "no universal layout evidence"] },
+    { "selector": "Carlito", "substitute": "Carlito", "kind": "bundled", "verification": "partial", "faces": ["regular", "bold", "italic", "bold-italic"], "scenarios": ["family-default", "docx", "xlsx", "pdf-output"], "limitations": ["identity and subset coverage only"] },
+    { "selector": "Noto Naskh Arabic", "substitute": "Noto Naskh Arabic", "kind": "bundled", "verification": "partial", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["regular only", "shaping and layout scenarios not universally verified"] },
+    { "selector": "Arial", "substitute": "Arimo", "kind": "metric", "verification": "partial", "faces": ["regular", "bold", "italic", "bold-italic"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["40-character advance reference per face"] },
+    { "selector": "Times New Roman", "substitute": "Tinos", "kind": "metric", "verification": "partial", "faces": ["regular", "bold", "italic", "bold-italic"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["40-character advance reference per face"] },
+    { "selector": "Georgia", "substitute": "Gelasio", "kind": "metric", "verification": "partial", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["regular only", "limited advance reference"] },
+    { "selector": "Cambria", "substitute": "Caladea", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["metric incompatibility is intentional", "regular only"] },
+    { "selector": "Segoe UI", "substitute": "Selawik", "kind": "metric", "verification": "partial", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["regular only", "limited advance reference"] },
+    { "selector": "Verdana", "substitute": "DejaVu Sans", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["metric incompatibility is intentional", "Bitstream Vera notices required"] },
+    { "selector": "Garamond", "substitute": "EB Garamond", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["no metric reference evidence"] },
+    { "selector": "Liberation Mono", "substitute": "Liberation Mono", "kind": "bundled", "verification": "partial", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["identity and pinned source hash only"] },
+    { "selector": "Liberation Sans", "substitute": "Liberation Sans", "kind": "bundled", "verification": "partial", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["identity and pinned source hash only"] },
+    { "selector": "Liberation Serif", "substitute": "Liberation Serif", "kind": "bundled", "verification": "partial", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["identity and pinned source hash only"] },
+    { "selector": "Lucida Sans", "substitute": "DejaVu Sans", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["metric incompatibility is intentional"] },
+    { "selector": "Microsoft YaHei", "substitute": "Noto Sans SC", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["regional coverage and vertical layout not verified"] },
+    { "selector": "NSimSun", "substitute": "Noto Serif SC", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["regional coverage and vertical layout not verified"] },
+    { "selector": "SimSun", "substitute": "Noto Serif SC", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["regional coverage and vertical layout not verified"] },
+    { "selector": "OpenSymbol", "substitute": "OpenSymbol", "kind": "symbol", "verification": "partial", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["identity, license and symbol mapping evidence only"] },
+    { "selector": "Symbol", "substitute": "OpenSymbol", "kind": "symbol", "verification": "partial", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["only explicitly mapped symbol codes", "not a PDF Base 14 input claim"] },
+    { "selector": "Courier New", "substitute": "Cousine", "kind": "metric", "verification": "partial", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["regular only", "limited fixed-pitch evidence"] },
+    { "selector": "Consolas", "substitute": "Cascadia Mono", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["metric incompatibility is intentional"] },
+    { "selector": "Comic Sans MS", "substitute": "Comic Neue", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["metric incompatibility is intentional"] },
+    { "selector": "Impact", "substitute": "Anton", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["metric incompatibility is intentional"] },
+    { "selector": "Arial Black", "substitute": "Archivo Black", "kind": "stylistic", "verification": "unverified", "faces": ["regular"], "scenarios": ["docx", "xlsx", "pdf-output"], "limitations": ["metric incompatibility is intentional"] }
+  ],
+  "unsupported": [
+    { "selector": "Aptos", "reason": "No approved openly licensed metric replacement in the current package", "diagnostic": "unknown-family" }
+  ],
+  "reservedSelectors": [
+    { "selector": "serif", "status": "reserved", "reason": "No HTML/CSS input engine in current scope" },
+    { "selector": "sans-serif", "status": "reserved", "reason": "No HTML/CSS input engine in current scope" },
+    { "selector": "monospace", "status": "reserved", "reason": "No HTML/CSS input engine in current scope" },
+    { "selector": "PDF Base 14", "status": "reserved", "reason": "PDF input is out of scope; output uses embedded Type0 fonts" }
+  ]
+}

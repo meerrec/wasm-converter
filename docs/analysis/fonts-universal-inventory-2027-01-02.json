@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "auditDate": "2027-01-02",
+  "baseSha": "bc44aed80ce16d0cac2cf0d3396dcba5294b4263",
+  "productVersion": "2.4.4",
+  "toolchain": {
+    "rust": "1.98.0",
+    "msrv": "1.88",
+    "wasmTarget": "wasm32-unknown-unknown",
+    "node": ">=20",
+    "pnpm": "9.12.0",
+    "workspaceCrates": 21,
+    "npmPackages": 15,
+    "wasmModules": 9
+  },
+  "architecture": {
+    "frameContract": "DisplayList DL_VERSION=4",
+    "formatContract": "FormatPlugin + PluginInfo + family DocumentModel",
+    "familyModels": {
+      "pages": "docx::Document",
+      "sheets": "xlsx::Workbook",
+      "slides": "pptx::Presentation"
+    },
+    "workerProtocol": "packages/core/src/protocol.ts InMsg/OutMsg",
+    "renderModes": ["worker+sab", "worker+bytes", "main+bytes"],
+    "constraints": [
+      "DisplayList remains the only frame command hierarchy",
+      "No single WASM router that would eager-link every parser",
+      "ODF and XLSB reuse family layout, render, PDF and text export",
+      "Generated wasm pkg, wire.ts and docs/api are not hand-edited"
+    ]
+  },
+  "inputs": [
+    {
+      "id": "docx",
+      "extensionsViewer": ["docx", "docm"],
+      "extensionsCli": ["docx"],
+      "family": "pages",
+      "parser": "crates/docx",
+      "wasm": "crates/docx-wasm",
+      "fontDiscovery": "styles, defaults, theme slots, rFonts roles, numbering, body, tables, headers, footers, footnotes, endnotes, comments",
+      "runtimeRegistration": true,
+      "runtimeFaces": ["regular", "bold", "italic", "bold-italic"],
+      "cliPreloadsFonts": true,
+      "gaps": ["fontTable/altName and embedded font program policy not exposed as a universal contract", "requests are family names without per-run Unicode ranges"]
+    },
+    {
+      "id": "xlsx",
+      "extensionsViewer": ["xlsx", "xlsm", "xltx", "xltm"],
+      "extensionsCli": ["xlsx"],
+      "family": "sheets",
+      "parser": "crates/xlsx",
+      "wasm": "crates/wasm",
+      "fontDiscovery": "style font table and conditional-format DXF fonts",
+      "runtimeRegistration": true,
+      "runtimeFaces": ["regular", "bold", "italic", "bold-italic"],
+      "cliPreloadsFonts": true,
+      "gaps": ["rich runs, drawings and charts are not represented in FontRequest", "discovery is not a per-object or per-range request"]
+    },
+    {
+      "id": "pptx",
+      "extensionsViewer": ["pptx", "pptm"],
+      "extensionsCli": ["pptx"],
+      "family": "slides",
+      "parser": "crates/pptx + crates/pptx-layout + crates/pptx-render",
+      "wasm": "crates/pptx-wasm + crates/pptx-pdf-wasm",
+      "fontDiscovery": "theme major/minor font parsing exists; no public missing-font discovery API found",
+      "runtimeRegistration": false,
+      "cliPreloadsFonts": false,
+      "gaps": ["no universal requests for runs, masters, placeholders, charts or embedded fonts", "no viewer runtime font registration API"]
+    },
+    {
+      "id": "odt",
+      "extensionsViewer": ["odt"],
+      "extensionsCli": ["odt"],
+      "family": "pages",
+      "parser": "crates/odf feature odt",
+      "wasm": "crates/odt-wasm",
+      "fontDiscovery": "family model after ODF import; no public missing-font discovery API found",
+      "runtimeRegistration": false,
+      "cliPreloadsFonts": false,
+      "gaps": ["ODF font-face declarations and automatic/common styles need explicit FontAdapter coverage"]
+    },
+    {
+      "id": "ods",
+      "extensionsViewer": ["ods"],
+      "extensionsCli": ["ods"],
+      "family": "sheets",
+      "parser": "crates/odf feature ods",
+      "wasm": "crates/ods-wasm",
+      "fontDiscovery": "family model after ODF import; no public missing-font discovery API found",
+      "runtimeRegistration": false,
+      "cliPreloadsFonts": false,
+      "gaps": ["ODS style font coverage is incomplete in the existing ODF layer", "no universal FontRequest projection"]
+    },
+    {
+      "id": "odp",
+      "extensionsViewer": ["odp"],
+      "extensionsCli": ["odp"],
+      "family": "slides",
+      "parser": "crates/odf feature odp",
+      "wasm": "crates/odp-wasm",
+      "fontDiscovery": "family model after ODF import; no public missing-font discovery API found",
+      "runtimeRegistration": false,
+      "cliPreloadsFonts": false,
+      "gaps": ["no universal FontRequest projection", "themes, charts and bullets remain ODF limitations"]
+    },
+    {
+      "id": "xlsb",
+      "extensionsViewer": ["xlsb"],
+      "extensionsCli": ["xlsb"],
+      "family": "sheets",
+      "parser": "crates/xlsb",
+      "wasm": "crates/xlsb-wasm",
+      "fontDiscovery": "styles.bin currently returns a default StyleTable; BrtFont parsing and public missing-font discovery are not implemented",
+      "runtimeRegistration": false,
+      "cliPreloadsFonts": false,
+      "gaps": ["styles, themes and font requests must be completed and projected into xlsx::Workbook"]
+    }
+  ],
+  "unsupportedInputs": [
+    { "id": "pdf", "reason": "crates/pdf is an output backend, not a PDF parser/viewer" },
+    { "id": "rtf", "reason": "no RTF importer found" },
+    { "id": "legacy-office", "reason": "no binary DOC/XLS/PPT importer found" },
+    { "id": "html-svg", "reason": "HTML and SVG are not document viewer inputs; HTML is an export target" },
+    { "id": "txt-csv-markdown", "reason": "Markdown/HTML/TXT are export targets, not viewer inputs; CSV input is absent" },
+    { "id": "eml-mhtml-epub", "reason": "no importer found" }
+  ],
+  "outputs": [
+    { "id": "display-list-screen", "inputs": ["docx", "xlsx", "pptx", "odt", "ods", "odp", "xlsb"], "evidence": "crates/render/src/display_list.rs" },
+    { "id": "png-current-frame", "inputs": ["docx", "xlsx", "pptx", "odt", "ods", "odp", "xlsb"], "evidence": "docs/cookbook/export.md" },
+    { "id": "pdf", "inputs": ["docx", "xlsx", "pptx", "odt", "ods", "odp", "xlsb"], "evidence": "packages/cli/src/formats.ts" },
+    { "id": "markdown-html-txt", "inputs": ["docx", "pptx", "odt", "odp"], "evidence": "packages/cli/src/formats.ts" },
+    { "id": "demo-ooxml-editor", "inputs": ["docx", "xlsx", "pptx"], "scope": "demo only, not published engine packages", "evidence": "docs/adr/0054-ooxml-editor.md" }
+  ],
+  "pdfOutputCapabilities": {
+    "fontEmbedding": "FontFile2 subsets",
+    "fontType": "Type0 / Identity-H with CIDFontType2",
+    "unicodeMapping": "ToUnicode CMap",
+    "parity": "Rust layout and PDF share font metrics and registered faces",
+    "notClaimed": "PDF input, static PDF reflow, Base 14 input substitution or forms/annotations import"
+  },
+  "fontAssets": {
+    "manifest": "packages/fonts/src/index.ts (hand-maintained)",
+    "records": 32,
+    "families": 23,
+    "regularRecords": 23,
+    "boldRecords": 3,
+    "italicRecords": 3,
+    "boldItalicRecords": 3,
+    "metricCompatibleRecords": 20,
+    "stylisticRecords": 12,
+    "unsupportedFamilies": ["Aptos"],
+    "generation": "scripts/fetch-font-assets.sh + scripts/subset-fonts.sh",
+    "missing": ["family/substitution fragments", "generated TS/Rust/assets manifests", "manifestHash", "per-face published asset SHA-256 and bytes metadata", "offline verify command"]
+  }
+}

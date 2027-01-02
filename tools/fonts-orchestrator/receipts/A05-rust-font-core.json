@@ -1,0 +1,21 @@
+{
+  "taskId": "A05-rust-font-core",
+  "status": "done",
+  "planId": "fonts-universal-autonomous-v3",
+  "baseSha": "b5363647e0b7f4de0d9af7d3bdf2fc7a25a38909",
+  "commitSha": "802f0df014ad7583d93945dbf899d43b67e5e128",
+  "contractVersions": { "fontCoverage": 1, "fontPlan": 1, "hashDomain": 1 },
+  "filesChanged": ["crates/render/src/font_coverage.rs", "crates/render/src/font_resolver.rs", "crates/render/src/font_sha256.rs", "crates/render/src/lib.rs"],
+  "checks": [
+    { "id": "rust-font-coverage-test", "status": "passed", "tests": 4 },
+    { "id": "rust-font-sha256-test", "status": "passed", "tests": 3 },
+    { "id": "rust-font-resolver-test", "status": "passed", "tests": 4 },
+    { "id": "render-clippy", "status": "passed" },
+    { "id": "cargo-fmt-check", "status": "passed" },
+    { "id": "pull-request-ci", "status": "passed", "passedJobs": 20, "skippedJobs": 1, "pullRequest": 122 }
+  ],
+  "review": { "status": "waived", "waivedBy": "user", "waiver": "Current autonomous DAG run review waiver dated 2027-01-02." },
+  "metrics": { "rustTests": 11, "sha256Vectors": 5, "newDirectCrates": 0, "publicRustExportsChanged": false },
+  "assumptions": ["Coverage uses existing skrifa; no JS metrics parser is introduced.", "U+0483 is verified as zero-width and is distinct from a missing glyph.", "Modules remain pub(crate) until A07 integration."],
+  "blockers": []
+}

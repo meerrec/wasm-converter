@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "commands": {
+    "dag-validate": { "run": "node tools/fonts-orchestrator/cli.mjs validate", "source": "tools/fonts-orchestrator/cli.mjs" },
+    "dag-test": { "run": "node --test tools/fonts-orchestrator/test/dag.test.mjs", "source": "tools/fonts-orchestrator/test/dag.test.mjs" },
+    "fonts-typecheck": { "run": "pnpm --filter @meerrec/fonts typecheck", "source": "packages/fonts/package.json" },
+    "fonts-test": { "run": "pnpm --filter @meerrec/fonts test", "source": "packages/fonts/package.json" },
+    "fonts-build": { "run": "pnpm --filter @meerrec/fonts build", "source": "packages/fonts/package.json" },
+    "core-font-tests": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_loader.spec.ts test/fonts.spec.ts test/system_fonts.spec.ts", "source": "packages/core/test/" },
+    "cargo-fmt-check": { "run": "cargo fmt --all -- --check", "source": ".github/workflows/ci.yml" },
+    "cargo-clippy": { "run": "cargo clippy --workspace --all-targets -- -D warnings", "source": ".github/workflows/ci.yml" },
+    "cargo-test": { "run": "cargo test --workspace --all-features", "source": ".github/workflows/ci.yml" },
+    "cargo-test-pdf": { "run": "cargo test -p doc-converter-pdf --all-features", "source": "crates/pdf/tests/" },
+    "wasm-build": { "run": "pnpm build:wasm", "source": "package.json" },
+    "wasm-test-viewer": { "run": "wasm-pack test --headless --chrome --release crates/wasm", "source": ".github/workflows/ci.yml" },
+    "wasm-test-docx": { "run": "wasm-pack test --headless --chrome --release crates/docx-wasm", "source": ".github/workflows/ci.yml" },
+    "wasm-test-pdf": { "run": "wasm-pack test --headless --chrome --release crates/pdf-wasm", "source": ".github/workflows/ci.yml" },
+    "wasm-test-pptx": { "run": "wasm-pack test --headless --chrome --release crates/pptx-wasm", "source": ".github/workflows/ci.yml" },
+    "wasm-test-pptx-pdf": { "run": "wasm-pack test --headless --chrome --release crates/pptx-pdf-wasm", "source": ".github/workflows/ci.yml" },
+    "js-check": { "run": "pnpm turbo run typecheck test build", "source": ".github/workflows/ci.yml" },
+    "viewer-e2e": { "run": "pnpm --filter @meerrec/example-viewer test", "source": "AGENTS.md" },
+    "size-limit": { "run": "pnpm size-limit", "source": ".size-limit.mjs" },
+    "pdf-memory": { "run": "bash scripts/check-pdf-memory.sh target/release/examples/mem_probe target/fixtures/scale-500-pages.xlsx", "source": ".github/workflows/ci.yml" },
+    "docx-memory": { "run": "bash scripts/check-docx-memory.sh target/release/examples/mem_probe_docx target/fixtures/docx-large/memory_50mib.docx 200", "source": ".github/workflows/ci.yml" },
+    "cargo-deny": { "run": "cargo deny check", "source": ".github/workflows/ci.yml" },
+    "cargo-audit": { "run": "cargo audit", "source": ".github/workflows/ci.yml" },
+    "fonts-pack-dry-run": { "run": "npm pack ./packages/fonts --dry-run", "source": "packages/fonts/package.json" },
+    "policy-validate": { "run": "node tools/fonts-orchestrator/policy/validate-policy.mjs", "source": "tools/fonts-orchestrator/policy/validate-policy.mjs" },
+    "policy-test": { "run": "node --test tools/fonts-orchestrator/policy/policy.test.mjs", "source": "tools/fonts-orchestrator/policy/policy.test.mjs" },
+    "font-corpus-generate": { "run": "npx tsx scripts/generate_font_fixtures.ts", "source": "scripts/generate_font_fixtures.ts" },
+    "font-corpus-test": { "run": "node --test tools/font-census/test/font-census.test.mjs", "source": "tools/font-census/test/font-census.test.mjs" },
+    "font-corpus-verify": { "run": "node tools/font-census/cli.mjs verify", "source": "tools/font-census/verify.mjs" },
+    "font-contract-test": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_contract.spec.ts", "source": "packages/core/test/font_contract.spec.ts" },
+    "render-contract-test": { "run": "cargo test -p doc-converter-render font_contract", "source": "crates/render/src/font_contract.rs" },
+    "assets-generate": { "run": "node packages/fonts/scripts/cli.mjs generate", "source": "packages/fonts/scripts/cli.mjs" },
+    "assets-verify": { "run": "node packages/fonts/scripts/cli.mjs verify", "source": "packages/fonts/scripts/pipeline.mjs" },
+    "assets-license-verify": { "run": "node packages/fonts/scripts/cli.mjs verify-licenses", "source": "packages/fonts/scripts/pipeline.mjs" },
+    "assets-package-verify": { "run": "node packages/fonts/scripts/cli.mjs package", "source": "packages/fonts/scripts/pipeline.mjs" },
+    "assets-test": { "run": "pnpm --filter @meerrec/fonts exec vitest run test/assets.spec.ts", "source": "packages/fonts/test/assets.spec.ts" },
+    "rust-font-coverage-test": { "run": "cargo test -p doc-converter-render font_coverage", "source": "crates/render/src/font_coverage.rs" },
+    "rust-font-sha256-test": { "run": "cargo test -p doc-converter-render font_sha256", "source": "crates/render/src/font_sha256.rs" },
+    "rust-font-resolver-test": { "run": "cargo test -p doc-converter-render font_resolver", "source": "crates/render/src/font_resolver.rs" },
+    "font-runtime-test": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_runtime.spec.ts", "source": "packages/core/test/font_runtime.spec.ts" },
+    "font-kernel-test": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_plan.spec.ts", "source": "packages/core/test/font_plan.spec.ts" },
+    "rust-font-kernel-test": { "run": "cargo test -p doc-converter-render font_kernel", "source": "crates/render/src/font_kernel.rs" },
+    "wasm-font-kernel-test": { "run": "node --test tools/font-census/test/wasm-parity.test.mjs", "source": "tools/font-census/wasm-parity.mjs" },
+    "font-offline-package-test": { "run": "node --test tools/font-census/test/offline-package.test.mjs", "source": "tools/font-census/offline-package.mjs" },
+    "font-browser-kernel-test": { "run": "node --test tools/font-census/test/browser-kernel.test.mjs", "source": "tools/font-census/browser-kernel.mjs" },
+    "font-conversion-e2e-test": { "run": "node --test tools/font-census/test/conversion-e2e.test.mjs", "source": "tools/font-census/conversion-e2e.mjs" }
+  },
+  "gates": {
+    "schema": { "commands": ["dag-validate", "dag-test", "fonts-typecheck", "font-contract-test", "render-contract-test"], "missing": [] },
+    "assets": {
+      "commands": ["fonts-typecheck", "fonts-test", "fonts-build", "assets-generate", "assets-verify", "assets-license-verify", "assets-package-verify", "assets-test", "font-offline-package-test"],
+      "missing": [{ "id": "full-catalog-fragment-migration", "owner": "A14-core-latin-catalog" }]
+    },
+    "rust": { "commands": ["cargo-fmt-check", "cargo-clippy", "cargo-test", "rust-font-coverage-test", "rust-font-sha256-test", "rust-font-resolver-test"], "missing": [] },
+    "wasm": {
+      "commands": ["wasm-build", "wasm-test-viewer", "wasm-test-docx", "wasm-test-pdf", "wasm-test-pptx", "wasm-test-pptx-pdf", "wasm-font-kernel-test"],
+      "missing": []
+    },
+    "worker": { "commands": ["core-font-tests", "font-runtime-test", "font-kernel-test", "js-check"], "missing": [] },
+    "browser": {
+      "commands": ["viewer-e2e", "font-browser-kernel-test"],
+      "missing": [{ "id": "universal-font-browser-matrix", "owner": "A19-performance-hardening" }]
+    },
+    "formats": {
+      "commands": ["cargo-test", "js-check", "font-corpus-generate", "font-corpus-test", "font-corpus-verify", "font-conversion-e2e-test"],
+      "missing": [{ "id": "universal-format-golden", "owner": "A14-core-latin-catalog" }]
+    },
+    "pdf": {
+      "commands": ["cargo-test-pdf", "wasm-test-pdf"],
+      "missing": [{ "id": "pdf-output-font-golden", "owner": "A11-pdf-export-backend" }]
+    },
+    "layout": { "commands": ["cargo-test", "js-check", "rust-font-kernel-test", "wasm-font-kernel-test"], "missing": [] },
+    "security": {
+      "commands": ["dag-test", "policy-validate", "policy-test", "font-corpus-test", "assets-test", "cargo-deny", "cargo-audit"],
+      "missing": []
+    },
+    "size": {
+      "commands": ["size-limit", "pdf-memory", "docx-memory"],
+      "missing": [
+        { "id": "font-payload-budget", "owner": "A19-performance-hardening" },
+        { "id": "font-memory-budget", "owner": "A19-performance-hardening" }
+      ]
+    },
+    "release": {
+      "commands": ["fonts-pack-dry-run"],
+      "missing": [
+        { "id": "universal-release-check", "owner": "A20-release-candidate" },
+        { "id": "orchestrator-idempotency", "owner": "A20-release-candidate" }
+      ]
+    }
+  }
+}

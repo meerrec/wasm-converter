@@ -17,7 +17,7 @@
 | 0009 | Подрезка шрифтов — четыре подрезанных Carlito | [`0009-font-subsetting.md`](0009-font-subsetting.md) |
 | 0010 | Форк printpdf 0.8.2 — сжатие и стриминг | [`0010-printpdf-fork.md`](0010-printpdf-fork.md) |
 | 0011 | Геометрия диаграмм, общая для canvas и PDF | [`0011-chart-geometry.md`](0011-chart-geometry.md) |
-| 0012 | Tagged PDF — структура без сертификации | [`0012-tagged-pdf.md`](0012-tagged-pdf.md) |
+| 0012 | Tagged PDF — без сертификации PDF/UA | [`0012-tagged-pdf.md`](0012-tagged-pdf.md) |
 | 0013 | Каскад стилей DOCX | [`0013-docx-style-cascade.md`](0013-docx-style-cascade.md) |
 | 0014 | `mc:AlternateContent` | [`0014-alternate-content.md`](0014-alternate-content.md) |
 | 0015 | Лимиты ZIP для OOXML | [`0015-ooxml-zip-limits.md`](0015-ooxml-zip-limits.md) |
@@ -31,7 +31,7 @@
 | 0023 | LibreOffice-WASM как «точный» бэкенд — no-go | [`0023-libreoffice-wasm-exact-backend.md`](0023-libreoffice-wasm-exact-backend.md) |
 | 0024 | x2t (ONLYOFFICE) как рисующий бэкенд — no-go | [`0024-x2t-rendering-backend.md`](0024-x2t-rendering-backend.md) |
 | 0025 | Граница раскладки XLSX — без отдельного крейта `xlsx-layout` | [`0025-xlsx-layout-boundary.md`](0025-xlsx-layout-boundary.md) |
-| 0026 | Дистрибутив Rust-крейтов: GitHub Packages + ассеты релиза, crates.io — non-goal | [`0026-rust-crates-distribution.md`](0026-rust-crates-distribution.md) |
+| 0026 | Дистрибуция Rust-крейтов: GitHub Packages + ассеты релиза, crates.io — non-goal | [`0026-rust-crates-distribution.md`](0026-rust-crates-distribution.md) |
 | 0027 | Реестры npm: npmjs.org — основной, GitHub Packages — зеркало | [`0027-npmjs-primary-registry.md`](0027-npmjs-primary-registry.md) |
 | 0028 | Типизированный wire-протокол — Rust как источник истины | [`0028-typed-wire-protocol.md`](0028-typed-wire-protocol.md) |
 | 0029 | Рендер на main-потоке без OffscreenCanvas | [`0029-main-thread-render-backend.md`](0029-main-thread-render-backend.md) |
@@ -46,7 +46,7 @@
 | 0040 | Bidi — UAX #9 через `unicode-bidi`, без `rustybuzz` в Спринте 2 | [`0040-bidi-strategy.md`](0040-bidi-strategy.md) |
 | 0041 | TextLayer и DOM-overlay — доступность без изменения `DisplayList` | [`0041-text-layer-dom-overlay.md`](0041-text-layer-dom-overlay.md) |
 | 0042 | Покрытие RTL-шрифтов — системный fallback и ленивый сабсет | [`0042-rtl-font-coverage.md`](0042-rtl-font-coverage.md) |
-| 0043 | Правка текста в рантайме — слой правок поверх модели, без writer'а | [`0043-runtime-text-edits.md`](0043-runtime-text-edits.md) |
+| 0043 | Правка текста в рантайме — слой правок в модели, без writer'а | [`0043-runtime-text-edits.md`](0043-runtime-text-edits.md) |
 | 0044 | Единый путь исполнения кадра: TransportAdapter и RenderAdapter | [`0044-unified-execution-path.md`](0044-unified-execution-path.md) |
 | 0045 | Единая диагностика браузера и CLI: `Diagnostic`, `ViewerError`, JSON-вывод | [`0045-diagnostics.md`](0045-diagnostics.md) |
 | 0046 | Расширяемый FormatPlugin: паспорт, семейные модели и TS-дескриптор | [`0046-format-plugin-contract.md`](0046-format-plugin-contract.md) |
@@ -76,6 +76,8 @@
 | 0070 | Нумерация списков DOCX (`w:numPr`) в пред-проходе раскладки и приоритет `w:ind` маркера — пересмотр части ADR-0013 | [`0070-docx-list-numbering-and-indent-cascade.md`](0070-docx-list-numbering-and-indent-cascade.md) |
 | 0071 | Печатный паритет DOCX и XLSX, кэш полей и начертания шрифтов PDF поверх ADR-0069 | [`0071-docx-xlsx-print-parity-and-pdf-fonts.md`](0071-docx-xlsx-print-parity-and-pdf-fonts.md) |
 | 0072 | `w:ind` метки списка при стилевом `numPr`, полоса переноса с префиксом и выключка без сжатия пробелов — пересмотр части ADR-0070 §2 | [`0072-docx-list-label-style-ind-and-justify-guard.md`](0072-docx-list-label-style-ind-and-justify-guard.md) |
+| 0073 | Универсальный font scope, каталог, license/provenance/embedded policies и бюджеты | [`0073-universal-font-scope-and-policy.md`](0073-universal-font-scope-and-policy.md) |
+| 0074 | FontRequest, FontPlan, canonical manifestHash и LayoutEvidence sidecar | [`0074-font-request-plan-layout-evidence.md`](0074-font-request-plan-layout-evidence.md) |
 
 ADR-0057 — предложение: фиксирует долг из ADR-0056, расширение схемы отложено
 до отдельного решения. ADR-0058 — принято: фикстуры объявляют Carlito,
