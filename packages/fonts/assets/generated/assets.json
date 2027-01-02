@@ -8,7 +8,9 @@
       "assetId": "carlito",
       "family": "Carlito",
       "substitute": "Carlito",
-      "aliases": ["Calibri"],
+      "aliases": [
+        "Calibri"
+      ],
       "policy": "allow",
       "license": {
         "id": "SIL-OFL-1.1",
@@ -34,7 +36,19 @@
             "version": "4.66.1",
             "parameters": {
               "operation": "subset",
-              "unicodes": ["0020-007E", "00A0-00AC", "00AE-00FF", "0400-0475", "0477-0486", "0488-04FF", "2012-2022", "2026", "20AC", "2116", "2122"],
+              "unicodes": [
+                "0020-007E",
+                "00A0-00AC",
+                "00AE-00FF",
+                "0400-0475",
+                "0477-0486",
+                "0488-04FF",
+                "2012-2022",
+                "2026",
+                "20AC",
+                "2116",
+                "2122"
+              ],
               "hinting": false,
               "nameIds": "*"
             },
@@ -42,7 +56,52 @@
             "outputSha256": "fab04db7d49ce4ae1eb55fae98a09e8d0690c860e2c05454dbd1c0951e1bfac2",
             "outputBytes": 88624
           },
-          "unicodeRanges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]]
+          "unicodeRanges": [
+            [
+              32,
+              126
+            ],
+            [
+              160,
+              172
+            ],
+            [
+              174,
+              255
+            ],
+            [
+              1024,
+              1141
+            ],
+            [
+              1143,
+              1158
+            ],
+            [
+              1160,
+              1279
+            ],
+            [
+              8210,
+              8226
+            ],
+            [
+              8230,
+              8230
+            ],
+            [
+              8364,
+              8364
+            ],
+            [
+              8470,
+              8470
+            ],
+            [
+              8482,
+              8482
+            ]
+          ]
         },
         {
           "assetId": "carlito-bold",
@@ -59,12 +118,74 @@
           "derivation": {
             "tool": "fonttools",
             "version": "4.66.1",
-            "parameters": { "operation": "subset", "unicodes": ["0020-007E", "00A0-00AC", "00AE-00FF", "0400-0475", "0477-0486", "0488-04FF", "2012-2022", "2026", "20AC", "2116", "2122"], "hinting": false, "nameIds": "*" },
+            "parameters": {
+              "operation": "subset",
+              "unicodes": [
+                "0020-007E",
+                "00A0-00AC",
+                "00AE-00FF",
+                "0400-0475",
+                "0477-0486",
+                "0488-04FF",
+                "2012-2022",
+                "2026",
+                "20AC",
+                "2116",
+                "2122"
+              ],
+              "hinting": false,
+              "nameIds": "*"
+            },
             "sourceSha256": "bb5d20f79b82599ec72983597437373a80f2d2085fa91fc144fd74e876a594db",
             "outputSha256": "f339451ca469d156af7898ea484218157ed02d5b669f01db80a8202414eef6d5",
             "outputBytes": 92816
           },
-          "unicodeRanges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]]
+          "unicodeRanges": [
+            [
+              32,
+              126
+            ],
+            [
+              160,
+              172
+            ],
+            [
+              174,
+              255
+            ],
+            [
+              1024,
+              1141
+            ],
+            [
+              1143,
+              1158
+            ],
+            [
+              1160,
+              1279
+            ],
+            [
+              8210,
+              8226
+            ],
+            [
+              8230,
+              8230
+            ],
+            [
+              8364,
+              8364
+            ],
+            [
+              8470,
+              8470
+            ],
+            [
+              8482,
+              8482
+            ]
+          ]
         },
         {
           "assetId": "carlito-italic",
@@ -81,12 +202,74 @@
           "derivation": {
             "tool": "fonttools",
             "version": "4.66.1",
-            "parameters": { "operation": "subset", "unicodes": ["0020-007E", "00A0-00AC", "00AE-00FF", "0400-0475", "0477-0486", "0488-04FF", "2012-2022", "2026", "20AC", "2116", "2122"], "hinting": false, "nameIds": "*" },
+            "parameters": {
+              "operation": "subset",
+              "unicodes": [
+                "0020-007E",
+                "00A0-00AC",
+                "00AE-00FF",
+                "0400-0475",
+                "0477-0486",
+                "0488-04FF",
+                "2012-2022",
+                "2026",
+                "20AC",
+                "2116",
+                "2122"
+              ],
+              "hinting": false,
+              "nameIds": "*"
+            },
             "sourceSha256": "0b019225e58d702bfedcbd35c21696769f8ee115cb6343f84c2f240312450d1c",
             "outputSha256": "ad8db570b73fc8f3486ad6125c541d88faeadd89107c2f62a4db71293c33f0ef",
             "outputBytes": 87740
           },
-          "unicodeRanges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]]
+          "unicodeRanges": [
+            [
+              32,
+              126
+            ],
+            [
+              160,
+              172
+            ],
+            [
+              174,
+              255
+            ],
+            [
+              1024,
+              1141
+            ],
+            [
+              1143,
+              1158
+            ],
+            [
+              1160,
+              1279
+            ],
+            [
+              8210,
+              8226
+            ],
+            [
+              8230,
+              8230
+            ],
+            [
+              8364,
+              8364
+            ],
+            [
+              8470,
+              8470
+            ],
+            [
+              8482,
+              8482
+            ]
+          ]
         },
         {
           "assetId": "carlito-bold-italic",
@@ -103,23 +286,147 @@
           "derivation": {
             "tool": "fonttools",
             "version": "4.66.1",
-            "parameters": { "operation": "subset", "unicodes": ["0020-007E", "00A0-00AC", "00AE-00FF", "0400-0475", "0477-0486", "0488-04FF", "2012-2022", "2026", "20AC", "2116", "2122"], "hinting": false, "nameIds": "*" },
+            "parameters": {
+              "operation": "subset",
+              "unicodes": [
+                "0020-007E",
+                "00A0-00AC",
+                "00AE-00FF",
+                "0400-0475",
+                "0477-0486",
+                "0488-04FF",
+                "2012-2022",
+                "2026",
+                "20AC",
+                "2116",
+                "2122"
+              ],
+              "hinting": false,
+              "nameIds": "*"
+            },
             "sourceSha256": "b32928186c119599e03ca6a1ffc680fdcb7fac95772f4b95d989cf6cd3861517",
             "outputSha256": "c3da8b7ba6246c3cd976b106e7f96dd53be5a5639e615cf96d653b98687fdeb1",
             "outputBytes": 108436
           },
-          "unicodeRanges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]]
+          "unicodeRanges": [
+            [
+              32,
+              126
+            ],
+            [
+              160,
+              172
+            ],
+            [
+              174,
+              255
+            ],
+            [
+              1024,
+              1141
+            ],
+            [
+              1143,
+              1158
+            ],
+            [
+              1160,
+              1279
+            ],
+            [
+              8210,
+              8226
+            ],
+            [
+              8230,
+              8230
+            ],
+            [
+              8364,
+              8364
+            ],
+            [
+              8470,
+              8470
+            ],
+            [
+              8482,
+              8482
+            ]
+          ]
         }
       ],
       "verification": {
         "status": "partial",
         "referenceVersion": "Carlito 1.104 self identity and Calibri limited advances",
-        "faces": ["carlito-regular", "carlito-bold", "carlito-italic", "carlito-bold-italic"],
-        "ranges": [[32, 126], [160, 172], [174, 255], [1024, 1141], [1143, 1158], [1160, 1279], [8210, 8226], [8230, 8230], [8364, 8364], [8470, 8470], [8482, 8482]],
-        "scenarios": ["family-default", "docx", "xlsx", "pdf-output"],
-        "evidence": ["packages/fonts/test/fonts.spec.ts", "crates/render/src/font.rs", "A00 baseline"]
+        "faces": [
+          "carlito-regular",
+          "carlito-bold",
+          "carlito-italic",
+          "carlito-bold-italic"
+        ],
+        "ranges": [
+          [
+            32,
+            126
+          ],
+          [
+            160,
+            172
+          ],
+          [
+            174,
+            255
+          ],
+          [
+            1024,
+            1141
+          ],
+          [
+            1143,
+            1158
+          ],
+          [
+            1160,
+            1279
+          ],
+          [
+            8210,
+            8226
+          ],
+          [
+            8230,
+            8230
+          ],
+          [
+            8364,
+            8364
+          ],
+          [
+            8470,
+            8470
+          ],
+          [
+            8482,
+            8482
+          ]
+        ],
+        "scenarios": [
+          "family-default",
+          "docx",
+          "xlsx",
+          "pdf-output"
+        ],
+        "evidence": [
+          "packages/fonts/test/fonts.spec.ts",
+          "crates/render/src/font.rs",
+          "A00 baseline"
+        ]
       },
-      "limitations": ["Subset coverage only", "Calibri compatibility remains partial until cross-format layout evidence"]
+      "limitations": [
+        "Subset coverage only",
+        "Calibri compatibility remains partial until cross-format layout evidence"
+      ]
     }
   ],
   "manifestHash": "15769776b07248ca5f15aa6b17e6a01c14a621b9735da068010c0be195034dfc"
