@@ -21,19 +21,15 @@
   "$defs": {
     "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "immutableUrl": {
-      "type": "string",
-      "format": "uri",
-      "pattern": "^https://",
-      "not": { "pattern": "/(main|master|latest)(/|$)" }
-    },
+    "immutableUrl": { "type": "string", "format": "uri", "pattern": "^https://", "not": { "pattern": "/(main|master|latest)(/|$)" } },
     "license": {
       "type": "object",
-      "required": ["id", "url", "sha256"],
+      "required": ["id", "url", "sha256", "path"],
       "properties": {
         "id": { "enum": ["SIL-OFL-1.1", "Apache-2.0", "Bitstream-Vera"] },
         "url": { "$ref": "#/$defs/immutableUrl" },
         "sha256": { "$ref": "#/$defs/sha256" },
+        "path": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$" },
         "noticeUrl": { "$ref": "#/$defs/immutableUrl" },
         "noticeSha256": { "$ref": "#/$defs/sha256" }
       },
@@ -41,13 +37,14 @@
     },
     "derivation": {
       "type": "object",
-      "required": ["tool", "version", "parameters", "sourceSha256"],
+      "required": ["tool", "version", "parameters", "sourceSha256", "outputSha256", "outputBytes"],
       "properties": {
         "tool": { "type": "string", "minLength": 1 },
         "version": { "type": "string", "minLength": 1 },
         "parameters": { "type": "object" },
         "sourceSha256": { "$ref": "#/$defs/sha256" },
-        "outputSha256": { "$ref": "#/$defs/sha256" }
+        "outputSha256": { "$ref": "#/$defs/sha256" },
+        "outputBytes": { "type": "integer", "minimum": 1 }
       },
       "additionalProperties": false
     },
@@ -91,8 +88,7 @@
         "faces": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
         "ranges": { "type": "array", "items": { "$ref": "#/$defs/codePointRange" } },
         "scenarios": {
-          "type": "array",
-          "minItems": 1,
+          "type": "array", "minItems": 1,
           "items": { "enum": ["docx", "xlsx", "pptx", "odt", "ods", "odp", "xlsb", "pdf-output", "family-default"] },
           "uniqueItems": true
         },
