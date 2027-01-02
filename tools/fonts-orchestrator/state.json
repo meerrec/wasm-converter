@@ -9,8 +9,9 @@
     "A01-policy-and-scope": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A01-policy-and-scope.json" },
     "A03-universal-fixtures": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A03-universal-fixtures.json" },
     "A02-contracts": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A02-contracts.json" },
-    "A04-asset-pipeline": { "status": "verifying", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A04-asset-pipeline.json" },
-    "A05-rust-font-core": { "status": "verifying", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A05-rust-font-core.json" },
-    "A06-worker-runtime": { "status": "verifying", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A06-worker-runtime.json" }
+    "A04-asset-pipeline": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A04-asset-pipeline.json" },
+    "A05-rust-font-core": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A05-rust-font-core.json" },
+    "A06-worker-runtime": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A06-worker-runtime.json" },
+    "A07-universal-kernel-slice": { "status": "verifying", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A07-universal-kernel-slice.json" }
   }
 }

@@ -1,0 +1,50 @@
+{
+  "taskId": "A07-universal-kernel-slice",
+  "status": "verifying",
+  "planId": "fonts-universal-autonomous-v3",
+  "baseSha": "80f5b3c9bc049371700aa1ad6f8aeaec0a92878c",
+  "commitSha": "ad456e335a79bb8ad999b389e5aa660abb85cbec",
+  "contractVersions": { "fontPlan": 1, "layoutEvidence": 1, "kernel": 1 },
+  "filesChanged": [
+    "packages/core/src/font_plan.ts",
+    "packages/core/test/font_plan.spec.ts",
+    "crates/render/src/font_kernel.rs",
+    "crates/render/src/font_contract.rs",
+    "crates/render/src/font_resolver.rs",
+    "crates/render/src/lib.rs",
+    "tools/font-census/",
+    "test-fixtures/fonts/"
+  ],
+  "checks": [
+    { "id": "font-kernel-test", "status": "passed", "tests": 6 },
+    { "id": "rust-font-kernel-test", "status": "passed", "tests": 3 },
+    { "id": "wasm-font-kernel-test", "status": "passed", "tests": 1, "runtime": "Node WASM isolated workspace" },
+    { "id": "font-offline-package-test", "status": "passed", "faces": 4, "bytes": 377616 },
+    { "id": "font-browser-kernel-test", "status": "passed", "frames": 2, "fontRequests": 3 },
+    { "id": "font-conversion-e2e-test", "status": "passed", "formats": ["docx", "xlsx", "pptx"] },
+    { "id": "fonts-test", "status": "passed", "tests": 19 },
+    { "id": "core-contract-runtime-kernel-tests", "status": "passed", "tests": 88 },
+    { "id": "render-suite", "status": "passed", "unitTests": 107, "integrationTests": 8 },
+    { "id": "pull-request-ci", "status": "pending", "pullRequest": 122 }
+  ],
+  "review": { "status": "waived", "waivedBy": "user", "waiver": "Current autonomous DAG run review waiver dated 2027-01-02." },
+  "metrics": {
+    "planGolden": [
+      "85ec34ed4557c76877b6403bc31ebdd12c5053a701ffd3e2f64bb2b44967bb5e",
+      "eb96d628ffb42fbbc1bdfceb7185e3529bdc4a95f586a84c978ae8cb9949542e",
+      "8bf62469590b8e4a7f6c9a58d82290a2160070730c93f6d973ed2c14f10e384d"
+    ],
+    "workerFontRequests": 3,
+    "retainedFontBytes": 269180,
+    "offlinePackageBytes": 377616,
+    "pdfBytes": { "docx": 37181, "xlsx": 20142, "pptx": 7082 },
+    "newRuntimeDependencies": 0
+  },
+  "assumptions": [
+    "A03 repair makes every XLSX cell belong to its declared row and regenerates golden evidence.",
+    "Native and Node WASM LayoutEvidence hashes are compared against checked-in native golden constants.",
+    "Full non-Chromium browser matrix remains A19; per-format adapters and universal golden remain A08-A14.",
+    "Node WASM parity runs in an isolated temporary workspace with wasm-bindgen-test injected only there; repository manifests, runtime dependencies and lockfile are unchanged."
+  ],
+  "blockers": ["Published implementation must pass exact remote gates and full pull request CI"]
+}

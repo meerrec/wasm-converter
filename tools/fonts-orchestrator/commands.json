@@ -40,41 +40,41 @@
     "rust-font-coverage-test": { "run": "cargo test -p doc-converter-render font_coverage", "source": "crates/render/src/font_coverage.rs" },
     "rust-font-sha256-test": { "run": "cargo test -p doc-converter-render font_sha256", "source": "crates/render/src/font_sha256.rs" },
     "rust-font-resolver-test": { "run": "cargo test -p doc-converter-render font_resolver", "source": "crates/render/src/font_resolver.rs" },
-    "font-runtime-test": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_runtime.spec.ts", "source": "packages/core/test/font_runtime.spec.ts" }
+    "font-runtime-test": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_runtime.spec.ts", "source": "packages/core/test/font_runtime.spec.ts" },
+    "font-kernel-test": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_plan.spec.ts", "source": "packages/core/test/font_plan.spec.ts" },
+    "rust-font-kernel-test": { "run": "cargo test -p doc-converter-render font_kernel", "source": "crates/render/src/font_kernel.rs" },
+    "wasm-font-kernel-test": { "run": "node --test tools/font-census/test/wasm-parity.test.mjs", "source": "tools/font-census/wasm-parity.mjs" },
+    "font-offline-package-test": { "run": "node --test tools/font-census/test/offline-package.test.mjs", "source": "tools/font-census/offline-package.mjs" },
+    "font-browser-kernel-test": { "run": "node --test tools/font-census/test/browser-kernel.test.mjs", "source": "tools/font-census/browser-kernel.mjs" },
+    "font-conversion-e2e-test": { "run": "node --test tools/font-census/test/conversion-e2e.test.mjs", "source": "tools/font-census/conversion-e2e.mjs" }
   },
   "gates": {
     "schema": { "commands": ["dag-validate", "dag-test", "fonts-typecheck", "font-contract-test", "render-contract-test"], "missing": [] },
     "assets": {
-      "commands": ["fonts-typecheck", "fonts-test", "fonts-build", "assets-generate", "assets-verify", "assets-license-verify", "assets-package-verify", "assets-test"],
+      "commands": ["fonts-typecheck", "fonts-test", "fonts-build", "assets-generate", "assets-verify", "assets-license-verify", "assets-package-verify", "assets-test", "font-offline-package-test"],
       "missing": [{ "id": "full-catalog-fragment-migration", "owner": "A14-core-latin-catalog" }]
     },
     "rust": { "commands": ["cargo-fmt-check", "cargo-clippy", "cargo-test", "rust-font-coverage-test", "rust-font-sha256-test", "rust-font-resolver-test"], "missing": [] },
     "wasm": {
-      "commands": ["wasm-build", "wasm-test-viewer", "wasm-test-docx", "wasm-test-pdf", "wasm-test-pptx", "wasm-test-pptx-pdf"],
-      "missing": [{ "id": "manifest-hash-check", "owner": "A07-universal-kernel-slice" }]
+      "commands": ["wasm-build", "wasm-test-viewer", "wasm-test-docx", "wasm-test-pdf", "wasm-test-pptx", "wasm-test-pptx-pdf", "wasm-font-kernel-test"],
+      "missing": []
     },
-    "worker": {
-      "commands": ["core-font-tests", "font-runtime-test", "js-check"],
-      "missing": [{ "id": "viewer-font-runtime-integration", "owner": "A07-universal-kernel-slice" }]
-    },
+    "worker": { "commands": ["core-font-tests", "font-runtime-test", "font-kernel-test", "js-check"], "missing": [] },
     "browser": {
-      "commands": ["viewer-e2e"],
-      "missing": [{ "id": "universal-font-browser-matrix", "owner": "A07-universal-kernel-slice" }]
+      "commands": ["viewer-e2e", "font-browser-kernel-test"],
+      "missing": [{ "id": "universal-font-browser-matrix", "owner": "A19-performance-hardening" }]
     },
     "formats": {
-      "commands": ["cargo-test", "js-check", "font-corpus-generate", "font-corpus-test", "font-corpus-verify"],
-      "missing": [{ "id": "universal-format-golden", "owner": "A07-universal-kernel-slice" }]
+      "commands": ["cargo-test", "js-check", "font-corpus-generate", "font-corpus-test", "font-corpus-verify", "font-conversion-e2e-test"],
+      "missing": [{ "id": "universal-format-golden", "owner": "A14-core-latin-catalog" }]
     },
     "pdf": {
       "commands": ["cargo-test-pdf", "wasm-test-pdf"],
       "missing": [{ "id": "pdf-output-font-golden", "owner": "A11-pdf-export-backend" }]
     },
-    "layout": {
-      "commands": ["cargo-test", "js-check"],
-      "missing": [{ "id": "native-wasm-layout-evidence", "owner": "A07-universal-kernel-slice" }]
-    },
+    "layout": { "commands": ["cargo-test", "js-check", "rust-font-kernel-test", "wasm-font-kernel-test"], "missing": [] },
     "security": {
-      "commands": ["dag-test", "policy-validate", "policy-test", "font-corpus-test", "assets-test", "cargo-deny", "cargo-audit"],
+      "commands": ["dag-test", "policy-validate", "policy-test", "font-census-test", "assets-test", "cargo-deny", "cargo-audit"],
       "missing": []
     },
     "size": {
