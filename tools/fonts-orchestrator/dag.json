@@ -152,6 +152,7 @@
       "pathsAllowlist": [
         "crates/docx/src/fonts.rs",
         "crates/docx/src/font_adapter.rs",
+        "crates/docx/src/lib.rs",
         "crates/docx/tests/font_*.rs",
         "crates/docx-wasm/src/font_api.rs",
         "crates/docx-wasm/tests/font_*.rs",
@@ -169,6 +170,7 @@
       "pathsAllowlist": [
         "crates/xlsx/src/fonts.rs",
         "crates/xlsx/src/font_adapter.rs",
+        "crates/xlsx/src/lib.rs",
         "crates/xlsx/tests/font_*.rs",
         "crates/wasm/src/font_api.rs",
         "crates/wasm/tests/*font*.rs",
@@ -185,11 +187,15 @@
       "outputs": ["pptx-font-requests", "themes", "shape-autofit", "embedded-font-diagnostics", "pptx-golden"],
       "pathsAllowlist": [
         "crates/pptx/src/font_*.rs",
+        "crates/pptx/src/lib.rs",
         "crates/pptx-layout/src/font_*.rs",
         "crates/pptx-layout/src/layout.rs",
+        "crates/pptx-layout/src/lib.rs",
+        "crates/pptx-render/src/lib.rs",
         "crates/pptx/tests/font_*.rs",
         "crates/pptx-wasm/src/font_api.rs",
         "crates/pptx-wasm/src/lib.rs",
+        "crates/pptx-wasm/src/pptx_api.rs",
         "crates/pptx-wasm/tests/font_*.rs",
         "packages/core/src/worker/pptx_worker.ts",
         "test-fixtures/fonts/pptx/**"
@@ -206,8 +212,10 @@
         "crates/pdf/src/fonts.rs",
         "crates/pdf/src/pdf/fonts.rs",
         "crates/pdf/src/font_adapter.rs",
+        "crates/pdf/src/lib.rs",
         "crates/pdf/tests/*font*.rs",
         "crates/pdf-wasm/src/export_api.rs",
+        "crates/pdf-wasm/src/lib.rs",
         "crates/pdf-wasm/tests/*font*.rs",
         "test-fixtures/fonts/pdf-output/**"
       ]

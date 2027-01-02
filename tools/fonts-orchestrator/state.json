@@ -12,6 +12,10 @@
     "A04-asset-pipeline": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A04-asset-pipeline.json" },
     "A05-rust-font-core": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A05-rust-font-core.json" },
     "A06-worker-runtime": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A06-worker-runtime.json" },
-    "A07-universal-kernel-slice": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A07-universal-kernel-slice.json" }
+    "A07-universal-kernel-slice": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A07-universal-kernel-slice.json" },
+    "A08-docx-adapter": { "status": "running", "attempt": 0 },
+    "A09-xlsx-adapter": { "status": "running", "attempt": 0 },
+    "A10-pptx-adapter": { "status": "running", "attempt": 0 },
+    "A11-pdf-export-backend": { "status": "running", "attempt": 0 }
   }
 }
