@@ -12,6 +12,6 @@
     "A04-asset-pipeline": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A04-asset-pipeline.json" },
     "A05-rust-font-core": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A05-rust-font-core.json" },
     "A06-worker-runtime": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A06-worker-runtime.json" },
-    "A07-universal-kernel-slice": { "status": "verifying", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A07-universal-kernel-slice.json" }
+    "A07-universal-kernel-slice": { "status": "done", "attempt": 0, "receipt": "tools/fonts-orchestrator/receipts/A07-universal-kernel-slice.json" }
   }
 }
