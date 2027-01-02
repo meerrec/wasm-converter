@@ -74,7 +74,7 @@
     },
     "layout": { "commands": ["cargo-test", "js-check", "rust-font-kernel-test", "wasm-font-kernel-test"], "missing": [] },
     "security": {
-      "commands": ["dag-test", "policy-validate", "policy-test", "font-census-test", "assets-test", "cargo-deny", "cargo-audit"],
+      "commands": ["dag-test", "policy-validate", "policy-test", "font-corpus-test", "assets-test", "cargo-deny", "cargo-audit"],
       "missing": []
     },
     "size": {
