@@ -31,26 +31,31 @@
     "font-corpus-test": { "run": "node --test tools/font-census/test/font-census.test.mjs", "source": "tools/font-census/test/font-census.test.mjs" },
     "font-corpus-verify": { "run": "node tools/font-census/cli.mjs verify", "source": "tools/font-census/verify.mjs" },
     "font-contract-test": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_contract.spec.ts", "source": "packages/core/test/font_contract.spec.ts" },
-    "render-contract-test": { "run": "cargo test -p doc-converter-render font_contract", "source": "crates/render/src/font_contract.rs" }
+    "render-contract-test": { "run": "cargo test -p doc-converter-render font_contract", "source": "crates/render/src/font_contract.rs" },
+    "assets-generate": { "run": "node packages/fonts/scripts/cli.mjs generate", "source": "packages/fonts/scripts/cli.mjs" },
+    "assets-verify": { "run": "node packages/fonts/scripts/cli.mjs verify", "source": "packages/fonts/scripts/pipeline.mjs" },
+    "assets-license-verify": { "run": "node packages/fonts/scripts/cli.mjs verify-licenses", "source": "packages/fonts/scripts/pipeline.mjs" },
+    "assets-package-verify": { "run": "node packages/fonts/scripts/cli.mjs package", "source": "packages/fonts/scripts/pipeline.mjs" },
+    "assets-test": { "run": "pnpm --filter @meerrec/fonts exec vitest run test/assets.spec.ts", "source": "packages/fonts/test/assets.spec.ts" },
+    "rust-font-coverage-test": { "run": "cargo test -p doc-converter-render font_coverage", "source": "crates/render/src/font_coverage.rs" },
+    "rust-font-sha256-test": { "run": "cargo test -p doc-converter-render font_sha256", "source": "crates/render/src/font_sha256.rs" },
+    "rust-font-resolver-test": { "run": "cargo test -p doc-converter-render font_resolver", "source": "crates/render/src/font_resolver.rs" },
+    "font-runtime-test": { "run": "pnpm --filter @meerrec/core exec vitest run test/font_runtime.spec.ts", "source": "packages/core/test/font_runtime.spec.ts" }
   },
   "gates": {
     "schema": { "commands": ["dag-validate", "dag-test", "fonts-typecheck", "font-contract-test", "render-contract-test"], "missing": [] },
     "assets": {
-      "commands": ["fonts-typecheck", "fonts-test", "fonts-build"],
-      "missing": [
-        { "id": "verify-assets", "owner": "A04-asset-pipeline" },
-        { "id": "verify-licenses", "owner": "A04-asset-pipeline" },
-        { "id": "offline-package", "owner": "A04-asset-pipeline" }
-      ]
+      "commands": ["fonts-typecheck", "fonts-test", "fonts-build", "assets-generate", "assets-verify", "assets-license-verify", "assets-package-verify", "assets-test"],
+      "missing": [{ "id": "full-catalog-fragment-migration", "owner": "A14-core-latin-catalog" }]
     },
-    "rust": { "commands": ["cargo-fmt-check", "cargo-clippy", "cargo-test"], "missing": [] },
+    "rust": { "commands": ["cargo-fmt-check", "cargo-clippy", "cargo-test", "rust-font-coverage-test", "rust-font-sha256-test", "rust-font-resolver-test"], "missing": [] },
     "wasm": {
       "commands": ["wasm-build", "wasm-test-viewer", "wasm-test-docx", "wasm-test-pdf", "wasm-test-pptx", "wasm-test-pptx-pdf"],
       "missing": [{ "id": "manifest-hash-check", "owner": "A07-universal-kernel-slice" }]
     },
     "worker": {
-      "commands": ["core-font-tests", "js-check"],
-      "missing": [{ "id": "universal-font-runtime-test", "owner": "A06-worker-runtime" }]
+      "commands": ["core-font-tests", "font-runtime-test", "js-check"],
+      "missing": [{ "id": "viewer-font-runtime-integration", "owner": "A07-universal-kernel-slice" }]
     },
     "browser": {
       "commands": ["viewer-e2e"],
@@ -69,7 +74,7 @@
       "missing": [{ "id": "native-wasm-layout-evidence", "owner": "A07-universal-kernel-slice" }]
     },
     "security": {
-      "commands": ["dag-test", "policy-validate", "policy-test", "font-corpus-test", "cargo-deny", "cargo-audit"],
+      "commands": ["dag-test", "policy-validate", "policy-test", "font-corpus-test", "assets-test", "cargo-deny", "cargo-audit"],
       "missing": []
     },
     "size": {
